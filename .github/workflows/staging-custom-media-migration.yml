@@ -1,0 +1,129 @@
+name: Staging custom media migration 007
+
+on:
+  push:
+    branches: [ops/staging-custom-media-20261129]
+    paths: ['.github/workflows/staging-custom-media-migration.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-custom-media-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Back up and migrate verified staging database only
+        run: |
+          set -euo pipefail
+          ssh -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          cd /home/u403470553/myfunlist-stage
+          test "$(git rev-parse HEAD)" = 7d8baf474ea457041bcaa1e1a2aae1fc23e4d328
+          git diff --quiet && git diff --cached --quiet
+          git fetch --quiet origin refs/heads/main
+          test "$(git rev-parse FETCH_HEAD)" = 7d8baf474ea457041bcaa1e1a2aae1fc23e4d328
+          git fetch --quiet origin refs/heads/review/tier-lists-custom-media
+          test "$(git rev-parse FETCH_HEAD)" = 92339e0464aab82570d364e7d50c9eedfe3c422c
+          root=$(mktemp -d /home/u403470553/myfunlist-migration-007.XXXXXX)
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir -m 700 "$root/migrations"
+          cp backend/database/migrations/*.php "$root/migrations/"
+          git show 92339e0464aab82570d364e7d50c9eedfe3c422c:backend/database/migrations/007_add_tier_list_custom_media.php > "$root/migrations/007_add_tier_list_custom_media.php"
+          php -l "$root/migrations/007_add_tier_list_custom_media.php"
+          export MIGRATION_ROOT="$root"
+          export DUMP_PROGRAM="$(command -v mariadb-dump || command -v mysqldump)"
+          test -n "$DUMP_PROGRAM"
+          export BACKUP_DIR="$(mktemp -d /home/u403470553/myfunlist-backup-before-007.XXXXXX)"
+          cd backend
+          php <<'PHP'
+          <?php
+          require 'config/environment.php';
+          use MyFunList\Config;
+          use MyFunList\Infrastructure\Database;
+          use MyFunList\Infrastructure\Migrations\MigrationRunner;
+          try {
+              $env = $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV');
+              $enabled = $_ENV['TIER_LISTS_ENABLED'] ?? $_SERVER['TIER_LISTS_ENABLED'] ?? getenv('TIER_LISTS_ENABLED');
+              if ($env !== 'production' || $enabled !== 'true') throw new RuntimeException('Unexpected staging environment or gate.');
+              $config = Config::database();
+              if ($config['database'] === 'myfunlist_test' || in_array($config['database'], ['mysql','sys','information_schema','performance_schema'], true)) throw new RuntimeException('Unsafe target.');
+              $db = (new Database())->connect();
+              $runner = new MigrationRunner($db, getenv('MIGRATION_ROOT') . '/migrations', $config['database']);
+              $status = $runner->status();
+              if (count($status) !== 7 || ($status['007_add_tier_list_custom_media'] ?? null) !== 'pending' || count(array_filter($status, fn ($v) => $v === 'applied')) !== 6) {
+                  throw new RuntimeException('Unexpected migration state; inspect before retrying.');
+              }
+              if ((int)$db->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() !== 6) throw new RuntimeException('Unexpected applied migrations.');
+              $counts = function () use ($db) {
+                  $result = [];
+                  foreach (['users','media','user_media','lists','list_items','tier_lists','tier_list_tiers','tier_list_items'] as $table) {
+                      $result[$table] = (int)$db->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+                  }
+                  return $result;
+              };
+              $before = $counts();
+              $columns = $db->query("SHOW COLUMNS FROM tier_list_items")->fetchAll(PDO::FETCH_COLUMN);
+              if (array_intersect(['custom_id','custom_type','custom_title','custom_year','custom_artwork'], $columns)) throw new RuntimeException('Partial prior migration.');
+              echo "Verified intended staging checkout, production configuration, existing enabled Tier Lists and six applied migrations.\n";
+              $root = getenv('MIGRATION_ROOT');
+              $backup = getenv('BACKUP_DIR');
+              $quote = static fn($v) => '"' . str_replace(["\\", "\"", "\n", "\r", "\t"], ["\\\\", "\\\"", "\\n", "\\r", "\\t"], (string)$v) . '"';
+              $ini = "[client]\nhost=" . $quote($config['host']) . "\nport=" . $quote($config['port']) . "\nuser=" . $quote($config['username']) . "\npassword=" . $quote($config['password']) . "\n";
+              if (file_put_contents("$root/client.cnf", $ini, LOCK_EX) === false || !chmod("$root/client.cnf", 0600)) throw new RuntimeException('Could not prepare private backup configuration.');
+              unset($ini);
+              $run = static function(array $args, string $output, string $error): void {
+                  $p = proc_open($args, [0 => ['file','/dev/null','r'], 1 => ['file',$output,'w'], 2 => ['file',$error,'w']], $pipes);
+                  if (!is_resource($p) || proc_close($p) !== 0) throw new RuntimeException('Private backup command failed; migration not attempted.');
+              };
+              $run([getenv('DUMP_PROGRAM'), "--defaults-extra-file=$root/client.cnf", '--single-transaction', '--quick', '--skip-lock-tables', '--no-tablespaces', '--default-character-set=utf8mb4', $config['database']], "$backup/database.sql", "$root/dump-error");
+              unlink("$root/client.cnf");
+              if (filesize("$backup/database.sql") < 100) throw new RuntimeException('Empty backup.');
+              $run(['gzip','-c',"$backup/database.sql"], "$backup/database.sql.gz", "$root/gzip-error");
+              $run(['gzip','-t',"$backup/database.sql.gz"], '/dev/null', "$root/gzip-test-error");
+              $hash = hash_file('sha256', "$backup/database.sql.gz");
+              if (!$hash || file_put_contents("$backup/database.sql.gz.sha256", "$hash  database.sql.gz\n") === false || hash_file('sha256', "$backup/database.sql.gz") !== $hash) throw new RuntimeException('Backup checksum verification failed.');
+              unlink("$backup/database.sql");
+              echo "Private pre-migration backup created outside the web root and Git; gzip and SHA-256 verified.\n";
+              $result = $runner->migrate();
+              if (($result['007_add_tier_list_custom_media'] ?? null) !== 'applied' || ($runner->status()['007_add_tier_list_custom_media'] ?? null) !== 'applied') throw new RuntimeException('Migration status mismatch.');
+              $after = $counts();
+              if ($before !== $after) throw new RuntimeException('Row counts changed; inspect before deploying.');
+              $columns = $db->query("SHOW COLUMNS FROM tier_list_items")->fetchAll(PDO::FETCH_COLUMN);
+              if (count(array_intersect(['custom_id','custom_type','custom_title','custom_year','custom_artwork'], $columns)) !== 5) throw new RuntimeException('Custom media columns missing.');
+              if ((int)$db->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() !== 7) throw new RuntimeException('Migration count mismatch.');
+              echo "Migration 007 applied and verified. Existing account, catalogue, Library, List and Tier Lists row counts unchanged.\n";
+          } catch (Throwable $e) {
+              fwrite(STDERR, "Staging backup/migration verification failed. Inspect private host state; do not automatically retry or merge.\n");
+              exit(1);
+          }
+          PHP
+          REMOTE
+      - name: Verify existing staging health
+        run: |
+          set -euo pipefail
+          base=https://lightcyan-snake-955164.hostingersite.com
+          curl -fsS --max-time 30 "$base/api/v1/health" > "$RUNNER_TEMP/health.json"
+          node -e 'if(require(process.env.RUNNER_TEMP+"/health.json").data?.status!=="ok")process.exit(1)'
+          status=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/tier-auth.json" -w '%{http_code}' "$base/api/v1/tier-lists")
+          test "$status" = 401
+          echo 'Existing staging health and Tier Lists authentication still pass.'
+      - name: Remove SSH credentials
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight"
