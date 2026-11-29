@@ -48,72 +48,152 @@ jobs:
           git show 92339e0464aab82570d364e7d50c9eedfe3c422c:backend/database/migrations/007_add_tier_list_custom_media.php > "$root/migrations/007_add_tier_list_custom_media.php"
           php -l "$root/migrations/007_add_tier_list_custom_media.php"
           export MIGRATION_ROOT="$root"
-          export DUMP_PROGRAM="$(command -v mariadb-dump || command -v mysqldump)"
-          test -n "$DUMP_PROGRAM"
-          export BACKUP_DIR="$(mktemp -d /home/u403470553/myfunlist-backup-before-007.XXXXXX)"
           cd backend
-          php <<'PHP'
+          cat > "$root/verify.php" <<'PHP'
           <?php
-          require 'config/environment.php';
+          require getcwd() . '/config/environment.php';
           use MyFunList\Config;
           use MyFunList\Infrastructure\Database;
           use MyFunList\Infrastructure\Migrations\MigrationRunner;
           try {
+              $phase = $argv[1] ?? '';
               $env = $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV');
               $enabled = $_ENV['TIER_LISTS_ENABLED'] ?? $_SERVER['TIER_LISTS_ENABLED'] ?? getenv('TIER_LISTS_ENABLED');
               if ($env !== 'production' || $enabled !== 'true') throw new RuntimeException('Unexpected staging environment or gate.');
               $config = Config::database();
-              if ($config['database'] === 'myfunlist_test' || in_array($config['database'], ['mysql','sys','information_schema','performance_schema'], true)) throw new RuntimeException('Unsafe target.');
+              if (!preg_match('/^[a-zA-Z0-9_]+$/D', $config['database'])
+                  || in_array(strtolower($config['database']), ['myfunlist_test','mysql','sys','information_schema','performance_schema'], true)) {
+                  throw new RuntimeException('Unsafe target.');
+              }
               $db = (new Database())->connect();
-              $runner = new MigrationRunner($db, getenv('MIGRATION_ROOT') . '/migrations', $config['database']);
+              $root = getenv('MIGRATION_ROOT');
+              $runner = new MigrationRunner($db, "$root/migrations", $config['database']);
               $status = $runner->status();
               if (count($status) !== 7 || ($status['007_add_tier_list_custom_media'] ?? null) !== 'pending' || count(array_filter($status, fn ($v) => $v === 'applied')) !== 6) {
                   throw new RuntimeException('Unexpected migration state; inspect before retrying.');
               }
               if ((int)$db->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() !== 6) throw new RuntimeException('Unexpected applied migrations.');
-              $counts = function () use ($db) {
+              $columns = $db->query("SHOW COLUMNS FROM tier_list_items")->fetchAll(PDO::FETCH_COLUMN);
+              $custom = ['custom_id','custom_type','custom_title','custom_year','custom_artwork'];
+              if (array_intersect($custom, $columns)) throw new RuntimeException('Partial prior migration.');
+              $tables = ['schema_migrations','users','media','user_media','lists','list_items','rate_limit_counters',
+                  'open_library_state','tier_lists','tier_list_tiers','tier_list_items'];
+              $targetQuery = 'SELECT SHA2(CONCAT_WS(CHAR(31), DATABASE(), @@hostname, @@port, @@socket), 256)';
+              $target = $db->query($targetQuery)->fetchColumn();
+              if (!is_string($target) || !preg_match('/^[a-f0-9]{64}$/D', $target)) throw new RuntimeException('Could not verify database identity.');
+              echo "Verified intended staging checkout, production configuration, existing enabled Tier Lists and six applied migrations.\n";
+              if ($phase === 'prepare') {
+                  $engines = $db->query("SELECT table_name, engine FROM information_schema.tables
+                      WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_KEY_PAIR);
+                  if (array_diff($tables, array_keys($engines)) || array_diff($engines, ['InnoDB'])) {
+                      throw new RuntimeException('The database cannot be verified for a consistent transactional dump.');
+                  }
+                  echo function_exists('proc_open')
+                      ? "PHP process spawning is present. The original dump subprocess did not retain stderr.\n"
+                      : "PHP process spawning is unavailable on the staging host. The previous backup depended on proc_open.\n";
+                  $quote = static fn($v) => '"' . str_replace(["\\", "\"", "\n", "\r", "\t"], ["\\\\", "\\\"", "\\n", "\\r", "\\t"], (string)$v) . '"';
+                  $ini = "[client]\nhost=" . $quote($config['host']) . "\nport=" . $quote($config['port'])
+                      . "\nuser=" . $quote($config['username']) . "\npassword=" . $quote($config['password']) . "\n";
+                  if (file_put_contents("$root/client.cnf", $ini) !== strlen($ini) || !chmod("$root/client.cnf", 0600)
+                      || !file_put_contents("$root/database", $config['database'] . "\n")
+                      || !file_put_contents("$root/target", "$target\n")
+                      || !file_put_contents("$root/target-query", "$targetQuery\n")
+                      || !file_put_contents("$root/tables", implode("\n", array_keys($engines)) . "\n")) {
+                      throw new RuntimeException('Could not prepare private backup configuration.');
+                  }
+                  exit(0);
+              }
+              if ($phase !== 'apply' || !hash_equals($target, trim(file_get_contents("$root/target") ?: ''))) {
+                  throw new RuntimeException('Backup and migration database identity differs.');
+              }
+              $backup = getenv('BACKUP_DIR');
+              $manifest = file_get_contents("$backup/database.sql.gz.sha256");
+              if (!preg_match('/^([a-f0-9]{64})  database\.sql\.gz\n$/D', $manifest ?: '', $digest)
+                  || !hash_equals($digest[1], hash_file('sha256', "$backup/database.sql.gz") ?: '')) {
+                  throw new RuntimeException('Verified backup is missing.');
+              }
+              $counts = static function () use ($db, $tables) {
                   $result = [];
-                  foreach (['users','media','user_media','lists','list_items','tier_lists','tier_list_tiers','tier_list_items'] as $table) {
-                      $result[$table] = (int)$db->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+                  foreach ($tables as $table) {
+                      if (!in_array($table, ['schema_migrations','rate_limit_counters','open_library_state'], true)) {
+                          $result[$table] = (int)$db->query("SELECT COUNT(*) FROM `$table`")->fetchColumn();
+                      }
                   }
                   return $result;
               };
-              $before = $counts();
-              $columns = $db->query("SHOW COLUMNS FROM tier_list_items")->fetchAll(PDO::FETCH_COLUMN);
-              if (array_intersect(['custom_id','custom_type','custom_title','custom_year','custom_artwork'], $columns)) throw new RuntimeException('Partial prior migration.');
-              echo "Verified intended staging checkout, production configuration, existing enabled Tier Lists and six applied migrations.\n";
-              $root = getenv('MIGRATION_ROOT');
-              $backup = getenv('BACKUP_DIR');
-              $quote = static fn($v) => '"' . str_replace(["\\", "\"", "\n", "\r", "\t"], ["\\\\", "\\\"", "\\n", "\\r", "\\t"], (string)$v) . '"';
-              $ini = "[client]\nhost=" . $quote($config['host']) . "\nport=" . $quote($config['port']) . "\nuser=" . $quote($config['username']) . "\npassword=" . $quote($config['password']) . "\n";
-              if (file_put_contents("$root/client.cnf", $ini, LOCK_EX) === false || !chmod("$root/client.cnf", 0600)) throw new RuntimeException('Could not prepare private backup configuration.');
-              unset($ini);
-              $run = static function(array $args, string $output, string $error): void {
-                  $p = proc_open($args, [0 => ['file','/dev/null','r'], 1 => ['file',$output,'w'], 2 => ['file',$error,'w']], $pipes);
-                  if (!is_resource($p) || proc_close($p) !== 0) throw new RuntimeException('Private backup command failed; migration not attempted.');
+              $placementDigest = static function () use ($db): string {
+                  $rows = $db->query('SELECT list_id, tier_key, media_id, position FROM tier_list_items ORDER BY list_id, tier_key, position');
+                  $hash = hash_init('sha256');
+                  foreach ($rows as $row) hash_update($hash, json_encode($row, JSON_THROW_ON_ERROR) . "\n");
+                  return hash_final($hash);
               };
-              $run([getenv('DUMP_PROGRAM'), "--defaults-extra-file=$root/client.cnf", '--single-transaction', '--quick', '--skip-lock-tables', '--no-tablespaces', '--default-character-set=utf8mb4', $config['database']], "$backup/database.sql", "$root/dump-error");
-              unlink("$root/client.cnf");
-              if (filesize("$backup/database.sql") < 100) throw new RuntimeException('Empty backup.');
-              $run(['gzip','-c',"$backup/database.sql"], "$backup/database.sql.gz", "$root/gzip-error");
-              $run(['gzip','-t',"$backup/database.sql.gz"], '/dev/null', "$root/gzip-test-error");
-              $hash = hash_file('sha256', "$backup/database.sql.gz");
-              if (!$hash || file_put_contents("$backup/database.sql.gz.sha256", "$hash  database.sql.gz\n") === false || hash_file('sha256', "$backup/database.sql.gz") !== $hash) throw new RuntimeException('Backup checksum verification failed.');
-              unlink("$backup/database.sql");
-              echo "Private pre-migration backup created outside the web root and Git; gzip and SHA-256 verified.\n";
+              $before = $counts();
+              $placements = $placementDigest();
+              $db->exec('SET SESSION lock_wait_timeout = 20');
               $result = $runner->migrate();
               if (($result['007_add_tier_list_custom_media'] ?? null) !== 'applied' || ($runner->status()['007_add_tier_list_custom_media'] ?? null) !== 'applied') throw new RuntimeException('Migration status mismatch.');
-              $after = $counts();
-              if ($before !== $after) throw new RuntimeException('Row counts changed; inspect before deploying.');
+              if ($before !== $counts() || $placements !== $placementDigest()) throw new RuntimeException('Existing data verification failed; inspect before deploying.');
               $columns = $db->query("SHOW COLUMNS FROM tier_list_items")->fetchAll(PDO::FETCH_COLUMN);
-              if (count(array_intersect(['custom_id','custom_type','custom_title','custom_year','custom_artwork'], $columns)) !== 5) throw new RuntimeException('Custom media columns missing.');
+              $indexes = $db->query("SELECT index_name FROM information_schema.statistics
+                  WHERE table_schema = DATABASE() AND table_name = 'tier_list_items' AND non_unique = 0")->fetchAll(PDO::FETCH_COLUMN);
+              $constraints = $db->query("SELECT constraint_name FROM information_schema.table_constraints
+                  WHERE table_schema = DATABASE() AND table_name = 'tier_list_items'")->fetchAll(PDO::FETCH_COLUMN);
+              if (array_diff($custom, $columns) || array_diff(['PRIMARY','uq_tier_list_catalogue_media','uq_tier_list_custom_media'], $indexes)
+                  || array_diff(['fk_tier_list_items_tier','fk_tier_list_catalogue_media','chk_tier_list_item_media'], $constraints)) {
+                  throw new RuntimeException('Custom media schema does not match.');
+              }
               if ((int)$db->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() !== 7) throw new RuntimeException('Migration count mismatch.');
-              echo "Migration 007 applied and verified. Existing account, catalogue, Library, List and Tier Lists row counts unchanged.\n";
+              echo "Migration 007 applied and verified. Existing row counts and provider placement identities and positions are unchanged.\n";
           } catch (Throwable $e) {
-              fwrite(STDERR, "Staging backup/migration verification failed. Inspect private host state; do not automatically retry or merge.\n");
+              fwrite(STDERR, "Staging database verification failed during " . ($phase === 'apply' ? 'migration' : 'backup preparation') . ". Inspect private host state before retrying.\n");
               exit(1);
           }
           PHP
+          php -d display_errors=0 -d log_errors=0 "$root/verify.php" prepare
+          unset MYSQL_PWD
+          dump_program=$(command -v mariadb-dump || command -v mysqldump)
+          mysql_program=$(command -v mariadb || command -v mysql)
+          test -n "$dump_program" && test -n "$mysql_program"
+          dump_options=(--single-transaction --quick --skip-lock-tables --default-character-set=utf8mb4)
+          "$dump_program" --no-defaults --help > "$root/dump-help" 2>/dev/null
+          if grep -q -- '--no-tablespaces' "$root/dump-help"; then
+            dump_options+=(--no-tablespaces)
+          fi
+          IFS= read -r database < "$root/database"
+          if ! "$mysql_program" --defaults-file="$root/client.cnf" --batch --skip-column-names "$database" \
+              < "$root/target-query" > "$root/native-target" 2>"$root/client-error" || ! cmp -s "$root/target" "$root/native-target"; then
+            echo 'The native client could not verify the same staging database that PDO selected.' >&2
+            exit 1
+          fi
+          backup=$(mktemp -d /home/u403470553/myfunlist-backup-before-007.XXXXXX)
+          chmod 700 "$backup"
+          test "$(stat -c %a "$backup")" = 700
+          if ! LC_ALL=C "$dump_program" --defaults-file="$root/client.cnf" "${dump_options[@]}" "$database" 2>"$root/dump-error" | gzip -c > "$backup/database.sql.gz"; then
+            if grep -qiE 'access denied|permission denied|privilege' "$root/dump-error"; then
+              echo 'Native dump failed at database authentication or permissions.' >&2
+            elif grep -qiE 'unknown (option|variable)|unrecognized option' "$root/dump-error"; then
+              echo 'Native dump failed at client option compatibility.' >&2
+            elif grep -qiE 'connect|socket' "$root/dump-error"; then
+              echo 'Native dump failed to connect to the staging database.' >&2
+            else
+              echo 'Native dump or compression failed. No database changes were attempted.' >&2
+            fi
+            rm -f -- "$backup/database.sql.gz"
+            rmdir -- "$backup"
+            exit 1
+          fi
+          rm -f -- "$root/client.cnf"
+          gzip -t "$backup/database.sql.gz"
+          gzip -dc "$backup/database.sql.gz" | awk '/^CREATE TABLE / { print $3 } /^-- Dump completed on / { complete = 1 } END { if (!complete) exit 1 }' > "$root/dump-tables"
+          while IFS= read -r table; do
+            grep -Fxq -- "\`$table\`" "$root/dump-tables"
+          done < "$root/tables"
+          (cd "$backup"; sha256sum database.sql.gz > database.sql.gz.sha256; sha256sum --status -c database.sql.gz.sha256)
+          test "$(stat -c %a "$backup/database.sql.gz")" = 600
+          test "$(stat -c %a "$backup/database.sql.gz.sha256")" = 600
+          echo 'Private pre-migration backup retained outside Git and the web root. Gzip, SHA-256, completion marker and table coverage verified.'
+          export BACKUP_DIR="$backup"
+          php -d display_errors=0 -d log_errors=0 "$root/verify.php" apply
           REMOTE
       - name: Verify existing staging health
         run: |
