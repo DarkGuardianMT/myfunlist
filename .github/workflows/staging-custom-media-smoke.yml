@@ -38,7 +38,7 @@ jobs:
           node scripts/operations/staging-custom-media-smoke.mjs prepare
           bash scripts/operations/staging-custom-media-fixture.sh prepare > "$RUNNER_TEMP/custom-media-provider.json"
           echo 'Verified the deployed checkout and migration and reserved an unused synthetic identity.'
-      - name: Exercise authenticated staging over HTTPS
+      - name: Exercise authenticated Tier Lists and Library over HTTPS
         run: node scripts/operations/staging-custom-media-smoke.mjs run
       - name: Verify removal of the synthetic account and its data
         if: always() && steps.fixture.outcome == 'success'

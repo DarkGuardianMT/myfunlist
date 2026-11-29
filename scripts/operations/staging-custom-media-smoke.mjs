@@ -79,10 +79,13 @@ async function run() {
     first = candidate
     invariant(user?.email === fixture.email && typeof user.id === 'string', 'Synthetic registration returned an invalid account.')
 
-    phase = 'existing provider and Library'
+    phase = 'empty synthetic Library'
     invariant((await first.request('/library', 200)).length === 0, 'Synthetic Library is not empty.')
-    const library = (await first.request('/library', 201, 'POST', provider)).item
-    invariant(sameIdentity(library?.media, provider) && typeof library.id === 'string', 'Existing provider media did not enter the Library.')
+    phase = 'existing provider Library add'
+    const library = (await first.request('/library', 201, 'POST', { media: provider })).item
+    const libraryId = library?.userMedia?.id
+    invariant(sameIdentity(library?.media, provider) && typeof libraryId === 'string', 'Existing provider media did not enter the Library.')
+    phase = 'board creation and existing provider preparation'
     const path = '/tier-lists'
     const board = await first.request(path, 201, 'POST', { title: 'Release 007 smoke', allowedTypes: ['movie', 'tv', 'book', 'game'] })
     invariant(/^[1-9][0-9]*$/.test(board?.id) && board.revision === 1, 'Board creation failed.')
@@ -131,7 +134,7 @@ async function run() {
     invariant(final.revision === 4 && final.unranked.length === 0 && final.tiers[0].items.length === 1
       && sameIdentity(final.tiers[0].items[0], provider), 'Custom removal did not preserve the ranked provider item.')
     const entries = await second.request('/library', 200)
-    invariant(entries.length === 1 && entries[0].id === library.id && sameIdentity(entries[0].media, provider),
+    invariant(entries.length === 1 && entries[0].userMedia.id === libraryId && sameIdentity(entries[0].media, provider),
       'Tier Lists operations changed the synthetic Library.')
     console.log('Removing the custom card survived reload. The ranked provider item and its Library entry were preserved.')
   } catch {
