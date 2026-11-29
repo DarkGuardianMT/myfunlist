@@ -18,6 +18,8 @@ Database migrations remain manual. Apply required migrations deliberately before
 
 Apply migration 007 before deploying the custom-media API to any additional environment with Tier Lists enabled. Staging applied it for PR #21. Once users save custom cards, older code can omit those cards and discard their placements on Save. Use the backup and rollback procedure below to plan for any downgrade. [Custom Tier List media contract](TIER_LISTS_DESIGN.md#custom-media) · [Staging release record](PROJECT_HISTORY.md#tier-lists-custom-media-staging-release--29-november-2026)
 
+List sharing requires migration 008 before deployment. Verify the target and private backup after release approval, then apply the migration and confirm that existing lists default to Private. Keep the same-origin shared routes available through the SPA fallback. [List sharing contract](DEVELOPMENT.md#list-sharing)
+
 ## Layout and prerequisites
 
 - Serve the output of `npm run build` at the root of one HTTPS origin, planned as `https://myfunlist.app`. Route `/api/*` on that same origin to `backend/public/index.php`; the current API lives under `/api/v1/*`. No separate API host or CORS configuration is needed.

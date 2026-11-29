@@ -13,6 +13,7 @@ use MyFunList\Http\Controllers\DiscoverController;
 use MyFunList\Http\Controllers\HealthController;
 use MyFunList\Http\Controllers\LibraryController;
 use MyFunList\Http\Controllers\ListController;
+use MyFunList\Http\Controllers\ListSharingController;
 use MyFunList\Http\Controllers\MediaController;
 use MyFunList\Http\Controllers\OpenLibraryController;
 use MyFunList\Http\Controllers\ProfileController;
@@ -24,6 +25,7 @@ use MyFunList\Http\Router;
 use MyFunList\Library\LibraryService;
 use MyFunList\Library\LibraryImportService;
 use MyFunList\Lists\ListService;
+use MyFunList\Lists\ListSharingService;
 use MyFunList\Provider\CurlProviderHttpClient;
 use MyFunList\Provider\ProviderMediaResolver;
 use MyFunList\Provider\OpenLibraryPilot;
@@ -150,4 +152,18 @@ if ($tierListsEnabled) {
     ), $id);
 }
 
-return new Application($router, [$tierListsPath]);
+$sharing = new ListSharingController(new ListSharingService($database));
+foreach ($tierListsEnabled ? ['lists', 'tier-lists'] : ['lists'] as $kind) {
+    $settings = '/api/v1/list-sharing/' . $kind . '/{id}';
+    $ids = ['id' => TierListDraft::validId(...)];
+    $router->add('GET', $settings, $middleware->requireUser(
+        static fn (AuthenticatedUser $user, string $id): JsonResponse => $sharing->settings($user, $kind, $id),
+    ), $ids);
+    $router->add('PUT', $settings, $middleware->requireUser($middleware->csrf(
+        static fn (AuthenticatedUser $user, string $id): JsonResponse => $sharing->update($user, $kind, $id),
+    )), $ids);
+    $router->add('GET', '/api/v1/shared/' . $kind, $limits->ip('list_share_ip',
+        static fn (): JsonResponse => $sharing->show($kind)));
+}
+
+return new Application($router, [$tierListsPath, '/api/v1/list-sharing', '/api/v1/shared']);

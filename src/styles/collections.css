@@ -45,7 +45,6 @@
 .list-art__empty { display: grid; place-items: center; gap: 1rem; font-size: 0.875rem; color: var(--color-text-muted); }
 .list-art__empty .media-type-icon { width: 48px; height: 48px; }
 .list-summary-card__body { padding: 1.5rem; }
-.private-label { display: inline-block; margin-bottom: 0.75rem; color: var(--color-primary-ink); text-transform: uppercase; letter-spacing: 0.1em; font-size: 0.6875rem; font-weight: 650; }
 .list-summary-card h3 { margin: 0 0 0.5rem; font-size: 1.35rem; letter-spacing: -0.035em; }
 .list-summary-card h3 a { text-decoration: none; }
 .list-summary-description { font-size: 0.9375rem; line-height: 1.65; }

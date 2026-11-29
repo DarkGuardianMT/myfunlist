@@ -8,6 +8,7 @@ import TierMediaCard from '../../prototypes/tier-lists/TierMediaCard.vue'
 import TierMoveDialog from '../../prototypes/tier-lists/TierMoveDialog.vue'
 import '../../prototypes/tier-lists/tier-lists.css'
 import MediaTypeIcon from '../components/MediaTypeIcon.vue'
+import ListSharingControls from '../components/ListSharingControls.vue'
 import TierListCustomMediaForm from '../components/TierListCustomMediaForm.vue'
 import TierListPicker from '../components/TierListPicker.vue'
 import { useAuth } from '../composables/useAuth.js'
@@ -316,6 +317,7 @@ function drop(event) {
               :disabled="draft.allowedTypes.length === 1 && draft.allowedTypes.includes(type.id)" /> {{ type.label }}
           </label></div>
         </fieldset>
+        <ListSharingControls kind="tier-lists" :list-id="draft.id" :account-id="account" />
         <button class="tl-button tl-danger" type="button" :disabled="editingLocked || dirty || conflictFound || !!waitSeconds"
           @click="openOverlay('delete', $event.currentTarget)">Delete tier list</button>
       </div>
@@ -428,6 +430,7 @@ function drop(event) {
 <style scoped>
 .tier-board-navigation { display: flex; justify-content: space-between; align-items: center; gap: 0.55rem; margin-bottom: 0.65rem; }
 .tier-board-navigation .tier-back { margin-bottom: 0; }
+.tier-inline-form > .sharing-panel { grid-column: 1 / -1; margin-bottom: 0; }
 .tier-summary-types { display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 0.65rem 0.85rem; padding: 1rem; }
 .tier-summary-types span { display: inline-flex; align-items: center; gap: 0.32rem; font-size: var(--text-sm); }
 .tier-summary-types :deep(svg) { width: 1rem; height: 1rem; }

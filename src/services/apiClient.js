@@ -46,9 +46,10 @@ export async function refreshCsrfToken(timeoutMs = 0) {
 }
 
 export async function request(path, options = {}) {
-  const { method = 'GET', body, handleUnauthorized = true, timeoutMs = 0, isCurrent, idempotencyKey } = options
+  const { method = 'GET', body, handleUnauthorized = true, timeoutMs = 0, isCurrent, idempotencyKey,
+    headers: extraHeaders, credentials = 'same-origin', redirect } = options
   const requestEpoch = authEpoch
-  const headers = { Accept: 'application/json' }
+  const headers = { Accept: 'application/json', ...extraHeaders }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey
   if (!['GET', 'HEAD'].includes(method)) {
@@ -70,7 +71,8 @@ export async function request(path, options = {}) {
       response = await fetch(path, {
         method,
         headers,
-        credentials: 'same-origin',
+        credentials,
+        ...(redirect ? { redirect } : {}),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         ...(controller ? { signal: controller.signal } : {}),
       })

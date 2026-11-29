@@ -21,6 +21,7 @@ const router = createRouter({
     { path: '/library', component: LibraryView },
     { path: '/lists', component: ListsView },
     { path: '/lists/:id', component: ListDetailView },
+    { path: '/shared/:kind(lists|tier-lists)', name: 'shared-list', component: () => import('../views/SharedListView.vue') },
     ...(import.meta.env && import.meta.env.VITE_TIER_LISTS_ENABLED === 'true' ? [{
       path: '/tier-lists', component: () => import('../views/TierListsView.vue'),
       children: [

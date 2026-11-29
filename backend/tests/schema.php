@@ -88,9 +88,10 @@ $versions = [
     '005_create_open_library_state' => 'pending',
     '006_create_tier_lists' => 'pending',
     '007_add_tier_list_custom_media' => 'pending',
+    '008_add_list_sharing' => 'pending',
 ];
 verify($runner->status() === $versions, 'Fresh migrations must be pending.');
-$previousVersions = array_slice(array_keys($versions), 0, -1);
+$previousVersions = array_slice(array_keys($versions), 0, -2);
 $previousDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mfl-schema-006-' . bin2hex(random_bytes(8));
 if (!mkdir($previousDirectory, 0700)) {
     throw new RuntimeException('Could not create the isolated migration fixture directory.');
@@ -114,14 +115,19 @@ $connection->exec("INSERT INTO users (email, password_hash) VALUES ('migration-f
 $previousUser = $connection->lastInsertId();
 $previousMedia = (new MediaRepository($connection))->create('google-books', 'book', 'MigrationFixture', 'Existing book', []);
 $connection->prepare("INSERT INTO user_media (user_id, media_id, status) VALUES (?, ?, 'want-to-read')")->execute([$previousUser, $previousMedia]);
+$previousEntry = $connection->lastInsertId();
+$connection->prepare("INSERT INTO lists (user_id, title) VALUES (?, 'Existing list')")->execute([$previousUser]);
+$previousList = $connection->lastInsertId();
+$connection->prepare('INSERT INTO list_items (list_id, user_media_id) VALUES (?, ?)')->execute([$previousList, $previousEntry]);
 $connection->prepare("INSERT INTO tier_lists (user_id, title, allowed_types, revision) VALUES (?, 'Existing board', 'book', 2)")->execute([$previousUser]);
 $previousBoard = $connection->lastInsertId();
 $connection->prepare("INSERT INTO tier_list_tiers (list_id, tier_key, name, color, position) VALUES
     (?, 'top', 'Top', 'Lime', 0), (?, 'unranked', 'Unranked', 'Slate', 12)")->execute([$previousBoard, $previousBoard]);
 $connection->prepare("INSERT INTO tier_list_items (list_id, tier_key, media_id, position) VALUES (?, 'top', ?, 0)")->execute([$previousBoard, $previousMedia]);
 
-verify($runner->migrate() === array_fill_keys($previousVersions, 'already applied') + ['007_add_tier_list_custom_media' => 'applied'],
-    'An existing 006 database must apply only migration 007.');
+verify($runner->migrate() === array_fill_keys($previousVersions, 'already applied')
+    + ['007_add_tier_list_custom_media' => 'applied', '008_add_list_sharing' => 'applied'],
+    'An existing 006 database must apply only migrations 007 and 008.');
 $placement = $connection->prepare('SELECT i.*, b.revision FROM tier_list_items i JOIN tier_lists b ON b.id = i.list_id WHERE i.list_id = ?');
 $placement->execute([$previousBoard]);
 $row = $placement->fetch();
@@ -131,6 +137,19 @@ verify($row !== false && (string) $row['media_id'] === $previousMedia && $row['t
 $membership = $connection->prepare('SELECT status FROM user_media WHERE user_id = ? AND media_id = ?');
 $membership->execute([$previousUser, $previousMedia]);
 verify($membership->fetchColumn() === 'want-to-read', 'Migration 007 must preserve existing Library entries.');
+$sharing = $connection->prepare('SELECT l.title, l.visibility, l.share_token, li.user_media_id FROM lists l
+    JOIN list_items li ON li.list_id = l.id WHERE l.id = ?');
+$sharing->execute([$previousList]);
+$list = $sharing->fetch();
+verify($list !== false && $list['title'] === 'Existing list' && $list['visibility'] === 'private'
+    && $list['share_token'] === null && (string) $list['user_media_id'] === $previousEntry,
+    'Migration 008 must preserve Custom List memberships and make existing lists private.');
+$sharing = $connection->prepare('SELECT visibility, share_token FROM tier_lists WHERE id = ?');
+$sharing->execute([$previousBoard]);
+verify($sharing->fetch() === ['visibility' => 'private', 'share_token' => null],
+    'Migration 008 must make every existing Tier List private.');
+expectConstraint(static fn () => $connection->prepare("UPDATE lists SET visibility = 'public' WHERE id = ?")->execute([$previousList]),
+    'A shared list must have a share token.');
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$previousUser]);
 $connection->prepare('DELETE FROM media WHERE id = ?')->execute([$previousMedia]);
 

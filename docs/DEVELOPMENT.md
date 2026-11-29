@@ -221,7 +221,7 @@ All list routes require authentication; all mutations require CSRF.
 
 Adding membership returns 201 with `added: true`, or 200 with `added: false` when already present.
 Removing a Library entry automatically removes its list memberships.
-Lists are private; public visibility and sharing are not implemented.
+Owner routes remain private across every visibility setting. Anonymous viewing uses the separate [list sharing routes](#list-sharing).
 
 Membership reads use the authenticated session, return `Cache-Control: no-store`, and do not require CSRF or write data.
 The response is `{"data":{"memberships":[{"listId":"2","userMediaId":"84"}],"nextCursor":null}}`.
@@ -237,6 +237,20 @@ and mutations during a load restart the snapshot (at most three attempts before 
 Account transitions and Library removal clear this cache and reject late results. Other tabs/devices require a refresh.
 The non-destructive `test:api` suite includes `tests/list_memberships_api.php`, using the real route/session pipeline
 and storage doubles that reject all SQL except the bounded ownership-scoped membership read.
+
+### List sharing
+
+Migration 008 adds visibility and a share token to each list type. Existing and new lists default to Private. Unlisted and Public both support anonymous viewing by link. Public is stored separately for future profile integration. Public profiles and list discovery are outside this release.
+
+| Method and path | Access and purpose |
+| --- | --- |
+| `GET /api/v1/list-sharing/{kind}/{id}` | Read the owner's `{visibility, shareToken}` settings. |
+| `PUT /api/v1/list-sharing/{kind}/{id}` | Save `{visibility, replaceLink?}` as the owner with CSRF. |
+| `GET /api/v1/shared/{kind}` | Read a shared list using the `X-List-Share-Token` request header, without a session. |
+
+`kind` is `lists` or `tier-lists`. Tier List routes respect the existing feature gate. Each new link uses 256 bits from `random_bytes`. The web path `/shared/{kind}#<token>` keeps the token in the URL fragment. The frontend sends the token only to the same-origin API, without cookies or redirects. Shared reads use `Cache-Control: no-store`, `X-Robots-Tag: noindex` and a 60-per-minute limit per observed IP. Missing, revoked and malformed links return the same 404. Shared responses include only saved list metadata and ordered cards or tiers, with no account identifiers, tracking, owner IDs or tokens. Artwork loads without a referrer.
+
+Changing visibility or choosing **Replace link** revokes the old link. Private clears the token entirely. Deleting a list removes its link. Changing sharing settings leaves ordering, content timestamps and the Tier List board revision intact. Guests see saved content, including custom media and Unranked. Copies people already made of shared content remain available to them.
 
 ## Headless browser QA and review workflow
 

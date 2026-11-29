@@ -1,5 +1,9 @@
 # MyFunList project history
 
+## Tier List PNG export staging release — 30 November 2026
+
+PR #23 added client-side PNG export of the current Tier List draft in the active theme, including custom media, Unranked and artwork fallbacks. The squash commit `ad7adcb7acb7c1bcafdc463baf7994bcfffff3d3` passed staging deployment, HTTPS API health and the Open Library probe. The release built on PR #22's risk-based development workflow. [PR #23](https://github.com/DarkGuardianMT/myfunlist/pull/23) · [PR #23 staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46321425816) · [PR #22 staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46319203773/attempts/2)
+
 ## Tier Lists custom media staging release — 29 November 2026
 
 PR #21 was reviewed at `92339e0464aab82570d364e7d50c9eedfe3c422c`. The first backup failed because staging PHP lacked `proc_open`. A native transactional dump over pinned SSH stayed on the private host outside Git and the web root. Gzip, SHA-256, the dump completion marker and table coverage passed. Migration 007 preserved application row counts and existing provider placement identities and positions. Archive verification did not include an isolated restore. [Independent CI](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46311741737) · [Failed backup](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46312772239) · [Verified backup and migration](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46313719985)
