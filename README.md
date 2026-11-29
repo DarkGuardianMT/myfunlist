@@ -13,6 +13,7 @@ Discover books, movies, TV shows, and games, then organize and track them in a p
 - Public Media Detail pages with account Library controls and Add to List for saved entries.
 - A persistent Library with media-specific statuses, filtering, sorting, and optional personal ratings from 0.5 to 10 in half-point steps.
 - Private Custom Lists for organizing Library entries across media types.
+- Private Tier Lists for ranking provider media and board-scoped custom entries.
 - Private profiles with display-name editing and password changes.
 - Optional import of legacy browser Library data, preserving the browser copy for recovery.
 - Light and dark themes with responsive navigation.
@@ -24,7 +25,7 @@ Discover books, movies, TV shows, and games, then organize and track them in a p
 | Frontend | Vue 3, Vue Router, Vite, JavaScript, CSS |
 | Backend | PHP 8.2+, Composer, PDO |
 | Database | MySQL / MariaDB |
-| Testing | Node.js test runner, Vue Test Utils, jsdom, PHP scripts |
+| Testing | Node.js test runner, Vue Test Utils, jsdom, PHP scripts, Playwright |
 
 ## Architecture
 
@@ -74,12 +75,9 @@ For hosting, security configuration, and release checks, see [Deployment](docs/D
 
 ## Project Status
 
-MyFunList is under active development. Discover Search V1 has been deployed successfully to staging;
-its focused live-browser QA and full public-launch security/operations checks remain open.
-The features listed above are implemented; anime, public profiles, shared lists, and social features remain future work.
-
-See [Project context](PROJECT_CONTEXT.md) for current architecture, completed UI audit batches and the active roadmap,
-and [Project history](docs/PROJECT_HISTORY.md) for earlier milestones and verification records.
+MyFunList is under active development. Staging includes the PR #21 Tier Lists release and migration 007.
+Public launch, anime, public profiles, shared lists and social features remain future work.
+See [Project context](PROJECT_CONTEXT.md) for the current baseline and [Project history](docs/PROJECT_HISTORY.md) for milestones, UI audits and verification records.
 
 Email verification, password reset, email changes, and account deletion are not implemented.
 Password changes renew the current session but do not invalidate other sessions.

@@ -1,56 +1,44 @@
-# Headless UI testing and review branches
+# Headless UI QA
 
-Use a requested `review/<task-name>` branch. For a new implementation task, fetch origin and branch from the latest `origin/main`, preserving uncommitted work (a separate worktree is appropriate when the current checkout contains unrelated changes). Never commit or push directly to `main`.
+Choose browser checks by risk under [AGENTS.md](../AGENTS.md). Use a focused spec or scenario for a changed flow. Add desktop/mobile or theme coverage when layout or input behavior changes. Run the full browser suite when shared UI behavior or release risk warrants it.
 
-After a meaningful task passes its checks, commit with an English Conventional Commit message and push only its review branch. Share the branch, commit SHA, summary, test results and sanitized evidence links for user/ChatGPT review. Do not merge, deploy or delete branches automatically. A merge into `main` triggers the existing staging deployment, so both that consequence and approval must be explicit. Branch deletion needs separate authorization after successful merge verification. This setup does not add or execute a GitHub Actions workflow.
+## Setup and commands
 
-## Local setup and commands
-
-Use the project's supported Node.js 24.15+ version. Install the locked dependencies and Chromium's headless shell:
+Use Node.js 24.15+. Install locked dependencies and Chromium Headless Shell if missing.
 
 ```sh
 npm ci
 npm run test:ui:install
-npm test
-npm run build
+```
+
+Run only the relevant selection. `npm test` runs Node unit tests separately from Playwright.
+
+```sh
+npm run test:ui -- tests/ui/smoke.spec.js
+npm run test:ui -- --project=mobile --grep "mocked book"
 npm run test:ui
 ```
 
-`npm test` continues to run only `tests/*.test.js`. Playwright runs `tests/ui/*.spec.js` separately. Useful headless selections are `npm run test:ui -- --project=mobile` or `npm run test:ui -- --grep "mocked book"`. Do not use `--headed`, `--debug`, `--ui`, `PWDEBUG`, codegen, UI/report browser launch commands, browser channels or persistent profiles. Configuration rejects headed/debug/UI modes; a headless launch failure must be reported instead of falling back to a visible browser.
+The last command runs the complete browser suite. For enabled Tier Lists tests, set `MYFUNLIST_UI_TEST_TIER_LISTS=true` before running `npm run test:ui -- tests/ui/tierListsIntegration.spec.js`. [Tier Lists test setup](TIER_LISTS_DESIGN.md#phase-5-authenticated-frontend-integration)
 
-`playwright.config.js` starts and stops a dedicated Vite development server at `http://127.0.0.1:4179` using `vite.ui.config.js`. It refuses to reuse another server and fails if the port is occupied. Do not stop an unrelated process or point tests at a different environment to work around that failure. No PHP, XAMPP, MySQL or other backend is started. Private `.env` files are not read by this server, ordinary `VITE_` process values are not exposed, Google credentials are empty and the Open Library frontend gate is explicitly false. The normal Vite/deployment configuration is unchanged.
+## Isolation and failure handling
 
-The two projects are Chromium headless at 1440×900 (desktop) and 390×844 (mobile viewport/touch emulation, not a physical phone). Each test has a new ephemeral browser context without real sessions or accounts. Service workers and downloads are disabled. A browser-context allowlist serves synthetic session/detail/provider/artwork responses, blocks unconfigured non-GET requests, unexpected API paths and unknown external traffic, and permits only the dedicated loopback Vite WebSocket. It never forwards a provider/API request. Keep new tests on the shared fixture: do not use `route.fetch`, direct API clients or unmocked providers. Cinematic account-flow tests can explicitly register exact method/path synthetic API responses, including Library add/update and logout. Those requests are fulfilled inside the route handler, never forwarded; every unregistered mutation is still blocked. This is test-harness isolation, not an OS network sandbox.
+- [Playwright configuration](../playwright.config.js) starts a dedicated Vite server on `127.0.0.1:4179` and refuses to reuse an existing server. If the port is occupied, identify the process or report the blocker. Do not stop unrelated processes or change the target to work around isolation. The [test Vite configuration](../vite.ui.config.js) reads no private dotenv files and has no PHP/MySQL backend or API proxy.
+- Use fresh Chromium headless contexts. The default projects use 1440×900 desktop and 390×844 touch emulation. Add other viewports when the change warrants it. Never use headed, debug or Playwright UI mode, `PWDEBUG`, codegen, visible windows, existing sessions or persistent profiles. Report a headless launch failure without switching to a visible browser.
+- Use the [shared fixture](../tests/ui/fixtures.js) for synthetic sessions, data and assets. It blocks unexpected traffic and permits exact mocked method/path responses. Do not bypass it with `route.fetch`, direct API clients, real accounts, live providers, databases, staging or production. Open Library is off by default. Explicit synthetic harnesses may use mocked pilot responses without activating the provider.
+- Expect only the failures declared by the fixture for specific requests. Report unexpected requests, HTTP failures, console/page errors and runner teardown failures. Review and sanitize failure details before sharing.
 
-`tests/ui/open-library.html` is a separate test entry, excluded from the normal production build. Its harness injects the Discover view's `openLibraryEnabled` prop before mounting the real application, then restores the ordinary `/discover` route. The view passes the same flag to the Open Library component; this also exercises the enabled-default provider. The test-server build flag remains `false`; ordinary application smoke tests still require zero pilot requests. Only tests explicitly opting into `sandbox.openLibraryHarness` and providing `pilotRespond` may receive synthetic pilot responses. No pilot/API request reaches the server or provider. This permits isolated component acceptance without activating deployment.
+## Optional evidence
 
-## Smoke coverage and failure detection
+Record the selected checks, outcomes and material limits in the PR. For a layout regression, inspect the affected viewport or theme and capture only what helps review. Routine output stays ignored under `test-results/`.
 
-- Home/Discover/Login navigation, visible desktop/mobile navigation, discovery-type controls and theme switching.
-- Synthetic Google Books search, keyboard-operated full-information disclosure, language selection/caveat, public detail route and return context.
-- Empty results, one deliberately aborted provider request, explicit Retry and the disabled Open Library gate with zero pilot requests.
-- Enabled-component fixtures: distinct Work/Edition identities and read-only preview, keyboard disclosure/selection, all fields and language modes, cache/history/provider isolation, stale responses, invalid/empty/malformed/404 states, and busy/429/503 cooldowns across catalogue remounts with manual-only retry. Narrow-layout checks also exercise 320px and 768px widths.
-- No horizontal page overflow, search controls within the viewport, unexpected console errors, uncaught page errors, HTTP error responses, failed requests or disallowed network requests.
-
-Only the mocked anonymous-session 401, deliberately induced network-failure message and explicitly supplied pilot error statuses are expected. HTTP expectations are tied to the exact mocked requests. Other failures fail the test; diagnostics report counts rather than raw URLs, response bodies, credentials or console text. Playwright failure context stays in ignored `test-results/`; review and sanitize any useful reproduction before sharing. An expected error state is not evidence of a live provider outage.
-
-## Review evidence
-
-Open Library component tests additionally capture `desktop-open-library-light.png`, `desktop-open-library-dark.png`, `mobile-open-library-light.png` and `mobile-open-library-dark.png`. Their catalogue metadata and artwork are synthetic; screenshots do not validate real provider quality, actual branding delivery or language accuracy.
-
-Ordinary runs place selected screenshots under ignored `test-results/ui/`. To export the eight selected images into a fresh temporary review directory, set `QA_REVIEW_TASK` to a new lowercase hyphenated task slug:
+To export selected suite-generated screenshots, set `QA_REVIEW_TASK` to a fresh lowercase hyphenated slug and run the relevant spec. The fixture writes to `qa/reviews/<task-name>/` without overwriting existing images.
 
 ```powershell
 $env:QA_REVIEW_TASK = 'your-task-name'
-try { npm run test:ui } finally { Remove-Item Env:QA_REVIEW_TASK -ErrorAction SilentlyContinue }
+try { npm run test:ui -- tests/ui/smoke.spec.js } finally { Remove-Item Env:QA_REVIEW_TASK }
 ```
 
-For POSIX shells, use `QA_REVIEW_TASK=your-task-name npm run test:ui`. Each project captures Discover in Light and Media Detail in Dark. Desktop captures show the full page; mobile captures show the viewport, scrolling to the result card for Discover and the top for Detail. This keeps the fixed bottom navigation in its actual viewport position. Existing image paths are never overwritten; choose a fresh run slug if review evidence already exists. No raw trace, video, HAR, storage state, cookie export, browser profile or HTML report is generated for sharing. Screenshots use fictional text/artwork; the provider attribution image is a clearly labeled local mock, so these images do not validate actual branding assets.
+When a detailed review is warranted or requested, add a sanitized `report.md` with the commit, commands, results, viewports, visual findings and reproducible failures. Inspect each shared image. Keep credentials, cookies, sensitive URLs, personal data, raw logs/traces, browser profiles and large generated reports out of Git. Preserve historical evidence and never reuse its paths. Archive and remove only new temporary evidence before an approved merge unless the owner approves retention.
 
-Create `qa/reviews/<task-name>/report.md` with scope/base commit, commands and outcomes, viewport/browser versions, selected screenshot links, visual inspection findings, warnings, limitations and sanitized failure reproduction. Inspect every selected image before committing it, and review `git diff --cached`/file sizes. The ignore rules permit only the report and named desktop/mobile PNG files in review directories; they do not replace manual content review. Do not commit sensitive data, raw traces/videos, large generated reports or private configuration.
-
-These files are temporary review artifacts. Before an approved merge, remove only evidence newly generated by that task unless the user explicitly approves permanent retention. Do not delete historical QA reports or reuse their paths. Current review evidence must remain available until reviewed; this cleanup is not automatic permission to merge or delete branches.
-
-Mocked local browser checks cannot establish backend/authentication persistence, real provider quality, server security, Hostinger readiness, accessibility acceptance, physical-device behavior or staging/production availability. Report local browser QA separately from Node tests, build, deployment and independent live-browser review.
-
-References: [Playwright configuration](https://playwright.dev/docs/test-configuration), [managed web servers](https://playwright.dev/docs/test-webserver), [network mocking](https://playwright.dev/docs/network), [headless browser installation](https://playwright.dev/docs/browsers), [Vite environment options](https://vite.dev/config/shared-options.html#envdir).
+Report local mocked browser results separately from staging HTTP or independent live-browser QA. Loopback checks cover the fixture-driven UI. They leave real provider behavior, backend persistence, physical-device input and screen-reader acceptance to their own checks.
