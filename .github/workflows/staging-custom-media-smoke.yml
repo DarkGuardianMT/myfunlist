@@ -1,0 +1,50 @@
+name: Staging custom media release smoke
+
+on:
+  push:
+    branches: [ops/staging-custom-media-20261129]
+    paths: ['.github/workflows/staging-custom-media-smoke.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-custom-media-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RELEASE_SHA: '015902e3fd7e94017ace5ff3ec710b14f52d4f32'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Verify release and reserve a synthetic account identity
+        id: fixture
+        run: |
+          set -euo pipefail
+          umask 077
+          node scripts/operations/staging-custom-media-smoke.mjs prepare
+          bash scripts/operations/staging-custom-media-fixture.sh prepare > "$RUNNER_TEMP/custom-media-provider.json"
+          echo 'Verified the deployed checkout and migration and reserved an unused synthetic identity.'
+      - name: Exercise authenticated staging over HTTPS
+        run: node scripts/operations/staging-custom-media-smoke.mjs run
+      - name: Verify removal of the synthetic account and its data
+        if: always() && steps.fixture.outcome == 'success'
+        run: bash scripts/operations/staging-custom-media-fixture.sh cleanup
+      - name: Remove private runner files
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/staging-preflight"
+          rm -f -- "$RUNNER_TEMP/custom-media-fixture.json" "$RUNNER_TEMP/custom-media-provider.json"
