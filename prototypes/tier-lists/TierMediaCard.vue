@@ -3,14 +3,14 @@ import MediaArtwork from '../../src/components/MediaArtwork.vue'
 import MediaTypeIcon from '../../src/components/MediaTypeIcon.vue'
 import { CUSTOM_MEDIA_SOURCE } from '../../src/domain/tierListCustomMedia.js'
 
-defineProps({ media: { type: Object, required: true } })
+defineProps({ media: { type: Object, required: true }, noReferrer: Boolean, heading: { type: String, default: 'h3' } })
 const singular = { movie: 'Movie', tv: 'TV show', game: 'Game', book: 'Book' }
 </script>
 
 <template>
   <article class="tier-media-card" :aria-label="media.title">
-    <MediaArtwork :media="media" :linked="false" :no-referrer="media.source === CUSTOM_MEDIA_SOURCE" />
-    <h3 class="tier-media-title">{{ media.title }}</h3>
+    <MediaArtwork :media="media" :linked="false" :no-referrer="noReferrer || media.source === CUSTOM_MEDIA_SOURCE" />
+    <component :is="heading" class="tier-media-title">{{ media.title }}</component>
     <p class="tier-media-type" :data-type="media.mediaType">
       <MediaTypeIcon :type="media.mediaType" />{{ singular[media.mediaType] }}
     </p>

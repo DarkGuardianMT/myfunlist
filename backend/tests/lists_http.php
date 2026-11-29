@@ -15,7 +15,7 @@ final class ListsHttpClient
     {
     }
 
-    public function request(string $method, string $path, ?array $body = null, ?string $token = null): array
+    public function request(string $method, string $path, ?array $body = null, ?string $token = null, ?string $shareToken = null): array
     {
         $headers = ['Accept: application/json'];
         if ($body !== null) {
@@ -23,6 +23,9 @@ final class ListsHttpClient
         }
         if ($token !== null) {
             $headers[] = 'X-CSRF-Token: ' . $token;
+        }
+        if ($shareToken !== null) {
+            $headers[] = 'X-List-Share-Token: ' . $shareToken;
         }
         if ($this->cookies !== []) {
             $pairs = [];
@@ -60,6 +63,7 @@ final class ListsHttpClient
             'status' => $status,
             'body' => $response,
             'json' => $response === '' ? null : json_decode($response, true, 512, JSON_THROW_ON_ERROR),
+            'headers' => $http_response_header,
         ];
     }
 }
@@ -101,7 +105,7 @@ if (!is_dir(dirname($serverLog))) {
     mkdir(dirname($serverLog), 0700, true);
 }
 $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
-    'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test',
+    'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test', 'TIER_LISTS_ENABLED' => 'true',
 ]);
 $process = proc_open(
     [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', 'public', 'public/index.php'],
@@ -293,6 +297,107 @@ try {
         && $detail['list']['updatedAt'] === $itemsPathTimestamp,
         'List detail must reflect live Library status and rating.');
 
+    $createdBoard = $a->request('POST', '/api/v1/tier-lists', ['title' => 'Rankings'], $aToken);
+    verifyLists($createdBoard['status'] === 201, 'The sharing test needs an owned Tier List.');
+    $board = $createdBoard['json']['data'];
+    $boardPath = '/api/v1/tier-lists/' . $board['id'];
+    $providerItem = ['source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => $fixtureSourceIds['movie']];
+    $customItem = ['source' => 'custom', 'mediaType' => 'book', 'sourceId' => '57e31a84-5088-4fb4-b87d-20d811ddc45d',
+        'title' => 'Private draft novel', 'year' => 2024, 'artworkImage' => null];
+    $board['tiers'][0]['items'] = [$providerItem, $customItem];
+    $board['unranked'] = [['source' => 'rawg', 'mediaType' => 'game', 'sourceId' => $fixtureSourceIds['game']]];
+    $updatedBoard = $a->request('PUT', $boardPath, array_intersect_key($board, array_flip([
+        'title','description','allowedTypes','revision','tiers','unranked',
+    ])), $aToken);
+    verifyLists($updatedBoard['status'] === 200, 'The sharing fixture must preserve provider and custom ranking.');
+    $ownedLists = $a->request('GET', '/api/v1/lists')['json']['data'];
+    foreach (['lists' => '/api/v1/lists/' . $listId, 'tier-lists' => $boardPath] as $kind => $ownerPath) {
+        $settingsPath = '/api/v1/list-sharing/' . $kind . '/' . basename($ownerPath);
+        $sharedPath = '/api/v1/shared/' . $kind;
+        $change = static fn (string $visibility, bool $replace = false): array =>
+            $a->request('PUT', $settingsPath, ['visibility' => $visibility, 'replaceLink' => $replace], $aToken);
+        $read = static fn (?string $shareToken): array => $anonymous->request('GET', $sharedPath, shareToken: $shareToken);
+        $original = $a->request('GET', $ownerPath)['json']['data'];
+        $private = ['visibility' => 'private', 'shareToken' => null];
+        verifyLists($a->request('GET', $settingsPath)['json']['data'] === $private, 'Lists must start private.');
+        verifyLists($anonymous->request('GET', $settingsPath)['status'] === 401, 'Anonymous settings must remain private.');
+        verifyLists($a->request('PUT', $settingsPath, ['visibility' => 'unlisted'])['status'] === 403,
+            'Visibility changes must require CSRF.');
+        verifyLists($b->request('GET', $settingsPath)['status'] === 404
+            && $b->request('PUT', $settingsPath, ['visibility' => 'public'], $bToken)['status'] === 404,
+            'Another account cannot read or modify sharing settings.');
+        verifyLists($change('friends')['status'] === 422 && $change('private', true)['status'] === 422,
+            'Invalid visibility settings must be rejected.');
+        $missing = $read(str_repeat('f', 64));
+        verifyLists($missing['status'] === 404 && $missing['json'] === $read('123')['json']
+            && $missing['json'] === $read(null)['json']
+            && in_array('Cache-Control: private, no-store', $missing['headers'], true),
+            'Invalid and missing share links must be indistinguishable and uncacheable.');
+
+        $unlisted = $change('unlisted')['json']['data'] ?? null;
+        $unlistedToken = $unlisted['shareToken'] ?? '';
+        verifyLists(preg_match('/^[a-f0-9]{64}$/D', $unlistedToken) === 1
+            && $change('unlisted')['json']['data'] === $unlisted
+            && $a->request('GET', $settingsPath)['json']['data'] === $unlisted,
+            'An unlisted token must persist and a repeated visibility change must be idempotent.');
+        $shared = $read($unlistedToken);
+        $data = $shared['json']['data'] ?? [];
+        $expectedKeys = $kind === 'lists' ? ['visibility', 'title', 'description', 'items']
+            : ['visibility', 'title', 'description', 'tiers', 'unranked'];
+        verifyLists($shared['status'] === 200 && array_keys($data) === $expectedKeys && $data['visibility'] === 'unlisted'
+            && in_array('Cache-Control: private, no-store', $shared['headers'], true)
+            && in_array('X-Robots-Tag: noindex', $shared['headers'], true)
+            && !array_filter($shared['headers'], static fn (string $header): bool => stripos($header, 'Set-Cookie:') === 0),
+            'Shared data must expose only its projection without starting a session or caching access.');
+        if ($kind === 'lists') {
+            verifyLists(array_column($data['items'], 'title') === array_column(array_column($original['items'], 'media'), 'title'),
+                'Shared Custom Lists must preserve membership order.');
+            $cards = $data['items'];
+        } else {
+            $rank = $data['tiers'][0];
+            verifyLists(array_keys($rank) === ['name', 'color', 'items'] && $rank['name'] === 'S' && $rank['color'] === 'Lime'
+                && array_column($rank['items'], 'title') === ['Movie', $customItem['title']]
+                && $rank['items'][1]['year'] === 2024 && $data['unranked'][0]['title'] === 'Game',
+                'Shared boards must preserve colors, order, custom metadata and the Unranked lane.');
+            $cards = [...$rank['items'], ...$data['unranked']];
+        }
+        foreach ($cards as $card) {
+            $fields = ['title', 'mediaType', 'source', 'artworkImage'];
+            if ($card['source'] === 'custom') $fields[] = 'year';
+            verifyLists(array_keys($card) === $fields, 'A shared card cannot expose IDs or personal tracking data.');
+        }
+        verifyLists($anonymous->request('PUT', $sharedPath, ['title' => 'Edited'], shareToken: $unlistedToken)['status'] === 405
+            && $anonymous->request('GET', $ownerPath, shareToken: $unlistedToken)['status'] === 401
+            && $b->request($kind === 'lists' ? 'PATCH' : 'PUT', $ownerPath, ['title' => 'Edited'], $bToken, $unlistedToken)['status'] === 404,
+            'A share token cannot grant owner reads or write access.');
+        $otherKind = $kind === 'lists' ? 'tier-lists' : 'lists';
+        verifyLists($anonymous->request('GET', '/api/v1/shared/' . $otherKind, shareToken: $unlistedToken)['status'] === 404,
+            'Share tokens must be resolved for the correct list type.');
+
+        $publicToken = $change('public')['json']['data']['shareToken'];
+        verifyLists($read($unlistedToken)['status'] === 404 && $read($publicToken)['json']['data']['visibility'] === 'public',
+            'Publishing must rotate the link and allow anonymous viewing.');
+        $replaced = $change('public', true)['json']['data']['shareToken'];
+        verifyLists($read($publicToken)['status'] === 404 && $read($replaced)['status'] === 200,
+            'Replacing a public link must invalidate the previous token.');
+        $restricted = $change('unlisted')['json']['data']['shareToken'];
+        verifyLists($read($replaced)['status'] === 404 && $read($restricted)['status'] === 200,
+            'Returning a public list to Unlisted must revoke the public token.');
+        verifyLists($change('private')['json']['data'] === $private && $read($restricted)['status'] === 404
+            && $a->request('GET', $ownerPath)['json']['data'] === $original,
+            'Making a list private must revoke sharing and preserve the exact owner view.');
+        $republished = $change('public')['json']['data']['shareToken'];
+        verifyLists($read($republished)['status'] === 200 && $read($restricted)['status'] === 404
+            && $read($replaced)['status'] === 404, 'Republishing a private list cannot restore old links.');
+        if ($kind === 'tier-lists') {
+            verifyLists($a->request('DELETE', $ownerPath, ['revision' => $original['revision']], $aToken)['status'] === 204
+                && $read($republished)['status'] === 404, 'Deleting a Tier List must revoke its link.');
+        } else {
+            $listShareToken = $republished;
+        }
+    }
+    verifyLists($a->request('GET', '/api/v1/lists')['json']['data'] === $ownedLists, 'Visibility must not reorder the owner\'s lists.');
+
     $bookPath = $itemsPath . '/' . $entryIds['book'];
     verifyLists($a->request('DELETE', $bookPath)['status'] === 403,
         'List item removal must require CSRF.');
@@ -360,6 +465,8 @@ try {
     verifyLists($a->request('GET', '/api/v1/lists/' . $listId)['status'] === 404
         && count($a->request('GET', '/api/v1/library')['json']['data']) === 3,
         'Deleting list must not delete Library entries.');
+    verifyLists($anonymous->request('GET', '/api/v1/shared/lists', shareToken: $listShareToken)['status'] === 404,
+        'Deleting a Custom List must revoke its link.');
 
     $cached = $b->request('POST', '/api/v1/library', ['media' => [
         'source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => $fixtureSourceIds['movie'],

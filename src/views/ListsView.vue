@@ -91,7 +91,7 @@ async function submitCreate() {
     <section class="page-intro" aria-labelledby="page-title">
       <p class="cinematic-eyebrow">Your taste. Your collections.</p>
       <h1 id="page-title">Lists</h1>
-      <p>Create private lists to organize books, movies, shows and games from your Library.</p>
+      <p>Create lists to organize books, movies, shows and games from your Library.</p>
     </section>
 
     <p v-if="isAuthLoading" class="library-empty" role="status">Checking your session…</p>
@@ -138,7 +138,7 @@ async function submitCreate() {
               <template v-if="listPreview(list).length"><MediaArtwork v-for="item in listPreview(list)" :key="item.userMedia.id" :media="item.media" :linked="false" /></template>
               <span v-else class="list-art__empty"><MediaTypeIcon type="book" /><span>{{ previewStatus === 'loading' ? 'Loading artwork…' : 'A collection of your own' }}</span></span>
             </RouterLink>
-            <div class="list-summary-card__body"><span class="private-label">Private collection</span>
+            <div class="list-summary-card__body">
             <h3><RouterLink :to="`/lists/${list.id}`">{{ list.title }}</RouterLink></h3>
             <p v-if="list.description" class="list-summary-description">{{ list.description }}</p>
             <p class="list-meta">{{ list.itemCount }} {{ list.itemCount === 1 ? 'item' : 'items' }} · Updated {{ formatListDate(list.updatedAt) }}</p>

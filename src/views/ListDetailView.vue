@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ListMediaCard from '../components/ListMediaCard.vue'
+import ListSharingControls from '../components/ListSharingControls.vue'
 import MediaArtwork from '../components/MediaArtwork.vue'
 import RawgAttribution from '../components/RawgAttribution.vue'
 import TmdbAttribution from '../components/TmdbAttribution.vue'
@@ -175,7 +176,7 @@ async function removeSelected(item) {
     <p v-else-if="isDetailLoading || !isDetailLoaded" class="library-empty" role="status">Loading this list…</p>
     <template v-else-if="selectedList">
       <header class="list-detail-header">
-        <div class="list-detail-header__copy"><p class="cinematic-eyebrow">Private collection · Curated by you</p>
+        <div class="list-detail-header__copy"><p class="cinematic-eyebrow">Custom List</p>
         <h1>{{ selectedList.title }}</h1>
         <p v-if="selectedList.description" class="list-detail-description">{{ selectedList.description }}</p>
         <p class="list-meta">{{ selectedList.itemCount }} {{ selectedList.itemCount === 1 ? 'item' : 'items' }} · Created {{ formatListDate(selectedList.createdAt) }} · Updated {{ formatListDate(selectedList.updatedAt) }}</p>
@@ -206,6 +207,7 @@ async function removeSelected(item) {
         </form>
       </section>
 
+      <ListSharingControls kind="lists" :list-id="listId" :account-id="currentUser.id" />
       <p v-if="feedback" :class="feedbackType === 'alert' ? 'list-error' : 'list-success'" :role="feedbackType">{{ feedback }}</p>
 
       <details class="list-panel list-add-panel list-disclosure" :open="addExpanded" @toggle="addExpanded = $event.target.open">
