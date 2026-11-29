@@ -3,7 +3,8 @@ import test from 'node:test'
 import { effectScope, ref, shallowRef } from 'vue'
 import { addTier, moveMedia, removeMedia, removeTier } from '../prototypes/tier-lists/board.js'
 import { useTierLists } from '../src/composables/useTierLists.js'
-import { getMediaKey } from '../src/domain/mediaIdentity.js'
+import { getMediaDetailRoute, getMediaKey } from '../src/domain/mediaIdentity.js'
+import { customCover, tierMediaKey, validateCustomMedia } from '../src/domain/tierListCustomMedia.js'
 import { boardContent, boardSave, decodeBoard, isBoardId, saveOutcome } from '../src/domain/tierLists.js'
 import { ApiError, clearCsrfToken, request } from '../src/services/apiClient.js'
 import { clearOpenLibraryCache, searchOpenLibrary } from '../src/services/openLibrary.js'
@@ -14,6 +15,8 @@ const media = (source, mediaType, sourceId, title = 'Fixture') => ({ source, med
 const movie = media('tmdb', 'movie', '123')
 const tv = media('tmdb', 'tv', '123')
 const edition = media('open-library', 'book', 'OL123M', 'Exact Edition')
+const novel = { ...media('custom', 'book', '57e31a84-5088-4fb4-b87d-20d811ddc45d', 'The Glass Orchard'),
+  year: 2024, artworkImage: 'https://covers.example.test/orchard.png' }
 const fixture = (changes = {}) => ({
   id: '9007199254740993', title: 'Original', description: null, allowedTypes: ['movie', 'tv', 'book', 'game'],
   revision: 1, createdAt: time, updatedAt: time, tiers: [
@@ -85,6 +88,64 @@ test('PUT uses only exact identities and preserves order and explicit removals f
   })
   draft.allowedTypes = ['game']
   assert.throws(() => boardContent(draft), /allowed media types/)
+})
+
+test('custom media accepts web novels as books and validates every field before preview or Save', () => {
+  const fields = { ...novel, title: '  The Glass Orchard  ', year: '2024' }
+  const { sourceId, ...metadata } = novel
+  assert.deepEqual(validateCustomMedia(fields, ['book']), { errors: {}, media: metadata })
+  const invalid = validateCustomMedia({ ...fields, title: ' ', year: '2e3', artworkImage: 'https://user@covers.example.test/a' }, ['tv'])
+  assert.deepEqual(Object.keys(invalid.errors), ['title', 'mediaType', 'year', 'artworkImage'])
+  for (const url of ['javascript:alert(1)', 'data:image/png;base64,a', '//example.test/a', 'http://example.test/a',
+    'https://@example.test/a', 'https://127.0.0.1/a', 'https://[::1]/a', 'https://service.local/a',
+    'https://example.test:8443/a', 'https://example.test:/a', 'https://example.test:0443/a',
+    'https://example.test\\@other.test/a', 'https://example.test/%zz']) {
+    assert.equal(customCover(url), null, url)
+  }
+  assert.equal(customCover('HTTPS://covers.example.test:443/a'), 'HTTPS://covers.example.test:443/a')
+  assert.equal(getMediaDetailRoute(novel), null)
+  assert.equal(decodeBoard(fixture({ unranked: [{ ...novel, year: 10000 }] })), null)
+  assert.equal(decodeBoard(fixture({ unranked: [{ ...novel, mediaType: { toString: null } }] })), null)
+  assert.equal(decodeBoard(fixture({ unranked: [novel, { ...novel, mediaType: 'tv' }] })), null)
+})
+
+test('custom fields are part of save reconciliation, and removed tier references use the stable UUID', () => {
+  const tiers = fixture().tiers
+  tiers[0].items.push(novel)
+  const saved = board({ tiers })
+  const draft = board({ tiers })
+  assert.equal(removeTier(draft, 's'), true)
+  draft.unranked[2] = { ...novel, mediaType: 'tv', year: 2025, artworkImage: null }
+  const payload = boardSave(draft, saved)
+  assert.deepEqual(payload.unranked, [
+    { source: movie.source, mediaType: movie.mediaType, sourceId: movie.sourceId },
+    { source: tv.source, mediaType: tv.mediaType, sourceId: tv.sourceId },
+    draft.unranked[2],
+  ])
+  assert.equal(payload.removedItems, undefined)
+  assert.equal(saveOutcome({ ...draft, revision: 2 }, saved, payload), 'saved')
+  assert.equal(saveOutcome({ ...draft, revision: 2, unranked: [movie, tv, { ...draft.unranked[2], year: 2024 }] }, saved, payload), 'conflict')
+  assert.equal(saveOutcome({ ...draft, revision: 2, unranked: [movie, tv, { ...draft.unranked[2], artworkImage: novel.artworkImage }] }, saved, payload), 'conflict')
+  assert.equal(removeMedia(draft, tierMediaKey(novel)), true)
+  assert.deepEqual(boardSave(draft, saved).removedItems, [{ source: 'custom', mediaType: 'book', sourceId: novel.sourceId }])
+})
+
+test('the custom draft stays local until Save, and its metadata is cleared on account change', async t => {
+  const { context, state } = workspace(t, { get: async () => board() })
+  await turn()
+  assert.equal(state.addCustom(novel), true)
+  const [custom] = state.draft.value.unranked
+  assert.notEqual(custom.sourceId, novel.sourceId)
+  assert.equal(state.saved.value.unranked.length, 0)
+  assert.equal(state.dirty.value, true)
+  assert.equal(state.editCustom({ ...custom, title: 'The Glass Orchard Adaptation', mediaType: 'tv', artworkImage: null }), true)
+  assert.equal(state.draft.value.unranked[0].sourceId, custom.sourceId)
+  assert.equal(state.draft.value.unranked[0].mediaType, 'tv')
+  context.value = { ...context.value, account: '20' }
+  await turn()
+  assert.equal(state.dirty.value, false)
+  assert.equal(state.draft.value.unranked.length, 0)
+  assert.equal(state.editCustom(custom), false)
 })
 
 test('repository validates cursor monotonicity, response identities and all request shapes', async () => {

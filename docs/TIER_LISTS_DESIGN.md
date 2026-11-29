@@ -1,6 +1,6 @@
 # Tier Lists prototype design
 
-The owner approved the prototype design for the next development phase after independent code and visual review of [PR #16 at `9d8c1d8`](https://github.com/DarkGuardianMT/myfunlist/commit/9d8c1d8682da20b17879bdc21602bae524c82002). The separate development-only Vue entry still runs with fictional records, local artwork and in-memory boards. Reloading restores its sample boards. The [authenticated frontend review](#phase-5-authenticated-frontend-integration) uses the same design and stays outside the normal staging build.
+The owner approved the prototype design after independent code and visual review. The separate development-only Vue entry still runs with fictional records, local artwork and in-memory boards. Reloading restores its sample boards. The authenticated frontend uses the same design. [PR #16 at `9d8c1d8`](https://github.com/DarkGuardianMT/myfunlist/commit/9d8c1d8682da20b17879bdc21602bae524c82002) · [Authenticated frontend](#phase-5-authenticated-frontend-integration)
 
 Run `npm run test:ui:server` and open the [local preview](http://127.0.0.1:4179/prototypes/tier-lists/). Its dedicated loopback configuration has no API proxy and keeps the Open Library build flag disabled. See the [preview entry](../prototypes/tier-lists/main.js), [board operations](../prototypes/tier-lists/board.js) and [headless QA setup](HEADLESS_UI_QA.md).
 
@@ -47,7 +47,7 @@ The collection path is `/api/v1/tier-lists`. Routes use the existing same-origin
 | `PUT /api/v1/tier-lists/{id}` | Replace the settings, ordered ranked tiers and ordered Unranked items using the current integer `revision`. Returns `200` with the persisted board and its incremented revision. |
 | `DELETE /api/v1/tier-lists/{id}` | JSON with the current integer `revision` as the only field. Returns `204`. |
 
-The complete board contains the summary fields through `updatedAt`, `tiers` and `unranked`. Each ranked tier has `key`, `name`, `color` and `items`. Each returned item has `source`, `mediaType`, `sourceId`, the catalogue `title`, and nullable `artworkImage`. Timestamps are UTC ISO 8601 strings. Request items contain only the exact canonical identity. A compact PUT example follows.
+The complete board contains the summary fields through `updatedAt`, `tiers` and `unranked`. Each ranked tier has `key`, `name`, `color` and `items`. Returned provider items have `source`, `mediaType`, `sourceId`, the catalogue `title`, and nullable `artworkImage`. Timestamps are UTC ISO 8601 strings. Provider items in a request contain only the exact canonical identity. [Custom media fields](#custom-media)
 
 ```json
 {
@@ -71,7 +71,7 @@ POST accepts an optional `Idempotency-Key` header of 1–128 ASCII letters, digi
 - Titles have 1–120 Unicode characters, descriptions have at most 1,000, and ranked tier names have 1–40. Text is trimmed. An empty optional description becomes `null`. Control characters are rejected, with tabs and line breaks allowed in descriptions.
 - Boards require 1–12 ranked tiers and support up to 100 items across all lanes. Tier keys start with a lowercase ASCII letter and use up to 40 lowercase ASCII letters, digits, hyphens or underscores. Keys are unique within the board and `unranked` is reserved. Requests use the six palette names shown in the schema table.
 - Types are a nonempty, distinct selection from `movie`, `tv`, `book`, `game`. Identities and provider/type pairs follow the existing rules. TMDb movie and TV IDs remain distinct. Source IDs are case-sensitive and Open Library accepts only exact Edition IDs (`OL…M`). A missing catalogue identity returns `422 unknown_media` with a generic `items` message. [Server media rules](../backend/src/Domain/MediaRules.php)
-- POST, PUT and DELETE limit bodies to 8 KiB, 64 KiB and 4 KiB respectively. Malformed JSON or the wrong content type returns 400. A body above its limit returns `413 request_too_large`. Other validation failures return `422 validation_error` with safe field details. Internal errors use the existing generic response. Body metadata, owner IDs and client-supplied positions are rejected.
+- POST, PUT and DELETE limit bodies to 8 KiB, 384 KiB and 4 KiB respectively. Malformed JSON or the wrong content type returns 400. A body above its limit returns `413 request_too_large`. Other validation failures return `422 validation_error` with safe field details. Internal errors use the existing generic response. Provider metadata, owner IDs and client-supplied positions are rejected.
 
 ### Rollout and remaining work
 
@@ -116,13 +116,13 @@ Phase 4 verification passed 126 isolated preparation API assertions and 12 datab
 
 ## Phase 5 authenticated frontend integration
 
-`VITE_TIER_LISTS_ENABLED` is a build-time switch. Only the exact value `true` includes the Tier Lists routes and inserts the navigation entry. With the default off, the normal build excludes the editor and production navigation follows its existing layout. The enabled editor uses the app’s shared theme and account controls, including the approved five-slot mobile layout. The separate PHP `TIER_LISTS_ENABLED` gate remains disabled. This review applies no migration or staging setting.
+`VITE_TIER_LISTS_ENABLED` is a build-time switch. Only the exact value `true` includes the Tier Lists routes and inserts the navigation entry. The staging workflow opts into the enabled editor, which uses the app’s shared theme and account controls, including the approved five-slot mobile layout. The separate PHP `TIER_LISTS_ENABLED` gate is configured per environment and defaults to off.
 
 For isolated browser verification, set `MYFUNLIST_UI_TEST_TIER_LISTS=true` and run `npm run test:ui -- tests/ui/tierListsIntegration.spec.js`. The dedicated loopback Vite configuration reads neither private dotenv files nor provider credentials and forwards no API traffic. The Playwright fixture serves exact synthetic session, catalogue and API responses. An isolated test entry enables only the mocked Open Library component flow. Ordinary builds and ordinary headless smoke tests use their existing provider flags.
 
 The authenticated route loads account-owned summaries and follows `nextCursor` with Load more. The overview shows the available summary fields and uses allowed media type labels as its visual cue. The overview API contains no artwork previews or Unranked count. Creation sends title, description and allowed types, then navigates to the server-created board with S–D and Unranked. An uncertain response keeps the original payload and idempotency key in memory for an explicit retry in the same session. After a full page reload, check the overview before creating the board again.
 
-The editor keeps the last accepted server snapshot and an editable draft. Tier keys map to stable editor IDs and item payloads contain only `source`, `mediaType` and `sourceId`. The aggregate PUT sends the saved revision, ordered ranked and Unranked placements, and explicit `removedItems` for items discarded from deleted tiers. Removing a populated tier moves its cards to Unranked until the user changes or removes them. The editor enforces 12 ranked tiers and 100 board items. Deleting a clean board requires confirmation and sends the saved revision.
+The editor keeps the last accepted server snapshot and an editable draft. Tier keys map to stable editor IDs and provider item payloads contain only `source`, `mediaType` and `sourceId`. The aggregate PUT sends the saved revision, ordered ranked and Unranked placements, and explicit `removedItems` for items discarded from deleted tiers. Removing a populated tier moves its cards to Unranked until the user changes or removes them. The editor enforces 12 ranked tiers and 100 board items. Deleting a clean board requires confirmation and sends the saved revision.
 
 Save accepts the validated server snapshot and clears the dirty state. If the outcome is uncertain, one GET checks the current revision and ordered content. Only a matching next revision confirms the attempted save. An unchanged revision permits a manual retry with the original concurrency guard. Changed content keeps the draft and offers side-by-side comparison and an explicit discard and reload action. A confirmed revision conflict always keeps the draft until that user action. Session expiry clears private state, deleted boards show a controlled unavailable message, and rate limits show the server’s retry interval.
 
@@ -135,6 +135,30 @@ Account and board changes invalidate pending responses. Closing the picker preve
 Phase 5 verification passed 16 focused unit tests, 433 full unit tests with 13 existing Windows platform skips, both build variants, and the database-independent PHP provider, API and safety suites. The headless review exercised the gated shell with synthetic data and inspected both themes at 1440px, 768px, 390px and 320px. [Frontend QA results and screenshots](../qa/reviews/tier-lists-frontend-integration/report.md)
 
 Remaining rollout work includes independent live-browser, physical touch and screen-reader acceptance, board quotas and write budgets, MySQL 8 compatibility where applicable, and separately approved migration and feature activation.
+
+## Custom media
+
+Open **Add media** and choose **Manual Add**. Enter a title and a media type allowed on the draft board. Choose **Book** for a web novel. Year and cover are optional. The preview updates when you leave the cover field and falls back when the image is missing or cannot load. A new card goes to Unranked. Its Move dialog also offers **Edit metadata** and **Remove from board**. Use Move or desktop drag-and-drop to rank it, then use the board's **Save** to persist all changes. Edits and removals take effect on Save and follow the existing unsaved-draft and conflict recovery flows.
+
+Custom cards use the existing authenticated, CSRF-protected aggregate `PUT /api/v1/tier-lists/{id}`. Include the complete custom card inline in a ranked tier or in `unranked`.
+
+```json
+{
+  "source": "custom",
+  "mediaType": "book",
+  "sourceId": "57e31a84-5088-4fb4-b87d-20d811ddc45d",
+  "title": "The Glass Orchard",
+  "year": 2024,
+  "artworkImage": null
+}
+```
+
+- The client generates a lowercase UUID v4 for a new card. The identity is board-scoped and survives media-type edits. A matching UUID within the board updates its metadata. Keep the same UUID when moving or editing. The board rejects duplicate UUIDs even if their types differ. GET returns the same fields and canonicalizes omitted year and cover values to `null`.
+- Titles are trimmed and must contain 1–200 Unicode characters without controls. Year, when present, is a JSON integer from 1 to 9999. Artwork URLs may be up to 2,048 ASCII characters and must use HTTPS with a DNS hostname and the standard port. IP literals, credentials, local hostnames and unsafe characters are rejected. The browser loads the image directly with no referrer. MyFunList does not verify the remote content, DNS resolution or availability, and its server makes no request to the image host.
+- Omit a custom card to remove it from a retained tier or from Unranked. When dropping a tier and removing a card in the same save, supply its identity in `removedItems` using only `source`, `mediaType` and `sourceId`. Otherwise the existing rule retains it in Unranked. An uncertain Save compares metadata as well as identities and order.
+- Migration 007 extends `tier_list_items`. Provider and custom entries use the same ordered positions and board-wide 100-item cap. Each row holds either a shared media foreign key or a private UUID and metadata. The existing owner-scoped board lock and revision protect both within one transaction. Tier and account deletion cascades through the placements. Custom entries have no Library membership, shared catalogue record, provider attachment or public Detail route. [Migration 007](../backend/database/migrations/007_add_tier_list_custom_media.php)
+
+Migration 007 must be applied before deploying this version to an environment with Tier Lists enabled. Follow the existing manual backup and migration procedure only with separate release approval. If custom cards have been saved, an older backend cannot read them and may drop them on a board save. Account for those writes in the rollback plan. The review changes no feature flags or deployment settings. [Database backup and rollback](DEPLOYMENT.md#database-backup-and-rollback) · [Local QA report](../qa/reviews/tier-lists-custom-media/report.md)
 
 ## Retained QA
 

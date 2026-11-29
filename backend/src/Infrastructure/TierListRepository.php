@@ -6,6 +6,8 @@ namespace MyFunList\Infrastructure;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use MyFunList\TierLists\TierListCustomMedia;
+use MyFunList\TierLists\TierListDraft;
 use MyFunList\TierLists\TierListMedia;
 use PDO;
 use PDOException;
@@ -77,7 +79,8 @@ final class TierListRepository
     public function lanes(string $id): array
     {
         $rows = $this->run(<<<'SQL'
-SELECT t.tier_key, t.name, t.color, m.source, m.media_type, m.source_id, m.title, m.metadata
+SELECT t.tier_key, t.name, t.color, m.source, m.media_type, m.source_id, m.title, m.metadata,
+    i.custom_id, i.custom_type, i.custom_title, i.custom_year, i.custom_artwork
 FROM tier_list_tiers t
 LEFT JOIN tier_list_items i ON i.list_id = t.list_id AND i.tier_key = t.tier_key
 LEFT JOIN media m ON m.id = i.media_id
@@ -88,7 +91,9 @@ SQL, [$id])->fetchAll();
         foreach ($rows as $row) {
             $key = $row['tier_key'];
             $lanes[$key] ??= ['key' => $key, 'name' => $row['name'], 'color' => $row['color'], 'items' => []];
-            if ($row['source'] !== null) {
+            if ($row['custom_id'] !== null) {
+                $lanes[$key]['items'][] = TierListCustomMedia::card($row);
+            } elseif ($row['source'] !== null) {
                 $lanes[$key]['items'][] = TierListMedia::card($row, json_decode($row['metadata'], true, 512, JSON_THROW_ON_ERROR));
             }
         }
@@ -97,15 +102,16 @@ SQL, [$id])->fetchAll();
 
     public function writeLanes(string $id, array $tiers, array $unranked, array $ids, bool $replace = false): void
     {
-        $tiers[] = ['key' => 'unranked', 'name' => 'Unranked', 'color' => 'Slate', 'items' => $unranked];
+        $tiers[] = ['key' => TierListDraft::UNRANKED, 'name' => 'Unranked', 'color' => 'Slate', 'items' => $unranked];
         $tierRows = [];
         $itemRows = [];
         foreach ($tiers as $position => $tier) {
             $key = $tier['key'];
-            $tierRows[] = [$id, $key, $tier['name'], $tier['color'], $key === 'unranked' ? 12 : $position];
+            $tierRows[] = [$id, $key, $tier['name'], $tier['color'], $key === TierListDraft::UNRANKED ? TierListDraft::MAX_TIERS : $position];
             foreach ($tier['items'] as $itemPosition => $item) {
-                $mediaId = $ids[implode(':', [$item['source'], $item['mediaType'], $item['sourceId']])];
-                $itemRows[] = [$id, $key, $mediaId, $itemPosition];
+                $itemRows[] = $item['source'] === TierListCustomMedia::SOURCE
+                    ? [$id, $key, null, $itemPosition, $item['sourceId'], $item['mediaType'], $item['title'], $item['year'], $item['artworkImage']]
+                    : [$id, $key, $ids[TierListDraft::identityKey($item)], $itemPosition, null, null, null, null, null];
             }
         }
 
@@ -115,7 +121,8 @@ SQL, [$id])->fetchAll();
         }
         $this->insertRows('INSERT INTO tier_list_tiers (list_id, tier_key, name, color, position) VALUES ', $tierRows);
         if ($itemRows !== []) {
-            $this->insertRows('INSERT INTO tier_list_items (list_id, tier_key, media_id, position) VALUES ', $itemRows);
+            $this->insertRows('INSERT INTO tier_list_items (list_id, tier_key, media_id, position,'
+                . ' custom_id, custom_type, custom_title, custom_year, custom_artwork) VALUES ', $itemRows);
         }
     }
 

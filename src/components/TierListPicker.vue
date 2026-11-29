@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TierDialog from '../../prototypes/tier-lists/TierDialog.vue'
 import TierMediaCard from '../../prototypes/tier-lists/TierMediaCard.vue'
+import TierListCustomMediaForm from './TierListCustomMediaForm.vue'
 import { useLibrary } from '../composables/useLibrary.js'
 import { tierListError } from '../composables/useTierLists.js'
 import { getMediaKey, isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
@@ -16,6 +17,7 @@ const props = defineProps({
   discoverTypes: { type: Array, required: true },
   includedKeys: { type: Set, required: true },
   addLibrary: { type: Function, required: true },
+  addCustom: { type: Function, required: true },
   prepare: { type: Function, required: true },
   preparing: Boolean,
   prepareCooldownUntil: Number,
@@ -24,7 +26,7 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 const { displayLibraryItems, isLibraryLoaded, isLibraryLoading, libraryError, loadLibrary } = useLibrary()
 const tab = ref('library')
-const tabs = [{ id: 'library', label: 'My Library' }, { id: 'discover', label: 'Discover' }]
+const tabs = [{ id: 'library', label: 'My Library' }, { id: 'discover', label: 'Discover' }, { id: 'manual', label: 'Manual Add' }]
 const libraryQuery = ref('')
 const libraryType = ref('all')
 const categories = computed(() => MEDIA_CATEGORIES.filter(({ id }) => props.allowedTypes.includes(id)))
@@ -78,8 +80,11 @@ function selectTab(id) {
 function navigateTabs(event) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
   event.preventDefault()
-  const next = event.key === 'Home' ? 'library' : event.key === 'End' ? 'discover'
-    : tab.value === 'library' ? 'discover' : 'library'
+  const current = tabs.findIndex(choice => choice.id === tab.value)
+  const offset = event.key === 'ArrowLeft' ? -1 : 1
+  const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : (current + offset + tabs.length) % tabs.length
+  const next = tabs[index].id
   selectTab(next)
   document.getElementById('picker-tab-' + next)?.focus()
 }
@@ -175,6 +180,11 @@ async function runSearch(query = discoverQuery.value.trim(), renew = false) {
 function pickLibrary(item) {
   if (full.value || props.includedKeys.has(getMediaKey(item))) return
   if (props.addLibrary(item)) announcement.value = item.title + ' added to Unranked.'
+}
+function pickCustom(fields) {
+  if (full.value || !props.addCustom(fields)) return false
+  announcement.value = fields.title + ' added to Unranked. Save the board to keep it.'
+  return true
 }
 async function pickDiscover(result) {
   const item = result.card
@@ -279,12 +289,16 @@ async function pickDiscover(result) {
         </TierMediaCard>
       </div>
     </div>
-    <p class="tier-screen-reader" role="status">{{ announcement }}</p>
+    <div id="picker-panel-manual" v-show="tab === 'manual'" role="tabpanel" aria-labelledby="picker-tab-manual">
+      <TierListCustomMediaForm :allowed-types="allowedTypes" :disabled="full" :submit-media="pickCustom" />
+    </div>
+    <p :class="tab === 'manual' && announcement ? 'tier-picker-message' : 'tier-screen-reader'" role="status">{{ announcement }}</p>
     <template #footer><button type="button" class="tl-button tl-primary" @click="emit('close')">Done</button></template>
   </TierDialog>
 </template>
 
 <style scoped>
+.tier-picker-tabs { flex-wrap: wrap; }
 .tier-discover-search { display: flex; flex-wrap: wrap; }
 .tier-discover-search label { min-width: 0; flex: 1 1 8rem; }
 .tier-discover-search label:has(input) { flex-grow: 2; }

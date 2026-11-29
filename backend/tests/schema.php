@@ -87,9 +87,53 @@ $versions = [
     '004_create_rate_limit_counters' => 'pending',
     '005_create_open_library_state' => 'pending',
     '006_create_tier_lists' => 'pending',
+    '007_add_tier_list_custom_media' => 'pending',
 ];
 verify($runner->status() === $versions, 'Fresh migrations must be pending.');
-verify($runner->migrate() === array_fill_keys(array_keys($versions), 'applied'), 'Fresh migrations must apply once.');
+$previousVersions = array_slice(array_keys($versions), 0, -1);
+$previousDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mfl-schema-006-' . bin2hex(random_bytes(8));
+if (!mkdir($previousDirectory, 0700)) {
+    throw new RuntimeException('Could not create the isolated migration fixture directory.');
+}
+try {
+    foreach ($previousVersions as $version) {
+        if (!copy(dirname(__DIR__) . '/database/migrations/' . $version . '.php', $previousDirectory . '/' . $version . '.php')) {
+            throw new RuntimeException('Could not prepare the migration fixture.');
+        }
+    }
+    $previousRunner = new MigrationRunner($connection, $previousDirectory, $config['database']);
+    verify($previousRunner->migrate() === array_fill_keys($previousVersions, 'applied'), 'Fresh migrations through 006 must apply once.');
+} finally {
+    foreach (glob($previousDirectory . '/*.php') ?: [] as $path) {
+        unlink($path);
+    }
+    rmdir($previousDirectory);
+}
+
+$connection->exec("INSERT INTO users (email, password_hash) VALUES ('migration-fixture@example.test', 'fixture')");
+$previousUser = $connection->lastInsertId();
+$previousMedia = (new MediaRepository($connection))->create('google-books', 'book', 'MigrationFixture', 'Existing book', []);
+$connection->prepare("INSERT INTO user_media (user_id, media_id, status) VALUES (?, ?, 'want-to-read')")->execute([$previousUser, $previousMedia]);
+$connection->prepare("INSERT INTO tier_lists (user_id, title, allowed_types, revision) VALUES (?, 'Existing board', 'book', 2)")->execute([$previousUser]);
+$previousBoard = $connection->lastInsertId();
+$connection->prepare("INSERT INTO tier_list_tiers (list_id, tier_key, name, color, position) VALUES
+    (?, 'top', 'Top', 'Lime', 0), (?, 'unranked', 'Unranked', 'Slate', 12)")->execute([$previousBoard, $previousBoard]);
+$connection->prepare("INSERT INTO tier_list_items (list_id, tier_key, media_id, position) VALUES (?, 'top', ?, 0)")->execute([$previousBoard, $previousMedia]);
+
+verify($runner->migrate() === array_fill_keys($previousVersions, 'already applied') + ['007_add_tier_list_custom_media' => 'applied'],
+    'An existing 006 database must apply only migration 007.');
+$placement = $connection->prepare('SELECT i.*, b.revision FROM tier_list_items i JOIN tier_lists b ON b.id = i.list_id WHERE i.list_id = ?');
+$placement->execute([$previousBoard]);
+$row = $placement->fetch();
+verify($row !== false && (string) $row['media_id'] === $previousMedia && $row['tier_key'] === 'top'
+    && (int) $row['position'] === 0 && $row['custom_id'] === null && (int) $row['revision'] === 2,
+    'Migration 007 must preserve existing provider placements and revisions.');
+$membership = $connection->prepare('SELECT status FROM user_media WHERE user_id = ? AND media_id = ?');
+$membership->execute([$previousUser, $previousMedia]);
+verify($membership->fetchColumn() === 'want-to-read', 'Migration 007 must preserve existing Library entries.');
+$connection->prepare('DELETE FROM users WHERE id = ?')->execute([$previousUser]);
+$connection->prepare('DELETE FROM media WHERE id = ?')->execute([$previousMedia]);
+
 verify($runner->status() === array_fill_keys(array_keys($versions), 'applied'), 'Migration tracking must record all versions.');
 verify($runner->migrate() === array_fill_keys(array_keys($versions), 'already applied'), 'Rerunning must not reapply DDL.');
 verify((int) $connection->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() === count($versions),

@@ -18,8 +18,10 @@ const toCard = media => ({
 })
 const identity = ({ source, mediaType, sourceId }) => ({ source, mediaType, sourceId })
 const theme = async (page, value) => {
-  const target = page.getByRole('button', { name: 'Switch to ' + value + ' mode' }).filter({ visible: true })
-  await target.click()
+  if (await page.locator('html').getAttribute('data-theme') !== value) {
+    const target = page.getByRole('button', { name: 'Switch to ' + value + ' mode' }).filter({ visible: true })
+    await target.click()
+  }
   await expect(page.locator('html')).toHaveAttribute('data-theme', value)
 }
 
@@ -53,13 +55,18 @@ function mockBoards(sandbox) {
     }
     sandbox.apiResponses['PUT ' + path] = request => {
       const body = request.postDataJSON()
-      for (const item of [...body.unranked, ...body.tiers.flatMap(tier => tier.items), ...body.removedItems || []]) {
+      for (const item of [...body.unranked, ...body.tiers.flatMap(tier => tier.items)]) {
+        expect(Object.keys(item).sort()).toEqual(item.source === 'custom'
+          ? ['artworkImage', 'mediaType', 'source', 'sourceId', 'title', 'year'] : ['mediaType', 'source', 'sourceId'])
+      }
+      for (const item of body.removedItems || []) {
         expect(Object.keys(item).sort()).toEqual(['mediaType', 'source', 'sourceId'])
       }
       expect(request.headers()['x-csrf-token']).toBe('synthetic-complete-token')
       state.saves.push(body)
       const previous = state.boards.get(id)
-      const resolve = item => state.catalogue.find(media => JSON.stringify(identity(media)) === JSON.stringify(item))
+      const resolve = item => item.source === 'custom' ? item
+        : state.catalogue.find(media => JSON.stringify(identity(media)) === JSON.stringify(item))
       const next = { ...previous, title: body.title, description: body.description, revision: previous.revision + 1,
         allowedTypes: body.allowedTypes, tiers: body.tiers.map(tier => ({ ...tier, items: tier.items.map(resolve) })),
         unranked: body.unranked.map(resolve) }
@@ -205,6 +212,171 @@ test.describe('isolated Tier Lists integration', () => {
     expect(state.saves).toHaveLength(1)
   })
 
+  test('custom media validates, previews, moves, saves with provider items, edits and removes', async ({ page, sandbox }, info) => {
+    const state = mockBoards(sandbox)
+    const title = 'The Glass Orchard'
+    const updatedTitle = 'The Glass Orchard Adaptation'
+    const cover = 'https://ui-fixtures.invalid/orchard-cover.svg'
+    const unavailableCover = 'https://ui-fixtures.invalid/unavailable-cover.png'
+    const width = page.viewportSize().width
+    sandbox.artwork[cover] = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 180"><rect width="120" height="180" fill="#253553"/><circle cx="60" cy="58" r="26" fill="#ffc17d"/><path d="M0 162 46 90 72 126 96 104 120 151V180H0Z" fill="#597c8a"/><text x="60" y="33" fill="white" font-family="sans-serif" font-size="10" text-anchor="middle">GLASS ORCHARD</text></svg>'
+    sandbox.artwork[unavailableCover] = { contentType: 'text/plain', body: 'Synthetic non-image response' }
+    const referrers = []
+    page.on('request', request => {
+      if ([cover, unavailableCover].includes(request.url())) referrers.push(request.headers().referer)
+    })
+    const manual = page.getByRole('tab', { name: 'Manual Add' })
+    const panel = page.getByRole('tabpanel', { name: 'Manual Add' })
+    const coverField = page.getByLabel('Cover image HTTPS URL (optional)', { exact: true })
+    const titleField = dialog(page).getByLabel('Title', { exact: true })
+    const yearField = page.getByLabel('Year (optional)', { exact: true })
+    const typeField = page.getByRole('combobox', { name: 'Media type', exact: true })
+    const customAction = name => button(page, 'Move or remove ' + name)
+    async function fillNovel() {
+      await titleField.fill(title)
+      await typeField.selectOption('book')
+      await yearField.fill('2024')
+    }
+    await page.goto('/tier-lists/' + boardId)
+    await theme(page, 'light')
+    await picker(page)
+    await page.getByRole('tab', { name: 'My Library' }).focus()
+    await page.keyboard.press('End')
+    await expect(manual).toBeFocused()
+    await expect(panel).toContainText('For web novels, choose Book.')
+    await button(page, 'Add to Unranked').click()
+    await expect(titleField).toBeFocused()
+    await expect(panel).toContainText('Enter a title of 1 to 200 characters.')
+    await expect(panel).toContainText('Select a media type allowed on this board.')
+    await fillNovel()
+    await yearField.fill('10000')
+    await coverField.fill('https://127.0.0.1/art.png')
+    await button(page, 'Add to Unranked').click()
+    await expect(yearField).toBeFocused()
+    await expect(panel).toContainText('Enter a whole year from 1 to 9999.')
+    await expect(panel).toContainText('Enter an HTTPS image URL on a public hostname.')
+    await expect(panel.getByText('No cover', { exact: true })).toBeVisible()
+    await yearField.fill('2024')
+    await coverField.fill(unavailableCover)
+    await coverField.blur()
+    await expect.poll(() => referrers.length).toBeGreaterThanOrEqual(1)
+    await expect(panel.getByText('No cover', { exact: true })).toBeVisible()
+    await coverField.fill(cover)
+    await coverField.blur()
+    await panel.getByRole('img', { name: 'Artwork for ' + title }).evaluate(image => image.decode())
+    await expect(panel.getByRole('img')).toHaveAttribute('referrerpolicy', 'no-referrer')
+    await checkLayout(page)
+    await capture(page, info, width + '-light-manual-add', dialog(page), true)
+    await button(page, 'Done').click()
+    await theme(page, 'dark')
+    await picker(page)
+    await manual.click()
+    await fillNovel()
+    await checkLayout(page)
+    await capture(page, info, width + '-dark-manual-add', dialog(page), true)
+    await coverField.fill(cover)
+    await coverField.blur()
+    await button(page, 'Add to Unranked').click()
+    await expect(dialog(page).getByRole('status').last()).toContainText('Save the board to keep it')
+    await page.getByRole('tab', { name: 'My Library' }).click()
+    await page.getByLabel('Search your Library').fill(title)
+    await expect(dialog(page)).toContainText('No Library items match your filters.')
+    expect(state.prepare).toEqual([])
+    expect(state.saves).toEqual([])
+    await button(page, 'Done').click()
+    await expect(lane(page, 'Unranked').getByRole('article', { name: title, exact: true })).toBeVisible()
+    await page.getByRole('link', { name: /Back to Tier Lists/ }).click()
+    await expect(dialog(page)).toHaveAccessibleName('Leave with unsaved changes?')
+    await button(page, 'Keep editing').click()
+    await customAction(title).click()
+    await page.getByLabel('Destination tier').selectOption('s')
+    await page.getByLabel('Placement').selectOption('0')
+    await button(page, 'Move item').click()
+    await expect(lane(page, 'S').locator('h3').first()).toHaveText(title)
+    if (info.project.name === 'desktop') {
+      await customAction(title).locator('.tier-item-grip').hover()
+      await page.mouse.down()
+      const target = await lane(page, 'A').locator('.tier-lane-empty').boundingBox()
+      await page.mouse.move(target.x + 20, target.y + 15, { steps: 12 })
+      await page.mouse.move(target.x + 22, target.y + 17)
+      await page.mouse.up()
+      await expect(lane(page, 'A').getByRole('article', { name: title })).toBeVisible()
+      await customAction(title).click()
+      await page.getByLabel('Destination tier').selectOption('s')
+      await page.getByLabel('Placement').selectOption('0')
+      await button(page, 'Move item').click()
+    }
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    const [custom, provider] = state.saves[0].tiers[0].items
+    expect(custom).toEqual({ source: 'custom', mediaType: 'book', sourceId: expect.stringMatching(/^[\da-f-]{36}$/),
+      title, year: 2024, artworkImage: cover })
+    expect(provider).toEqual(identity(state.records.book[4]))
+    await page.reload()
+    await expect(lane(page, 'S').locator('h3').first()).toHaveText(title)
+    const card = lane(page, 'S').getByRole('article', { name: title, exact: true })
+    await theme(page, 'dark')
+    if (info.project.name === 'mobile') await lane(page, 'S').getByRole('heading', { level: 2 }).evaluate(element => element.scrollIntoView({ block: 'start' }))
+    await card.scrollIntoViewIfNeeded()
+    await card.getByRole('img').evaluate(image => image.decode())
+    await capture(page, info, width + '-dark-mixed-board', card, true)
+    await theme(page, 'light')
+    if (info.project.name === 'mobile') await lane(page, 'S').getByRole('heading', { level: 2 }).evaluate(element => element.scrollIntoView({ block: 'start' }))
+    await capture(page, info, width + '-light-mixed-board', card, true)
+    await customAction(title).click()
+    await button(page, 'Edit metadata').click()
+    await expect(dialog(page)).toHaveAccessibleName('Edit custom media')
+    await expect(titleField).toHaveValue(title)
+    await expect(yearField).toHaveValue('2024')
+    await titleField.fill(updatedTitle)
+    await typeField.selectOption('tv')
+    await yearField.fill('')
+    await coverField.fill('')
+    await button(page, 'Apply changes').click()
+    await expect(customAction(updatedTitle)).toBeFocused()
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    expect(state.saves[1].tiers[0].items[0]).toEqual({ ...custom, title: updatedTitle, mediaType: 'tv', year: null, artworkImage: null })
+    await page.reload()
+    await expect(lane(page, 'S').locator('h3').first()).toHaveText(updatedTitle)
+    await expect(lane(page, 'S').getByRole('article', { name: updatedTitle }).getByText('No poster')).toBeVisible()
+    await customAction(updatedTitle).click()
+    await button(page, 'Remove from board').click()
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    await page.reload()
+    await expect(lane(page, 'S').locator('h3').first()).toHaveText(state.records.book[4].title)
+    await expect(customAction(updatedTitle)).toHaveCount(0)
+    expect(sandbox.apiCalls).not.toContain('POST /api/v1/library')
+    expect(referrers.length).toBeGreaterThan(1)
+    expect(referrers.every(value => !value)).toBe(true)
+  })
+
+  test('a stale custom metadata save keeps the private draft for comparison and explicit reload', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    const custom = { source: 'custom', mediaType: 'book', sourceId: '57e31a84-5088-4fb4-b87d-20d811ddc45d',
+      title: 'The Glass Orchard', year: 2024, artworkImage: null }
+    const saved = state.boards.get(boardId)
+    saved.unranked.push(custom)
+    state.onSave = old => {
+      state.boards.set(boardId, { ...old, revision: 2, unranked: [old.unranked[0], { ...custom, year: 2026 }] })
+      return failure(409, 'revision_conflict')
+    }
+    await page.goto('/tier-lists/' + boardId)
+    await button(page, 'Move or remove ' + custom.title).click()
+    await button(page, 'Edit metadata').click()
+    await page.getByLabel('Year (optional)', { exact: true }).fill('2025')
+    await button(page, 'Apply changes').click()
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-integration').getByRole('alert')).toContainText('Your draft is still here')
+    await button(page, 'Compare versions').click()
+    await expect(dialog(page)).toContainText('Custom · 2025')
+    await expect(dialog(page)).toContainText('Custom · 2026')
+    await button(page, 'Discard draft and reload').click()
+    await expect(lane(page, 'Unranked')).toContainText('Custom · 2026')
+    expect(state.saves).toHaveLength(1)
+  })
+
   test('Open Library requires a renewed exact Edition and never retries a preparation automatically', async ({ page, sandbox }) => {
     const state = mockBoards(sandbox)
     pilotCatalogue(sandbox)
@@ -328,6 +500,11 @@ test.describe('isolated Tier Lists integration', () => {
       if (width === 320) await capture(page, info, '320-dark-move', dialog(page), true)
       await page.keyboard.press('Escape')
       await expect(move).toBeFocused()
+      await picker(page)
+      await page.getByRole('tab', { name: 'Manual Add' }).click()
+      await expect(page.getByRole('tabpanel', { name: 'Manual Add' })).toBeVisible()
+      await checkLayout(page)
+      await page.keyboard.press('Escape')
     })
   }
 })

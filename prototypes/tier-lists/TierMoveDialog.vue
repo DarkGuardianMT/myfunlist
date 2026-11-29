@@ -1,15 +1,15 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { getMediaKey } from '../../src/domain/mediaIdentity.js'
+import { CUSTOM_MEDIA_SOURCE, tierMediaKey } from '../../src/domain/tierListCustomMedia.js'
 import TierDialog from './TierDialog.vue'
 
 const props = defineProps({ item: Object, origin: Object, lanes: Array })
-const emit = defineEmits(['close', 'move', 'remove'])
+const emit = defineEmits(['close', 'move', 'remove', 'edit'])
 const destination = ref(props.origin.id)
-const key = getMediaKey(props.item)
-const position = ref(props.origin.items.findIndex(item => getMediaKey(item) === key))
+const key = tierMediaKey(props.item)
+const position = ref(props.origin.items.findIndex(item => tierMediaKey(item) === key))
 const destinationItems = computed(() => props.lanes.find(tier => tier.id === destination.value)
-  .items.filter(item => getMediaKey(item) !== key))
+  .items.filter(item => tierMediaKey(item) !== key))
 </script>
 
 <template>
@@ -24,7 +24,7 @@ const destinationItems = computed(() => props.lanes.find(tier => tier.id === des
       <label>Placement
         <select v-model.number="position">
           <option :value="0">{{ destinationItems.length ? 'First' : 'Only item' }}</option>
-          <option v-for="(media, index) in destinationItems.slice(1)" :key="getMediaKey(media)" :value="index + 1">
+          <option v-for="(media, index) in destinationItems.slice(1)" :key="tierMediaKey(media)" :value="index + 1">
             {{ index + 2 }} · Before {{ media.title }}
           </option>
           <option v-if="destinationItems.length" :value="destinationItems.length">Last</option>
@@ -33,6 +33,7 @@ const destinationItems = computed(() => props.lanes.find(tier => tier.id === des
     </form>
     <template #footer>
       <button class="tl-button tl-danger tier-remove-action" type="button" @click="emit('remove')">Remove from board</button>
+      <button v-if="item.source === CUSTOM_MEDIA_SOURCE" class="tl-button" type="button" @click="emit('edit')">Edit metadata</button>
       <button class="tl-button tl-primary" type="submit" form="tier-move-form">Move item</button>
     </template>
   </TierDialog>

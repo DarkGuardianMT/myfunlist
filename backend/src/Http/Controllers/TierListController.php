@@ -14,6 +14,8 @@ use MyFunList\TierLists\TierListService;
 
 final class TierListController
 {
+    private const MAX_SAVE_BYTES = 384 * 1024;
+
     public function __construct(
         private readonly TierListService $boards,
         private readonly TierListMediaPreparation $media,
@@ -38,7 +40,7 @@ final class TierListController
 
     public function save(AuthenticatedUser $user, string $id): JsonResponse
     {
-        return JsonResponse::data($this->boards->save($user, $id, static fn (): array => JsonRequest::body(65536, 413)));
+        return JsonResponse::data($this->boards->save($user, $id, static fn (): array => JsonRequest::body(self::MAX_SAVE_BYTES, 413)));
     }
 
     public function delete(AuthenticatedUser $user, string $id): JsonResponse

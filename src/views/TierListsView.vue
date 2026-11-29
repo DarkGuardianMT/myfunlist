@@ -8,12 +8,13 @@ import TierMediaCard from '../../prototypes/tier-lists/TierMediaCard.vue'
 import TierMoveDialog from '../../prototypes/tier-lists/TierMoveDialog.vue'
 import '../../prototypes/tier-lists/tier-lists.css'
 import MediaTypeIcon from '../components/MediaTypeIcon.vue'
+import TierListCustomMediaForm from '../components/TierListCustomMediaForm.vue'
 import TierListPicker from '../components/TierListPicker.vue'
 import { useAuth } from '../composables/useAuth.js'
 import { useTierLists } from '../composables/useTierLists.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
-import { getMediaKey } from '../domain/mediaIdentity.js'
 import { MEDIA_CATEGORIES } from '../domain/mediaPresentation.js'
+import { CUSTOM_MEDIA_SOURCE, tierMediaKey } from '../domain/tierListCustomMedia.js'
 import { MAX_BOARD_ITEMS, TIER_LIST_TYPES } from '../domain/tierLists.js'
 
 defineProps({ openLibraryEnabled: { type: Boolean, default: openLibraryDiscoverEnabled } })
@@ -28,7 +29,7 @@ const state = useTierLists(() => ({ account: account.value, section: route.name,
 const { boards, cursor, loading, loadError, unavailable, saved, draft, dirty, includedKeys, load,
   creating, createError, pendingCreation, create, saving, saveError, savedMessage, pendingSave,
   remote, conflictFound, verifyNeeded, mutationCooldownUntil, save, verifySave, reloadLatest,
-  deleting, deleteBoard, addToDraft, preparing, prepare, prepareCooldownUntil } = state
+  deleting, deleteBoard, addToDraft, addCustom, editCustom, preparing, prepare, prepareCooldownUntil } = state
 const fields = () => ({ title: '', description: '', allowedTypes: [...TIER_LIST_TYPES] })
 const createFields = ref(fields())
 const detailsOpen = ref(false)
@@ -150,18 +151,24 @@ function move(key, destination, position) {
   announcement.value = tier.items[position].title + ' moved to ' + tier.name + ', position ' + (position + 1) + ' of ' + tier.items.length + '.'
 }
 function moveSelected(destination, position) {
-  const key = getMediaKey(activeItem.value.item)
+  const key = tierMediaKey(activeItem.value.item)
   move(key, destination, position)
   closeOverlay(focusKey(key))
 }
 function removeSelected() {
   const { item, tier } = activeItem.value
-  if (!editingLocked.value && removeMedia(draft.value, getMediaKey(item))) announcement.value = item.title + ' removed from the board.'
+  if (!editingLocked.value && removeMedia(draft.value, tierMediaKey(item))) announcement.value = item.title + ' removed from the board.'
   closeOverlay('tier-' + tier.id)
+}
+function editSelected(media) {
+  if (!editCustom(media)) return false
+  announcement.value = media.title + ' updated. Save the board to keep the changes.'
+  closeOverlay(focusKey(tierMediaKey(media)))
+  return true
 }
 function startDrag(event, tier, item, index) {
   if (editingLocked.value) return event.preventDefault()
-  dragged.value = { key: getMediaKey(item), tierId: tier.id, index }
+  dragged.value = { key: tierMediaKey(item), tierId: tier.id, index }
   event.dataTransfer.setData('text/plain', dragged.value.key)
   event.dataTransfer.effectAllowed = 'move'
 }
@@ -172,7 +179,7 @@ function targetDrop(event, tier, item, index = tier.items.length) {
   const bounds = item && event.currentTarget.getBoundingClientRect()
   const after = bounds && event.clientX > bounds.left + bounds.width / 2
   const slot = index + Number(Boolean(after))
-  insertion.value = { tierId: tier.id, key: getMediaKey(item), side: after ? 'after' : 'before',
+  insertion.value = { tierId: tier.id, key: tierMediaKey(item), side: after ? 'after' : 'before',
     position: slot - Number(dragged.value.tierId === tier.id && dragged.value.index < slot) }
 }
 function stopDrag() {
@@ -312,11 +319,11 @@ function drop(event) {
           </header>
           <p v-if="!tier.items.length" class="tier-lane-empty">{{ tier.id === UNRANKED ? 'New media appears here before you rank it.' : 'Move or drop media here.' }}</p>
           <ul v-else class="tier-card-grid">
-            <li v-for="(item, index) in tier.items" :key="getMediaKey(item)"
-              :data-insertion="insertion?.tierId === tier.id && insertion.key === getMediaKey(item) ? insertion.side : undefined"
+            <li v-for="(item, index) in tier.items" :key="tierMediaKey(item)"
+              :data-insertion="insertion?.tierId === tier.id && insertion.key === tierMediaKey(item) ? insertion.side : undefined"
               @dragover.stop="targetDrop($event, tier, item, index)">
               <TierMediaCard :media="item">
-                <button :id="focusKey(getMediaKey(item))" class="tl-button tier-item-action" type="button"
+                <button :id="focusKey(tierMediaKey(item))" class="tl-button tier-item-action" type="button"
                   :aria-label="'Move or remove ' + item.title" aria-haspopup="dialog" :disabled="editingLocked" :draggable="!editingLocked"
                   @dragstart.stop="startDrag($event, tier, item, index)" @dragend="stopDrag"
                   @click="moveAction(tier, item, $event)"><span class="tier-item-grip" aria-hidden="true"></span>Move</button>
@@ -336,12 +343,16 @@ function drop(event) {
     </section>
 
     <TierListPicker v-if="overlay === 'picker' && draft" :allowed-types="draft.allowedTypes" :discover-types="discoverTypes"
-      :included-keys="includedKeys" :add-library="addToDraft" :prepare="prepare" :preparing="preparing"
+      :included-keys="includedKeys" :add-library="addToDraft" :add-custom="addCustom" :prepare="prepare" :preparing="preparing"
       :prepare-cooldown-until="prepareCooldownUntil" :open-library-enabled="openLibraryEnabled" @close="closeOverlay()" />
     <TierConfiguration v-if="overlay === 'tiers' && draft" :board="draft" :saved-keys="savedKeys" :name-limit="40"
       @announce="announcement = $event" @close="closeOverlay()" />
     <TierMoveDialog v-if="overlay === 'move' && activeItem" :item="activeItem.item" :origin="activeItem.tier" :lanes="boardLanes"
-      @move="moveSelected" @remove="removeSelected" @close="closeOverlay()" />
+      @move="moveSelected" @remove="removeSelected" @edit="overlay = 'edit-media'" @close="closeOverlay()" />
+    <TierDialog v-if="overlay === 'edit-media' && activeItem" title="Edit custom media" @close="closeOverlay()">
+      <TierListCustomMediaForm :allowed-types="draft.allowedTypes" :item="activeItem.item" :disabled="editingLocked" :submit-media="editSelected" />
+      <template #footer><button class="tl-button" type="button" @click="closeOverlay()">Cancel</button></template>
+    </TierDialog>
     <TierDialog v-if="overlay === 'leave'" title="Leave with unsaved changes?" @close="confirmDeparture(false)">
       <p>Your draft will be discarded if you leave.</p>
       <template #footer>
@@ -365,7 +376,7 @@ function drop(event) {
           <p>{{ version.board.allowedTypes.map(type => labels[type]).join(', ') }}</p>
           <dl><template v-for="tier in lanes(version.board)" :key="tier.id">
             <dt>{{ tier.name }} · {{ tier.color }}</dt>
-            <dd><ol v-if="tier.items.length"><li v-for="item in tier.items" :key="getMediaKey(item)">{{ item.title }} · {{ labels[item.mediaType] }}</li></ol><span v-else>Empty</span></dd>
+            <dd><ol v-if="tier.items.length"><li v-for="item in tier.items" :key="tierMediaKey(item)">{{ item.title }} · {{ labels[item.mediaType] }}<span v-if="item.source === CUSTOM_MEDIA_SOURCE"> · Custom<span v-if="item.year !== null"> · {{ item.year }}</span></span></li></ol><span v-else>Empty</span></dd>
           </template></dl>
         </section>
       </div>

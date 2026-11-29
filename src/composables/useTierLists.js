@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { addMedia, cloneBoard, isDirty, lanes } from '../../prototypes/tier-lists/board.js'
+import { addMedia, cloneBoard, editCustomMedia, isDirty, lanes } from '../../prototypes/tier-lists/board.js'
 import { getMediaKey } from '../domain/mediaIdentity.js'
+import { customMediaCard, tierMediaKey } from '../domain/tierListCustomMedia.js'
 import { boardSave, boardSettings, isBoardId, MAX_BOARD_ITEMS, saveOutcome } from '../domain/tierLists.js'
 import { tierListApi } from '../services/tierListRepository.js'
 import { currentUser } from './authState.js'
@@ -35,7 +36,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   const saved = shallowRef(null)
   const draft = ref(null)
   const dirty = computed(() => !!draft.value && !!saved.value && isDirty(draft.value, saved.value))
-  const includedKeys = computed(() => new Set(draft.value ? lanes(draft.value).flatMap(tier => tier.items.map(getMediaKey)) : []))
+  const includedKeys = computed(() => new Set(draft.value ? lanes(draft.value).flatMap(tier => tier.items.map(tierMediaKey)) : []))
   const creating = ref(false)
   const createError = ref('')
   const pendingCreation = computed(() => attempt.value?.account === context().account ? attempt.value : null)
@@ -256,12 +257,30 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     }
   }
 
+  function draftEditable() {
+    return draft.value && !unavailable.value && !saving.value && !deleting.value && !verifyNeeded.value
+      && (!pendingSave.value || conflictFound.value)
+  }
+
   function addToDraft(media) {
-    if (!draft.value || unavailable.value || saving.value || deleting.value || verifyNeeded.value
-      || (pendingSave.value && !conflictFound.value) || includedKeys.value.size >= MAX_BOARD_ITEMS) return false
+    if (!draftEditable() || includedKeys.value.size >= MAX_BOARD_ITEMS) return false
     const added = addMedia(draft.value, media)
     if (added) savedMessage.value = ''
     return added
+  }
+
+  function addCustom(fields) {
+    if (!globalThis.crypto?.randomUUID) return false
+    const card = customMediaCard({ ...fields, sourceId: globalThis.crypto.randomUUID() })
+    return !!card && addToDraft(card)
+  }
+
+  function editCustom(media) {
+    if (!draftEditable()) return false
+    const card = customMediaCard(media)
+    const edited = !!card && editCustomMedia(draft.value, card)
+    if (edited) savedMessage.value = ''
+    return edited
   }
 
   async function prepare(media, pickerIsCurrent = () => true) {
@@ -303,5 +322,5 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   return { boards, cursor, loading, loadError, unavailable, saved, draft, dirty, includedKeys, load,
     creating, createError, pendingCreation, create, saving, saveError, savedMessage, pendingSave,
     remote, conflictFound, verifyNeeded, mutationCooldownUntil, save, verifySave, reloadLatest,
-    deleting, deleteBoard, addToDraft, preparing, prepare, prepareCooldownUntil }
+    deleting, deleteBoard, addToDraft, addCustom, editCustom, preparing, prepare, prepareCooldownUntil }
 }

@@ -13,7 +13,7 @@ final class TierListDraft
     public const MAX_TIERS = 12;
     public const MAX_ITEMS = 100;
     public const MAX_REVISION = 4294967295;
-    private const TYPES = ['movie', 'tv', 'book', 'game'];
+    public const TYPES = ['movie', 'tv', 'book', 'game'];
     private const COLORS = ['Lime', 'Amber', 'Coral', 'Teal', 'Violet', 'Slate'];
 
     public static function create(array $input): array
@@ -64,7 +64,7 @@ final class TierListDraft
         $removed = [];
         return $settings + ['revision' => $revision, 'tiers' => $ranked,
             'unranked' => self::items($input['unranked'] ?? null, $settings['allowedTypes'], $seen),
-            'removedItems' => self::items(array_key_exists('removedItems', $input) ? $input['removedItems'] : [], self::TYPES, $removed)];
+            'removedItems' => self::items(array_key_exists('removedItems', $input) ? $input['removedItems'] : [], self::TYPES, $removed, true)];
     }
 
     public static function deleteRevision(array $input): int
@@ -109,6 +109,9 @@ final class TierListDraft
 
     public static function identityKey(array $item): string
     {
+        if ($item['source'] === TierListCustomMedia::SOURCE) {
+            return 'custom:' . $item['sourceId'];
+        }
         return implode(':', [$item['source'], $item['mediaType'], $item['sourceId']]);
     }
 
@@ -124,7 +127,7 @@ final class TierListDraft
         }
     }
 
-    private static function text(mixed $value, int $max, string $field, bool $optional = false): ?string
+    public static function text(mixed $value, int $max, string $field, bool $optional = false): ?string
     {
         if ($value === null && $optional) {
             return null;
@@ -166,7 +169,7 @@ final class TierListDraft
         return $revision;
     }
 
-    private static function items(mixed $items, array $types, array &$seen): array
+    private static function items(mixed $items, array $types, array &$seen, bool $identityOnly = false): array
     {
         if (!is_array($items) || !array_is_list($items) || count($seen) + count($items) > self::MAX_ITEMS) {
             throw self::invalid('items', 'Supply ordered item arrays with no more than 100 items per board.');
@@ -174,9 +177,12 @@ final class TierListDraft
         $result = [];
         foreach ($items as $item) {
             if (!$item instanceof stdClass) {
-                throw self::invalid('items', 'Each item must contain only its catalogue identity.');
+                throw self::invalid('items', 'Each item must be an object.');
             }
-            $identity = TierListMedia::identity(get_object_vars($item));
+            $input = get_object_vars($item);
+            $identity = ($input['source'] ?? null) === TierListCustomMedia::SOURCE
+                ? TierListCustomMedia::parse($input, $identityOnly)
+                : TierListMedia::identity($input);
             if (!in_array($identity['mediaType'], $types, true)) {
                 throw self::invalid('items', 'Use an allowed media type.');
             }
