@@ -2,6 +2,8 @@
 
 16 November 2026. Review branch: `review/open-library-public-access`, from freshly fetched `origin/main` at `66f1fc7`. This prepares public read-only discovery. No private settings, application registration, deployed database, merge or deployment have been changed. Public availability is **not verified**.
 
+This dated rollout record preserves the original provider defaults and verification. For current Discover defaults and release guidance, use the active project context and deployment guide. [Current project context](../PROJECT_CONTEXT.md#search-navigation-and-caching) · [Deployment](DEPLOYMENT.md)
+
 ## Access contract
 
 The existing GET `/api/v1/pilot/open-library/search` URL and response contract remain. Only private backend `OPEN_LIBRARY_PUBLIC_ACCESS_ENABLED=true` opens anonymous and ordinary authenticated access. The value must be the exact string `true`; missing, false, empty or malformed configuration preserves tester-only authorization. It is disabled in `backend/.env.example`. No `VITE_` variable grants backend access.

@@ -134,7 +134,7 @@ Account and board changes invalidate pending responses. Closing the picker preve
 
 Phase 5 verification passed 16 focused unit tests, 433 full unit tests with 13 existing Windows platform skips, both build variants, and the database-independent PHP provider, API and safety suites. The headless review exercised the gated shell with synthetic data and inspected both themes at 1440px, 768px, 390px and 320px. [Frontend QA results and screenshots](../qa/reviews/tier-lists-frontend-integration/report.md)
 
-Remaining rollout work includes independent live-browser, physical touch and screen-reader acceptance, board quotas and write budgets, MySQL 8 compatibility where applicable, and separately approved migration and feature activation.
+Staging activation and migration 006 followed this review. Independent live-browser, physical touch and screen-reader acceptance, board quotas and write budgets, and MySQL 8 compatibility remain separate work. [Staging activation record](PROJECT_HISTORY.md#tier-lists-staging-activation--22-november-2026)
 
 ## Custom media
 
@@ -158,7 +158,7 @@ Custom cards use the existing authenticated, CSRF-protected aggregate `PUT /api/
 - Omit a custom card to remove it from a retained tier or from Unranked. When dropping a tier and removing a card in the same save, supply its identity in `removedItems` using only `source`, `mediaType` and `sourceId`. Otherwise the existing rule retains it in Unranked. An uncertain Save compares metadata as well as identities and order.
 - Migration 007 extends `tier_list_items`. Provider and custom entries use the same ordered positions and board-wide 100-item cap. Each row holds either a shared media foreign key or a private UUID and metadata. The existing owner-scoped board lock and revision protect both within one transaction. Tier and account deletion cascades through the placements. Custom entries have no Library membership, shared catalogue record, provider attachment or public Detail route. [Migration 007](../backend/database/migrations/007_add_tier_list_custom_media.php)
 
-Migration 007 must be applied before deploying this version to an environment with Tier Lists enabled. Follow the existing manual backup and migration procedure only with separate release approval. If custom cards have been saved, an older backend cannot read them and may drop them on a board save. Account for those writes in the rollback plan. The review changes no feature flags or deployment settings. [Database backup and rollback](DEPLOYMENT.md#database-backup-and-rollback) · [Local QA report](../qa/reviews/tier-lists-custom-media/report.md)
+Staging applied migration 007 before PR #21 deployed. Other environments with Tier Lists enabled require the migration before this API is deployed. Follow the manual backup and migration procedure with separate release approval. Older backends cannot read saved custom cards and may drop them on board Save. Account for those writes in the rollback plan. [Staging release](PROJECT_HISTORY.md#tier-lists-custom-media-staging-release--29-november-2026) · [Database backup and rollback](DEPLOYMENT.md#database-backup-and-rollback) · [Local QA report](../qa/reviews/tier-lists-custom-media/report.md)
 
 ## Retained QA
 
