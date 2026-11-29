@@ -16,6 +16,7 @@ import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
 import { MEDIA_CATEGORIES } from '../domain/mediaPresentation.js'
 import { CUSTOM_MEDIA_SOURCE, tierMediaKey } from '../domain/tierListCustomMedia.js'
 import { MAX_BOARD_ITEMS, TIER_LIST_TYPES } from '../domain/tierLists.js'
+import { downloadTierListPng } from '../services/tierListPng.js'
 
 defineProps({ openLibraryEnabled: { type: Boolean, default: openLibraryDiscoverEnabled } })
 const route = useRoute()
@@ -38,10 +39,13 @@ const activeItem = ref(null)
 const dragged = ref(null)
 const insertion = ref(null)
 const announcement = ref('')
+const exportingPng = ref(false)
+const pngError = ref('')
 const root = ref(null)
 let departure
 let trigger
 let interval
+let pngRequest
 const now = ref(Date.now())
 const waitSeconds = computed(() => Math.max(0, Math.ceil((mutationCooldownUntil.value - now.value) / 1000)))
 const busy = computed(() => saving.value || deleting.value)
@@ -56,6 +60,7 @@ function focusPage() {
 }
 
 watch([() => route.fullPath, account], () => {
+  cancelPngExport()
   if (!String(route.name).startsWith('tier-lists')) return
   const pending = pendingCreation.value?.body
   createFields.value = pending ? { ...pending, description: pending.description ?? '', allowedTypes: [...pending.allowedTypes] } : fields()
@@ -91,11 +96,37 @@ onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
 })
 onUnmounted(() => {
+  cancelPngExport()
   unguard()
   departure?.(false)
   clearInterval(interval)
   window.removeEventListener('beforeunload', beforeUnload)
 })
+
+function cancelPngExport() {
+  pngRequest?.abort()
+  pngRequest = null
+  exportingPng.value = false
+  pngError.value = ''
+}
+
+async function exportBoard() {
+  if (!draft.value || !root.value || pngRequest) return
+  const request = new AbortController()
+  pngRequest = request
+  exportingPng.value = true
+  pngError.value = ''
+  try {
+    await downloadTierListPng(draft.value, root.value, request.signal)
+  } catch {
+    if (!request.signal.aborted) pngError.value = 'Could not download this PNG. Try again.'
+  } finally {
+    if (pngRequest === request) {
+      pngRequest = null
+      exportingPng.value = false
+    }
+  }
+}
 
 function openOverlay(name, opener) {
   trigger = opener
@@ -263,7 +294,13 @@ function drop(event) {
     </template>
 
     <template v-else-if="route.name === 'tier-lists-board' && draft">
-      <RouterLink class="tier-back" :to="overview">← Back to Tier Lists</RouterLink>
+      <div class="tier-board-navigation">
+        <RouterLink class="tier-back" :to="overview">← Back to Tier Lists</RouterLink>
+        <button class="tl-button" type="button" :disabled="exportingPng" :aria-busy="exportingPng" @click="exportBoard">
+          {{ exportingPng ? 'Preparing PNG…' : 'Download PNG' }}
+        </button>
+      </div>
+      <p v-if="pngError" class="tier-error" role="alert">{{ pngError }}</p>
       <header class="tier-heading tier-editor-heading">
         <div><h1 tabindex="-1">{{ draft.title || 'Untitled tier list' }}</h1><p v-if="draft.description">{{ draft.description }}</p></div>
         <button class="tl-button" type="button" :aria-expanded="detailsOpen" aria-controls="tier-board-details" :disabled="editingLocked"
@@ -389,6 +426,8 @@ function drop(event) {
 </template>
 
 <style scoped>
+.tier-board-navigation { display: flex; justify-content: space-between; align-items: center; gap: 0.55rem; margin-bottom: 0.65rem; }
+.tier-board-navigation .tier-back { margin-bottom: 0; }
 .tier-summary-types { display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 0.65rem 0.85rem; padding: 1rem; }
 .tier-summary-types span { display: inline-flex; align-items: center; gap: 0.32rem; font-size: var(--text-sm); }
 .tier-summary-types :deep(svg) { width: 1rem; height: 1rem; }
