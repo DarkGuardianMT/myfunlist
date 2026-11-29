@@ -69,7 +69,8 @@ final class TierListService
 
             $lanes = $this->boards()->lanes($id);
             $this->retainRemovedTierItems($draft, $lanes);
-            $items = array_merge($draft['unranked'], ...array_column($draft['tiers'], 'items'));
+            $items = array_filter(array_merge($draft['unranked'], ...array_column($draft['tiers'], 'items')),
+                static fn (array $item): bool => $item['source'] !== TierListCustomMedia::SOURCE);
             $ids = (new MediaRepository($this->connection()))->findIdsByIdentities($items);
             foreach ($items as $item) {
                 if (!isset($ids[TierListDraft::identityKey($item)])) {

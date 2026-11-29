@@ -1,5 +1,6 @@
 import { MEDIA_CATEGORIES } from '../../src/domain/mediaPresentation.js'
-import { getMediaKey, isSupportedMediaIdentity } from '../../src/domain/mediaIdentity.js'
+import { isSupportedMediaIdentity } from '../../src/domain/mediaIdentity.js'
+import { isCustomTierMedia, tierMediaKey } from '../../src/domain/tierListCustomMedia.js'
 
 export const UNRANKED = 'unranked'
 export const MAX_TIERS = 12
@@ -69,15 +70,15 @@ export function removeTier(board, id) {
 }
 
 export function addMedia(board, media) {
-  if (!isSupportedMediaIdentity(media) || !board.allowedTypes.includes(media.mediaType)) return false
-  const key = getMediaKey(media)
-  if (lanes(board).some(tier => tier.items.some(item => getMediaKey(item) === key))) return false
+  if ((!isSupportedMediaIdentity(media) && !isCustomTierMedia(media)) || !board.allowedTypes.includes(media.mediaType)) return false
+  const key = tierMediaKey(media)
+  if (findItem(board, key)) return false
   board.unranked.push(media)
   return true
 }
 
 function findItem(board, key) {
-  return lanes(board).find(tier => tier.items.some(media => getMediaKey(media) === key))
+  return lanes(board).find(tier => tier.items.some(media => tierMediaKey(media) === key))
 }
 
 export function moveMedia(board, key, destination, position) {
@@ -85,7 +86,7 @@ export function moveMedia(board, key, destination, position) {
   const target = lanes(board).find(tier => tier.id === destination)
   if (!source || !target || !Number.isInteger(position) || position < 0
     || position > target.items.length - Number(source.id === target.id)) return false
-  const index = source.items.findIndex(media => getMediaKey(media) === key)
+  const index = source.items.findIndex(media => tierMediaKey(media) === key)
   const [media] = source.items.splice(index, 1)
   target.items.splice(position, 0, media)
   return true
@@ -94,7 +95,17 @@ export function moveMedia(board, key, destination, position) {
 export function removeMedia(board, key) {
   const source = findItem(board, key)
   if (!source) return false
-  source.items.splice(source.items.findIndex(media => getMediaKey(media) === key), 1)
+  source.items.splice(source.items.findIndex(media => tierMediaKey(media) === key), 1)
+  return true
+}
+
+export function editCustomMedia(board, media) {
+  if (!isCustomTierMedia(media) || !board.allowedTypes.includes(media.mediaType)) return false
+  const key = tierMediaKey(media)
+  const source = findItem(board, key)
+  if (!source) return false
+  const index = source.items.findIndex(item => tierMediaKey(item) === key)
+  source.items.splice(index, 1, media)
   return true
 }
 

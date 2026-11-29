@@ -14,6 +14,8 @@ The workflow syncs `dist/` into `/home/u403470553/domains/lightcyan-snake-955164
 
 Database migrations remain manual. Apply required migrations deliberately before deploying code that needs them. The workflow does not provide atomic releases or automatic rollback; a failed health check requires inspection and, if needed, a deliberate redeployment.
 
+The Tier Lists custom-media release requires migration 007 before deploying the updated API with Tier Lists enabled. Once users save custom cards, older code can omit those cards and discard their placements on Save. Use the backup and rollback procedure below to plan for any downgrade. [Custom Tier List media contract](TIER_LISTS_DESIGN.md#custom-media)
+
 ## Layout and prerequisites
 
 - Serve the output of `npm run build` at the root of one HTTPS origin, planned as `https://myfunlist.app`. Route `/api/*` on that same origin to `backend/public/index.php`; the current API lives under `/api/v1/*`. No separate API host or CORS configuration is needed.

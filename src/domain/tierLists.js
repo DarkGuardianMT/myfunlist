@@ -1,4 +1,5 @@
-import { isSupportedMediaIdentity, getMediaKey } from './mediaIdentity.js'
+import { isSupportedMediaIdentity } from './mediaIdentity.js'
+import { CUSTOM_MEDIA_SOURCE, customMediaCard, isCustomTierMedia, tierMediaKey } from './tierListCustomMedia.js'
 import { PALETTE, MAX_TIERS, lanes } from '../../prototypes/tier-lists/board.js'
 
 export const MAX_BOARD_ITEMS = 100
@@ -29,9 +30,13 @@ function types(input) {
   return TIER_LIST_TYPES.filter(type => input.includes(type))
 }
 
+function placementIdentity(media) {
+  return { source: media.source, mediaType: media.mediaType, sourceId: media.sourceId }
+}
+
 export function mediaIdentity(media) {
   if (!isSupportedMediaIdentity(media)) throw new Error('Choose a supported, exact media identity.')
-  return { source: media.source, mediaType: media.mediaType, sourceId: media.sourceId }
+  return placementIdentity(media)
 }
 
 function image(value) {
@@ -81,8 +86,8 @@ export function decodeBoard(value) {
     if (!Array.isArray(items) || items.length + media.size > MAX_BOARD_ITEMS) return null
     const result = []
     for (const item of items) {
-      const card = catalogueCard(item)
-      const key = getMediaKey(card)
+      const card = item?.source === CUSTOM_MEDIA_SOURCE ? customMediaCard(item) : catalogueCard(item)
+      const key = tierMediaKey(card)
       if (!card || !summary.allowedTypes.includes(card.mediaType) || media.has(key)) return null
       media.add(key)
       result.push(card)
@@ -108,14 +113,15 @@ export function boardContent(board) {
   const identities = new Set()
   function serialize(items) {
     return items.map(media => {
-      const identity = mediaIdentity(media)
-      const key = getMediaKey(identity)
-      if (!settings.allowedTypes.includes(identity.mediaType)) {
+      const item = media.source === CUSTOM_MEDIA_SOURCE ? customMediaCard(media) : mediaIdentity(media)
+      if (!item) throw new Error('Check the custom media fields before saving.')
+      const key = tierMediaKey(item)
+      if (!settings.allowedTypes.includes(item.mediaType)) {
         throw new Error('Remove items outside the allowed media types or allow those types again.')
       }
       if (identities.has(key) || identities.size >= MAX_BOARD_ITEMS) throw new Error('Use up to 100 distinct items.')
       identities.add(key)
-      return identity
+      return item
     })
   }
   if (!board.tiers.length || board.tiers.length > MAX_TIERS) throw new Error('Use between 1 and 12 ranked tiers.')
@@ -132,10 +138,11 @@ export function boardContent(board) {
 
 export function boardSave(draft, saved) {
   const content = boardContent(draft)
-  const placed = new Set(lanes(draft).flatMap(tier => tier.items.map(getMediaKey)))
+  const placed = new Set(lanes(draft).flatMap(tier => tier.items.map(tierMediaKey)))
   const kept = new Set(content.tiers.map(tier => tier.key))
   const removedItems = saved.tiers.filter(tier => !kept.has(tier.id)).flatMap(tier => tier.items)
-    .filter(media => !placed.has(getMediaKey(media))).map(mediaIdentity)
+    .filter(media => !placed.has(tierMediaKey(media)))
+    .map(media => isCustomTierMedia(media) ? placementIdentity(media) : mediaIdentity(media))
   return { ...content, revision: saved.revision, ...(removedItems.length && { removedItems }) }
 }
 

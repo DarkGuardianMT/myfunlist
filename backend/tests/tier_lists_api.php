@@ -182,8 +182,9 @@ namespace MyFunList\Infrastructure {
                 if ($this->failItems) {
                     throw new \RuntimeException('synthetic storage detail');
                 }
-                foreach (array_chunk($params, 4) as [$id, $key, $mediaId, $position]) {
-                    $this->items[$id][] = [$key, $mediaId, $position];
+                foreach (array_chunk($params, 9) as $row) {
+                    $id = array_shift($row);
+                    $this->items[$id][] = $row;
                 }
             } elseif ($sql === 'DELETE FROM tier_list_tiers WHERE list_id = ?') {
                 unset($this->tiers[$params[0]], $this->items[$params[0]]);
@@ -217,13 +218,15 @@ namespace MyFunList\Infrastructure {
             ksort($tiers);
             foreach ($tiers as $tier) {
                 $items = [];
-                foreach ($this->items[$id] ?? [] as [$key, $mediaId, $position]) {
+                foreach ($this->items[$id] ?? [] as [$key, $mediaId, $position, $customId, $type, $title, $year, $artwork]) {
                     if ($key === $tier['tier_key']) {
-                        $items[$position] = $tier + $this->media[$mediaId];
+                        $items[$position] = $tier + ($this->media[$mediaId] ?? ['source' => null])
+                            + ['custom_id' => $customId, 'custom_type' => $type, 'custom_title' => $title,
+                                'custom_year' => $year, 'custom_artwork' => $artwork];
                     }
                 }
                 ksort($items);
-                array_push($rows, ...($items === [] ? [$tier + ['source' => null]] : array_values($items)));
+                array_push($rows, ...($items === [] ? [$tier + ['source' => null, 'custom_id' => null]] : array_values($items)));
             }
             return $rows;
         }
@@ -386,7 +389,7 @@ namespace {
         $wrongCase = array_replace($book, ['sourceId' => 'casesensitive']);
         check(request($app, 'PUT', $path, array_replace($draft, ['unranked' => [$wrongCase]]), 422)['error']['code']
             === 'unknown_media', 'Unknown media and case mismatches must be rejected.');
-        request($app, 'PUT', $path, str_repeat(' ', 65537), 413);
+        request($app, 'PUT', $path, str_repeat(' ', 393217), 413);
         $connection->failItems = true;
         $failure = request($app, 'PUT', $path, $draft, 500);
         check($failure === ['error' => ['code' => 'internal_error', 'message' => 'Something went wrong.']], 'Internal details must stay private.');
@@ -513,8 +516,63 @@ namespace {
         $_SESSION['user_id'] = '10';
         check(request($app, 'GET', "$base/$preparedBoardId", null, 200)['data'] === $owned,
             'Preparation must leave all board fields, lanes, memberships and revision untouched.');
+        $preparationChecks = $checks - $initialChecks;
+        $beforeCustom = $checks;
+        $catalogue = $connection->media;
+        $customPath = "$base/$preparedBoardId";
+        $novel = ['source' => 'custom', 'mediaType' => 'book', 'sourceId' => '57e31a84-5088-4fb4-b87d-20d811ddc45d',
+            'title' => 'The Glass Orchard', 'year' => 2024, 'artworkImage' => 'https://covers.example.test/orchard.png?size=large'];
+        $customDraft = array_replace($draft, ['unranked' => [$novel, $book]]);
+        foreach ([['title' => ' '], ['title' => str_repeat('é', 201)], ['title' => "Private\0title"],
+            ['mediaType' => 'novel'], ['year' => '2024'], ['year' => 0], ['year' => 10000],
+            ['sourceId' => 'existing-provider-id'], ['userId' => '20']] as $changes) {
+            request($app, 'PUT', $customPath, array_replace($customDraft, ['unranked' => [array_replace($novel, $changes)]]), 422);
+        }
+        foreach (['javascript:alert(1)', 'data:image/png;base64,a', 'http://example.test/a', '//example.test/a',
+            'https://user:password@example.test/a', 'https://@example.test/a', 'https://127.0.0.1/a', 'https://[::1]/a',
+            'https://0x7f000001/a', 'https://service.local/a', 'https://example.test:8443/a', 'https://example.test:/a', 'https://example.test:0443/a',
+            'https://example.test\\@other.test/a', "https://example.test/a\n", 'https://example.test/%zz',
+            'https://example.test/' . str_repeat('a', 2048)] as $image) {
+            request($app, 'PUT', $customPath, array_replace($customDraft, ['unranked' => [array_replace($novel, ['artworkImage' => $image])]]), 422);
+        }
+        request($app, 'PUT', $customPath, array_replace($customDraft, ['unranked' => [$novel, array_replace($novel, ['mediaType' => 'movie'])]]), 422);
+        request($app, 'PUT', $customPath, array_replace($customDraft, ['unranked' => [array_replace($novel, ['mediaType' => 'game'])]]), 422);
+        $token = $_SERVER['HTTP_X_CSRF_TOKEN'];
+        unset($_SERVER['HTTP_X_CSRF_TOKEN']);
+        request($app, 'PUT', $customPath, $customDraft, 403);
+        $_SERVER['HTTP_X_CSRF_TOKEN'] = $token;
+        $withCustom = request($app, 'PUT', $customPath, $customDraft, 200)['data'];
+        check($withCustom['revision'] === 2 && $withCustom['unranked'][0] === $novel
+            && $withCustom['unranked'][1]['sourceId'] === $book['sourceId']
+            && request($app, 'GET', $customPath, null, 200)['data'] === $withCustom, 'Mixed media must round-trip in order.');
+
+        $edited = array_replace($novel, ['title' => 'The Glass Orchard Adaptation', 'mediaType' => 'tv', 'year' => null, 'artworkImage' => null]);
+        $customDraft['tiers'][0]['items'] = [$movie, $edited];
+        $customDraft['unranked'] = [$book, $tv];
+        $_SESSION['user_id'] = '20';
+        request($app, 'GET', $customPath, null, 404);
+        request($app, 'PUT', $customPath, array_replace($customDraft, ['revision' => 2]), 404);
+        check(request($app, 'GET', "$base/{$foreign['id']}", null, 200)['data']['unranked'] === [], 'Foreign board contains no private media.');
+        $_SESSION['user_id'] = '10';
+        check(request($app, 'PUT', $customPath, $customDraft, 409)['error']['code'] === 'revision_conflict',
+            'Custom edits must use the current board revision.');
+        $customDraft['revision'] = 2;
+        $connection->failItems = true;
+        request($app, 'PUT', $customPath, $customDraft, 500);
+        $connection->failItems = false;
+        check(request($app, 'GET', $customPath, null, 200)['data'] === $withCustom, 'Failed writes keep the original custom metadata and positions.');
+        $updated = request($app, 'PUT', $customPath, $customDraft, 200)['data'];
+        check($updated['revision'] === 3 && $updated['tiers'][0]['items'][1] === $edited, 'Custom metadata and position can change together.');
+        $removal = array_replace($customDraft, ['revision' => 3, 'tiers' => [$customDraft['tiers'][1]],
+            'removedItems' => [array_intersect_key($edited, array_flip(['source', 'mediaType', 'sourceId']))]]);
+        $removed = request($app, 'PUT', $customPath, $removal, 200)['data'];
+        check($removed['revision'] === 4 && array_column($removed['unranked'], 'sourceId') === [$book['sourceId'], $tv['sourceId'], $movie['sourceId']],
+            'Explicit removal from a deleted tier retains the other media in order.');
+        check($connection->media === $catalogue && CurlProviderHttpClient::$calls === $calls,
+            'Custom writes must leave the shared catalogue and provider traffic untouched.');
         echo "Tier Lists API checks passed ({$initialChecks} assertions; no database or network I/O).\n";
-        echo 'Tier Lists preparation API checks passed (', $checks - $initialChecks, " assertions; no database or network I/O).\n";
+        echo "Tier Lists preparation API checks passed ({$preparationChecks} assertions; no database or network I/O).\n";
+        echo 'Tier Lists custom media API checks passed (', $checks - $beforeCustom, " assertions; no database or network I/O).\n";
     } finally {
         if (session_status() === PHP_SESSION_ACTIVE) {
             $_SESSION = [];

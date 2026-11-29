@@ -141,6 +141,7 @@ function race(string $action, string $user, string $board, string $barrier, arra
 $runner = new MigrationRunner($connection, dirname(__DIR__) . '/database/migrations', 'myfunlist_test');
 $runner->migrate();
 verify($runner->status()['006_create_tier_lists'] === 'applied', 'Migration 006 must be recorded.');
+verify($runner->status()['007_add_tier_list_custom_media'] === 'applied', 'Migration 007 must be recorded.');
 $target = $connection->query('SELECT VERSION()')->fetchColumn();
 $suffix = bin2hex(random_bytes(8));
 $users = [];
@@ -306,6 +307,64 @@ try {
     foreach ($personal as $table => $expectedRows) {
         verify($connection->query("SELECT * FROM $table")->fetchAll() === $expectedRows, 'Preparation changed personal records.');
     }
+    $preparationChecks = $checks - $baseChecks;
+    $beforeCustom = $checks;
+    $customBoard = $service->create($owner, ['title' => 'Custom placement fixture'], null)['board']['id'];
+    $privateTables = ['media', 'user_media', 'list_items'];
+    $privateCounts = array_map(static fn (string $table) => $connection->query("SELECT COUNT(*) FROM $table")->fetchColumn(), $privateTables);
+    $novel = ['source' => 'custom', 'mediaType' => 'book', 'sourceId' => '57e31a84-5088-4fb4-b87d-20d811ddc45d',
+        'title' => 'A Fixture Web Novel', 'year' => 2024, 'artworkImage' => 'https://covers.example.test/novel.png'];
+    $second = array_replace($novel, ['sourceId' => '37b5cc4c-edb4-44c2-ada9-5ead8e9be124', 'title' => 'Demo Game',
+        'mediaType' => 'game', 'year' => null, 'artworkImage' => null]);
+    $mixed = $service->save($owner, $customBoard, static fn (): array => draft(1, [$novel, $identities[0], $second]));
+    verify($mixed['revision'] === 2 && $mixed['unranked'][0] === $novel && $mixed['unranked'][2] === $second
+        && $mixed['unranked'][1]['sourceId'] === $identities[0]['sourceId']
+        && (new TierListService($database))->get($owner, $customBoard) === $mixed,
+        'A fresh connection must retrieve custom metadata and mixed order.');
+    verify($service->all($owner, [])['boards'][0]['itemCount'] === 3, 'Board summaries must count custom placements.');
+    foreach ([static fn () => $service->get($other, $customBoard),
+        static fn () => $service->save($other, $customBoard, static fn (): array => draft(2, [$novel]))] as $operation) {
+        try {
+            $operation();
+            throw new RuntimeException('Another account accessed private custom media.');
+        } catch (ApiException $exception) {
+            verify($exception->errorCode === 'tier_list_not_found', 'The whole custom aggregate is owner-scoped.');
+        }
+    }
+    verify($service->get($other, $foreignId) === $foreign['board'], 'A different account sees its own board data only.');
+    $insertCustom = $connection->prepare('INSERT INTO tier_list_items (list_id, tier_key, media_id, position, custom_id, custom_type, custom_title)'
+        . ' VALUES (?, ?, ?, ?, ?, ?, ?)');
+    rejected(static fn () => $insertCustom->execute([$customBoard, 'top', null, 0, $novel['sourceId'], 'movie', 'Duplicate']),
+        'The database must reject a custom identity duplicated across lanes or media types.');
+    rejected(static fn () => $insertCustom->execute([$customBoard, 'unranked', null, 1, 'b006abeb-5164-47be-b662-2948654ece8b', 'book', 'Wrong slot']),
+        'Custom and provider placements must share a unique lane position.');
+    rejected(static fn () => $insertCustom->execute([$customBoard, 'top', $mediaIds[1], 0, 'b006abeb-5164-47be-b662-2948654ece8b', 'book', 'Mixed references']),
+        'A placement must reference either provider or custom media.');
+    $edited = array_replace($novel, ['title' => 'A Fixture Adaptation', 'mediaType' => 'tv', 'year' => null, 'artworkImage' => null]);
+    try {
+        $service->save($owner, $customBoard, static fn (): array => draft(1, [$edited]));
+        throw new RuntimeException('A stale custom edit was accepted.');
+    } catch (ApiException $exception) {
+        verify($exception->errorCode === 'revision_conflict' && $service->get($owner, $customBoard) === $mixed,
+            'Stale custom edits cannot write metadata or order.');
+    }
+    $ordered = $service->save($owner, $customBoard, static function () use ($identities, $edited, $second): array {
+        $payload = draft(2);
+        $payload['tiers'][0]->items = [(object) $second, (object) $identities[0], (object) $edited];
+        return $payload;
+    });
+    verify($ordered['revision'] === 3 && $ordered['unranked'] === []
+        && array_column($ordered['tiers'][0]['items'], 'sourceId') === [$second['sourceId'], $identities[0]['sourceId'], $edited['sourceId']]
+        && $ordered['tiers'][0]['items'][2] === $edited, 'A save must reorder and edit private placements together.');
+    $afterRemoval = $service->save($owner, $customBoard, static fn (): array => draft(3, [$identities[0], $second]));
+    verify($afterRemoval['unranked'][1] === $second && array_column($afterRemoval['unranked'], 'sourceId') === [$identities[0]['sourceId'], $second['sourceId']],
+        'Removing one custom item must preserve the remaining media order.');
+    $service->delete($owner, $customBoard, static fn (): array => ['revision' => 4]);
+    $count = $connection->prepare('SELECT COUNT(*) FROM tier_list_items WHERE list_id = ?');
+    $count->execute([$customBoard]);
+    verify((int) $count->fetchColumn() === 0, 'Deleting a mixed board must cascade all placements and private metadata.');
+    verify($privateCounts === array_map(static fn (string $table) => $connection->query("SELECT COUNT(*) FROM $table")->fetchColumn(), $privateTables),
+        'Custom media must create no shared catalogue, Library or List records.');
 } finally {
     foreach ($processes as [$proc, $pipes]) {
         proc_terminate($proc);
@@ -327,4 +386,5 @@ try {
 }
 
 echo "Tier Lists database checks passed ({$baseChecks} assertions; {$target}; isolated test database).\n";
-echo 'Tier Lists preparation database checks passed (', $checks - $baseChecks, " assertions; {$target}; isolated test database).\n";
+echo "Tier Lists preparation database checks passed ({$preparationChecks} assertions; {$target}; isolated test database).\n";
+echo 'Tier Lists custom media database checks passed (', $checks - $beforeCustom, " assertions; {$target}; isolated test database).\n";

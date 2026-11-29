@@ -11,6 +11,7 @@ const props = defineProps({
   landscape: { type: Boolean, default: false },
   badge: { type: Boolean, default: false },
   fallbackLabel: { type: String, default: '' },
+  noReferrer: { type: Boolean, default: false },
 })
 const failed = ref(false)
 const source = computed(() => props.media.coverImage || props.media.posterImage || props.media.artworkImage)
@@ -24,8 +25,9 @@ watch(source, () => { failed.value = false })
   <component :is="route ? RouterLink : 'div'" class="media-artwork" :class="{ 'media-artwork--landscape': landscape, 'media-artwork--game-portrait': media.mediaType === 'game' && !landscape }"
     :data-type="media.mediaType" :to="route || undefined" :aria-label="route ? `View details for ${media.title}` : undefined">
     <template v-if="source && !failed">
-      <span v-if="media.mediaType === 'game' && !landscape" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(source)})` }" aria-hidden="true" />
-      <img class="media-artwork__image" :src="source" :alt="alt || `Artwork for ${media.title}`" loading="lazy" decoding="async" @error="failed = true" />
+      <span v-if="media.mediaType === 'game' && !landscape && !noReferrer" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(source)})` }" aria-hidden="true" />
+      <img class="media-artwork__image" :referrerpolicy="noReferrer ? 'no-referrer' : undefined" :src="source"
+        :alt="alt || `Artwork for ${media.title}`" loading="lazy" decoding="async" @error="failed = true" />
     </template>
     <span v-else class="media-artwork__fallback"><MediaTypeIcon :type="media.mediaType" /><span>{{ fallback }}</span></span>
     <span v-if="badge" class="media-artwork__badge"><MediaTypeIcon :type="media.mediaType" />{{ typeLabel }}</span>
