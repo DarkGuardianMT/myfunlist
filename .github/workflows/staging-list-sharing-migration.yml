@@ -1,0 +1,222 @@
+name: Staging list sharing migration 008
+
+on:
+  push:
+    branches: [ops/staging-list-sharing-20261130]
+    paths: ['.github/workflows/staging-list-sharing-migration.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-list-sharing-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Back up and migrate verified staging database only
+        run: |
+          set -euo pipefail
+          ssh -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          cd /home/u403470553/myfunlist-stage
+          test "$(git rev-parse HEAD)" = ad7adcb7acb7c1bcafdc463baf7994bcfffff3d3
+          git diff --quiet && git diff --cached --quiet
+          git fetch --quiet origin refs/heads/main
+          test "$(git rev-parse FETCH_HEAD)" = ad7adcb7acb7c1bcafdc463baf7994bcfffff3d3
+          git fetch --quiet origin refs/heads/review/list-sharing
+          test "$(git rev-parse FETCH_HEAD)" = d74a5b5c0c42b6e3407a8981d534ee8c99b9337d
+          root=$(mktemp -d /home/u403470553/myfunlist-migration-008.XXXXXX)
+          trap 'rm -rf -- "$root"' EXIT
+          mkdir -m 700 "$root/migrations"
+          cp backend/database/migrations/*.php "$root/migrations/"
+          git show d74a5b5c0c42b6e3407a8981d534ee8c99b9337d:backend/database/migrations/008_add_list_sharing.php > "$root/migrations/008_add_list_sharing.php"
+          php -l "$root/migrations/008_add_list_sharing.php"
+          export MIGRATION_ROOT="$root"
+          cd backend
+          cat > "$root/verify.php" <<'PHP'
+          <?php
+          require getcwd() . '/config/environment.php';
+          use MyFunList\Config;
+          use MyFunList\Infrastructure\Database;
+          use MyFunList\Infrastructure\Migrations\MigrationRunner;
+          try {
+              $phase = $argv[1] ?? '';
+              $env = $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV');
+              $enabled = $_ENV['TIER_LISTS_ENABLED'] ?? $_SERVER['TIER_LISTS_ENABLED'] ?? getenv('TIER_LISTS_ENABLED');
+              if ($env !== 'production' || $enabled !== 'true') throw new RuntimeException('Unexpected staging environment or gate.');
+              $config = Config::database();
+              if (!preg_match('/^[a-zA-Z0-9_]+$/D', $config['database'])
+                  || in_array(strtolower($config['database']), ['myfunlist_test','mysql','sys','information_schema','performance_schema'], true)) {
+                  throw new RuntimeException('Unsafe target.');
+              }
+              $db = (new Database())->connect();
+              $root = getenv('MIGRATION_ROOT');
+              $runner = new MigrationRunner($db, "$root/migrations", $config['database']);
+              $status = $runner->status();
+              if (count($status) !== 8 || ($status['008_add_list_sharing'] ?? null) !== 'pending' || count(array_filter($status, fn ($v) => $v === 'applied')) !== 7) {
+                  throw new RuntimeException('Unexpected migration state; inspect before retrying.');
+              }
+              if ((int)$db->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() !== 7) throw new RuntimeException('Unexpected applied migrations.');
+              foreach (['lists', 'tier_lists'] as $table) {
+                  $columns = $db->query("SHOW COLUMNS FROM $table")->fetchAll(PDO::FETCH_COLUMN);
+                  if (array_intersect(['visibility','share_token'], $columns)) throw new RuntimeException('Partial prior migration.');
+              }
+              $tables = ['schema_migrations','users','media','user_media','lists','list_items','rate_limit_counters',
+                  'open_library_state','tier_lists','tier_list_tiers','tier_list_items'];
+              $targetQuery = 'SELECT SHA2(CONCAT_WS(CHAR(31), DATABASE(), @@hostname, @@port, @@socket), 256)';
+              $target = $db->query($targetQuery)->fetchColumn();
+              if (!is_string($target) || !preg_match('/^[a-f0-9]{64}$/D', $target)) throw new RuntimeException('Could not verify database identity.');
+              echo "Verified intended staging checkout, production configuration, existing enabled Tier Lists and seven applied migrations.\n";
+              if ($phase === 'prepare') {
+                  $engines = $db->query("SELECT table_name, engine FROM information_schema.tables
+                      WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_KEY_PAIR);
+                  if (array_diff($tables, array_keys($engines)) || array_diff($engines, ['InnoDB'])) {
+                      throw new RuntimeException('The database cannot be verified for a consistent transactional dump.');
+                  }
+                  echo function_exists('proc_open')
+                      ? "PHP process spawning is present. The original dump subprocess did not retain stderr.\n"
+                      : "PHP process spawning is unavailable on the staging host. The previous backup depended on proc_open.\n";
+                  $quote = static fn($v) => '"' . str_replace(["\\", "\"", "\n", "\r", "\t"], ["\\\\", "\\\"", "\\n", "\\r", "\\t"], (string)$v) . '"';
+                  $ini = "[client]\nhost=" . $quote($config['host']) . "\nport=" . $quote($config['port'])
+                      . "\nuser=" . $quote($config['username']) . "\npassword=" . $quote($config['password']) . "\n";
+                  if (file_put_contents("$root/client.cnf", $ini) !== strlen($ini) || !chmod("$root/client.cnf", 0600)
+                      || !file_put_contents("$root/database", $config['database'] . "\n")
+                      || !file_put_contents("$root/target", "$target\n")
+                      || !file_put_contents("$root/target-query", "$targetQuery\n")
+                      || !file_put_contents("$root/tables", implode("\n", array_keys($engines)) . "\n")) {
+                      throw new RuntimeException('Could not prepare private backup configuration.');
+                  }
+                  exit(0);
+              }
+              if ($phase !== 'apply' || !hash_equals($target, trim(file_get_contents("$root/target") ?: ''))) {
+                  throw new RuntimeException('Backup and migration database identity differs.');
+              }
+              $backup = getenv('BACKUP_DIR');
+              $manifest = file_get_contents("$backup/database.sql.gz.sha256");
+              if (!preg_match('/^([a-f0-9]{64})  database\.sql\.gz\n$/D', $manifest ?: '', $digest)
+                  || !hash_equals($digest[1], hash_file('sha256', "$backup/database.sql.gz") ?: '')) {
+                  throw new RuntimeException('Verified backup is missing.');
+              }
+              $counts = static function () use ($db, $tables) {
+                  $result = [];
+                  foreach ($tables as $table) {
+                      if (!in_array($table, ['schema_migrations','rate_limit_counters','open_library_state'], true)) {
+                          $result[$table] = (int)$db->query("SELECT COUNT(*) FROM `$table`")->fetchColumn();
+                      }
+                  }
+                  return $result;
+              };
+              $dataDigest = static function () use ($db): string {
+                  $hash = hash_init('sha256');
+                  $queries = [
+                      'SELECT id,user_id,title,description,created_at,updated_at FROM lists ORDER BY id',
+                      'SELECT * FROM list_items ORDER BY list_id,user_media_id',
+                      'SELECT id,user_id,title,description,allowed_types,revision,creation_key,creation_hash,created_at,updated_at FROM tier_lists ORDER BY id',
+                      'SELECT * FROM tier_list_tiers ORDER BY list_id,tier_key',
+                      'SELECT * FROM tier_list_items ORDER BY list_id,tier_key,position',
+                  ];
+                  foreach ($queries as $sql) {
+                      foreach ($db->query($sql) as $row) hash_update($hash, json_encode($row, JSON_THROW_ON_ERROR) . "\n");
+                  }
+                  return hash_final($hash);
+              };
+              $before = $counts();
+              $digest = $dataDigest();
+              $db->exec('SET SESSION lock_wait_timeout = 20');
+              $result = $runner->migrate();
+              if (($result['008_add_list_sharing'] ?? null) !== 'applied' || ($runner->status()['008_add_list_sharing'] ?? null) !== 'applied') throw new RuntimeException('Migration status mismatch.');
+              if ($before !== $counts() || $digest !== $dataDigest()) throw new RuntimeException('Existing data verification failed; inspect before deploying.');
+              foreach (['lists', 'tier_lists'] as $table) {
+                  $columns = $db->query("SHOW COLUMNS FROM $table")->fetchAll(PDO::FETCH_COLUMN);
+                  $indexes = $db->query("SHOW INDEX FROM $table WHERE Non_unique = 0")->fetchAll(PDO::FETCH_ASSOC);
+                  $stmt = $db->prepare("SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = ? AND constraint_type = 'CHECK'");
+                  $stmt->execute([$table]);
+                  $constraints = $stmt->fetchAll(PDO::FETCH_COLUMN);
+                  if (array_diff(['visibility','share_token'], $columns)
+                      || !in_array('uq_' . $table . '_share_token', array_column($indexes, 'Key_name'), true)
+                      || !in_array('chk_' . $table . '_share_token', $constraints, true)
+                      || (int)$db->query("SELECT COUNT(*) FROM $table WHERE visibility <> 'private' OR share_token IS NOT NULL")->fetchColumn() !== 0) {
+                      throw new RuntimeException('Sharing schema or private default does not match.');
+                  }
+              }
+              if ((int)$db->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() !== 8) throw new RuntimeException('Migration count mismatch.');
+              echo "Migration 008 applied and verified. Existing rows and list placements unchanged; all existing lists private.\n";
+          } catch (Throwable $e) {
+              fwrite(STDERR, "Staging database verification failed during " . ($phase === 'apply' ? 'migration' : 'backup preparation') . ". Inspect private host state before retrying.\n");
+              exit(1);
+          }
+          PHP
+          php -d display_errors=0 -d log_errors=0 "$root/verify.php" prepare
+          unset MYSQL_PWD
+          dump_program=$(command -v mariadb-dump || command -v mysqldump)
+          mysql_program=$(command -v mariadb || command -v mysql)
+          test -n "$dump_program" && test -n "$mysql_program"
+          dump_options=(--single-transaction --quick --skip-lock-tables --default-character-set=utf8mb4)
+          "$dump_program" --no-defaults --help > "$root/dump-help" 2>/dev/null
+          if grep -q -- '--no-tablespaces' "$root/dump-help"; then
+            dump_options+=(--no-tablespaces)
+          fi
+          IFS= read -r database < "$root/database"
+          if ! "$mysql_program" --defaults-file="$root/client.cnf" --batch --skip-column-names "$database" \
+              < "$root/target-query" > "$root/native-target" 2>"$root/client-error" || ! cmp -s "$root/target" "$root/native-target"; then
+            echo 'The native client could not verify the same staging database that PDO selected.' >&2
+            exit 1
+          fi
+          backup=$(mktemp -d /home/u403470553/myfunlist-backup-before-008.XXXXXX)
+          chmod 700 "$backup"
+          test "$(stat -c %a "$backup")" = 700
+          if ! LC_ALL=C "$dump_program" --defaults-file="$root/client.cnf" "${dump_options[@]}" "$database" 2>"$root/dump-error" | gzip -c > "$backup/database.sql.gz"; then
+            if grep -qiE 'access denied|permission denied|privilege' "$root/dump-error"; then
+              echo 'Native dump failed at database authentication or permissions.' >&2
+            elif grep -qiE 'unknown (option|variable)|unrecognized option' "$root/dump-error"; then
+              echo 'Native dump failed at client option compatibility.' >&2
+            elif grep -qiE 'connect|socket' "$root/dump-error"; then
+              echo 'Native dump failed to connect to the staging database.' >&2
+            else
+              echo 'Native dump or compression failed. No database changes were attempted.' >&2
+            fi
+            rm -f -- "$backup/database.sql.gz"
+            rmdir -- "$backup"
+            exit 1
+          fi
+          rm -f -- "$root/client.cnf"
+          gzip -t "$backup/database.sql.gz"
+          gzip -dc "$backup/database.sql.gz" | awk '/^CREATE TABLE / { print $3 } /^-- Dump completed on / { complete = 1 } END { if (!complete) exit 1 }' > "$root/dump-tables"
+          while IFS= read -r table; do
+            grep -Fxq -- "\`$table\`" "$root/dump-tables"
+          done < "$root/tables"
+          (cd "$backup"; sha256sum database.sql.gz > database.sql.gz.sha256; sha256sum --status -c database.sql.gz.sha256)
+          test "$(stat -c %a "$backup/database.sql.gz")" = 600
+          test "$(stat -c %a "$backup/database.sql.gz.sha256")" = 600
+          echo 'Private pre-migration backup retained outside Git and the web root. Gzip, SHA-256, completion marker and table coverage verified.'
+          export BACKUP_DIR="$backup"
+          php -d display_errors=0 -d log_errors=0 "$root/verify.php" apply
+          REMOTE
+      - name: Verify existing staging health
+        run: |
+          set -euo pipefail
+          base=https://lightcyan-snake-955164.hostingersite.com
+          curl -fsS --max-time 30 "$base/api/v1/health" > "$RUNNER_TEMP/health.json"
+          node -e 'if(require(process.env.RUNNER_TEMP+"/health.json").data?.status!=="ok")process.exit(1)'
+          status=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/tier-auth.json" -w '%{http_code}' "$base/api/v1/tier-lists")
+          test "$status" = 401
+          echo 'Existing staging health and Tier Lists authentication still pass.'
+      - name: Remove SSH credentials
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight"
