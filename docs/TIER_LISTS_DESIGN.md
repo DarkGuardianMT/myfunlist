@@ -160,6 +160,12 @@ Custom cards use the existing authenticated, CSRF-protected aggregate `PUT /api/
 
 Staging applied migration 007 before PR #21 deployed. Other environments with Tier Lists enabled require the migration before this API is deployed. Follow the manual backup and migration procedure with separate release approval. Older backends cannot read saved custom cards and may drop them on board Save. Account for those writes in the rollback plan. [Staging release](PROJECT_HISTORY.md#tier-lists-custom-media-staging-release--29-november-2026) · [Database backup and rollback](DEPLOYMENT.md#database-backup-and-rollback) · [Local QA report](../qa/reviews/tier-lists-custom-media/report.md)
 
+## PNG export
+
+Use **Download PNG** in the editor to export the current draft in the active Light or Dark theme. The image includes the board title and description, every tier and Unranked, and the full names and covers of provider and custom cards in board order. It includes items outside the viewport. Export leaves the draft and Save state as they are.
+
+The browser draws and downloads a single PNG. Covers that are absent, fail to load, time out or cannot be drawn because the image host restricts cross-origin access appear as placeholders with the card name still visible. Very tall boards scale down to fit the browser image allocation. Taking a PNG requires no API mutation, backend rendering or database change.
+
 ## Retained QA
 
 These results come from the implementation and review at the approved commit. The documentation and evidence cleanup did not rerun them.

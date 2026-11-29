@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { test, expect, capture, checkLayout } from './fixtures.js'
 import { fullApp, pilotCatalogue } from './fullAppFixture.js'
 
@@ -114,6 +115,125 @@ test('normal shell leaves Tier Lists navigation and requests disabled', async ({
 
 test.describe('isolated Tier Lists integration', () => {
   test.skip(!enabled, 'Opt in to the browser-only Tier Lists integration flag.')
+
+  test.describe('PNG export', () => {
+    test.use({ acceptDownloads: true })
+
+    test('downloads the whole mixed draft with theme colors and cover fallbacks', async ({ page, sandbox }, info) => {
+      const state = mockBoards(sandbox)
+      const board = state.boards.get(boardId)
+      const providerCover = 'https://ui-fixtures.invalid/png-provider.svg'
+      const customCover = 'https://ui-fixtures.invalid/png-custom.svg'
+      const unavailableCover = 'https://ui-fixtures.invalid/png-unavailable.png'
+      const solidCover = color => ({
+        headers: { 'access-control-allow-origin': '*' }, contentType: 'image/svg+xml',
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120"><rect width="80" height="120" fill="${color}"/></svg>`,
+      })
+      sandbox.artwork[providerCover] = solidCover('#10d556')
+      sandbox.artwork[customCover] = solidCover('#f00688')
+      sandbox.artwork[unavailableCover] = {
+        headers: { 'access-control-allow-origin': '*' }, contentType: 'text/plain', body: 'Synthetic unavailable art',
+      }
+      const movie = (sourceId, title, artworkImage = null) => ({ source: 'tmdb', mediaType: 'movie', sourceId, title, artworkImage })
+      const custom = {
+        source: 'custom', mediaType: 'book', sourceId: '57e31a84-5088-4fb4-b87d-20d811ddc45d',
+        title: 'The Glass Orchard', year: 2024, artworkImage: customCover,
+      }
+      board.tiers[0].items = [movie('42', 'An Evening at the Cinema', providerCover), custom,
+        ...Array.from({ length: 96 }, (_, index) => movie(String(1000 + index), 'Fictional film ' + (index + 1)))]
+      board.tiers[2].name = 'Films to revisit'
+      board.tiers[2].items = [movie('43', 'Unavailable art', unavailableCover)]
+      board.unranked = [movie('44', 'A very long unranked title with its final words Beyond the Horizon')]
+
+      await page.addInitScript(() => {
+        const original = CanvasRenderingContext2D.prototype.fillText
+        window.exportedText = []
+        CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...args) {
+          window.exportedText.push({ text, y: y * this.getTransform().d })
+          return original.call(this, text, x, y, ...args)
+        }
+      })
+      await page.goto('/tier-lists/' + boardId)
+      await expect(page.getByRole('heading', { name: 'After Hours' })).toBeVisible()
+      const selectedTheme = info.project.name === 'mobile' ? 'dark' : 'light'
+      await theme(page, selectedTheme)
+      await button(page, 'Edit details').click()
+      await page.getByLabel('Title', { exact: true }).fill('Cinema / 春')
+      await button(page, 'Edit details').click()
+      await expect(page.locator('.tier-save-row')).toContainText('Unsaved changes')
+
+      const downloadEvent = page.waitForEvent('download')
+      await button(page, 'Download PNG').click()
+      const download = await downloadEvent
+      expect(download.suggestedFilename()).toBe('tier-list-Cinema-春.png')
+      const pngPath = info.outputPath(selectedTheme + '-tier-list.png')
+      await download.saveAs(pngPath)
+      const bytes = await readFile(pngPath)
+      expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+      const image = await page.evaluate(async data => {
+        const png = new Image()
+        png.src = 'data:image/png;base64,' + data
+        await png.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = png.width
+        canvas.height = png.height
+        const context = canvas.getContext('2d')
+        context.drawImage(png, 0, 0)
+        const pixels = context.getImageData(0, 0, png.width, png.height).data
+        const targetCoverColors = [[16, 213, 86], [240, 6, 136]]
+        const coverColors = targetCoverColors.map(([r, g, b]) => {
+          for (let offset = 4; offset < pixels.length; offset += 4) {
+            if (pixels[offset] === r && pixels[offset + 1] === g && pixels[offset + 2] === b) return true
+          }
+          return false
+        })
+        return { width: png.width, height: png.height, background: [...pixels.slice(0, 3)], coverColors,
+          text: window.exportedText }
+      }, bytes.toString('base64'))
+      expect(image.width).toBeGreaterThan(1000)
+      expect(image.height).toBeGreaterThan(page.viewportSize().height * 2)
+      expect(image.background).toEqual(selectedTheme === 'dark' ? [16, 19, 16] : [247, 248, 242])
+      expect(image.coverColors).toEqual([true, true])
+      const labels = image.text.map(entry => entry.text).join(' ')
+      for (const label of ['Cinema / 春', 'The Glass Orchard', 'Custom', '2024', 'Fictional film 96',
+        'Films to revisit', 'Unavailable art', 'Unranked', 'Beyond the Horizon', 'No cover']) {
+        expect(labels).toContain(label)
+      }
+      expect(image.text.filter(entry => entry.text.startsWith('Fictional film'))).toHaveLength(96)
+      expect(Math.max(...image.text.map(entry => entry.y))).toBeLessThan(image.height)
+      expect(state.saves).toEqual([])
+      await expect(page.locator('.tier-save-row')).toContainText('Unsaved changes')
+      await expect(button(page, 'Download PNG')).toBeEnabled()
+    })
+
+    test('leaving a board cancels its pending download', async ({ page, sandbox }) => {
+      const state = mockBoards(sandbox)
+      const board = state.boards.get(boardId)
+      board.unranked = []
+      for (const rank of board.tiers) rank.items = []
+      await page.addInitScript(() => {
+        const original = HTMLCanvasElement.prototype.toBlob
+        HTMLCanvasElement.prototype.toBlob = function (callback, type) {
+          window.finishPng = () => new Promise(resolve => {
+            original.call(this, png => { callback(png); resolve() }, type)
+          })
+        }
+        const createObjectUrl = URL.createObjectURL
+        window.pngDownloads = 0
+        URL.createObjectURL = function (blob) {
+          if (blob.type === 'image/png') window.pngDownloads++
+          return createObjectUrl.call(this, blob)
+        }
+      })
+      await page.goto('/tier-lists/' + boardId)
+      await button(page, 'Download PNG').click()
+      await expect.poll(() => page.evaluate(() => typeof window.finishPng)).toBe('function')
+      await page.getByRole('link', { name: /Back to Tier Lists/ }).click()
+      await expect(page.getByRole('heading', { name: 'Tier Lists', exact: true })).toBeVisible()
+      await page.evaluate(() => window.finishPng())
+      expect(await page.evaluate(() => window.pngDownloads)).toBe(0)
+    })
+  })
 
   test('overview pages and recovers an uncertain create with one key', async ({ page, sandbox }) => {
     const state = mockBoards(sandbox)
