@@ -1,5 +1,13 @@
 # MyFunList project history
 
+## Public profiles staging release — 30 November 2026
+
+PR #25 was reviewed at `c8eb31d7b8d6ece341436364487f802be3c387d1` against the PR #24 main baseline. The pinned SSH workflow kept the native transactional backup on the private host and verified database identity, gzip, SHA-256, the dump completion marker and table coverage. Migration 009 then applied before the squash merge. Existing accounts remained Private without usernames. The username unique index, profile checks and both public-list indexes matched. Application row counts and data digests matched across accounts, Library entries, list contents, visibility settings and sharing tokens. An isolated restore remains unverified. [Migration run](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46435576219)
+
+The squash commit `e6fec9ec6ba31168cf46dd5455fc266c35ac4d02` passed the mandatory staging workflow, HTTPS health and the configured Open Library check. Staging HTTP acceptance passed editing, availability and normalized uniqueness, biography and avatar validation, private preview, direct anonymous routing, Public-only list visibility, allowlisted no-store responses, rename, re-privatization and existing sharing links. The cleanup step verified removal of both synthetic accounts and their owned lists. [PR #25](https://github.com/DarkGuardianMT/myfunlist/pull/25) · [Deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46435767870) · [HTTPS acceptance](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46436337928)
+
+Six isolated Chromium cases passed on desktop and mobile using the deployed frontend files served from loopback with synthetic API and image fixtures. They covered owner editing and preview, the guest profile and avatar fallback, and Tier List PNG download including ranked and Unranked content. The temporary operations workflows were retired.
+
 ## Public profiles review — 30 November 2026
 
 The review branch builds on PR #24's sharing routes. Migration 009 adds opt-in public profiles, while the Profile page provides an authenticated preview and username availability. The guest view shows paginated Public Custom Lists and Tier Lists using their current sharing links. [Public profiles contract](DEVELOPMENT.md#public-profiles) · [List sharing PR](https://github.com/DarkGuardianMT/myfunlist/pull/24)
