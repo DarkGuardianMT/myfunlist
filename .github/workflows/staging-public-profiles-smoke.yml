@@ -1,0 +1,58 @@
+name: Staging public profiles acceptance
+
+on:
+  push:
+    branches: [ops/staging-public-profiles-20261130]
+    paths: ['.github/workflows/staging-public-profiles-smoke.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-public-profiles-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      RELEASE_SHA: e6fec9ec6ba31168cf46dd5455fc266c35ac4d02
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Verify deployed commit and prepare synthetic identities
+        run: |
+          set -euo pipefail
+          umask 077
+          node -e 'console.log(require("node:crypto").randomBytes(10).toString("hex"))' > "$RUNNER_TEMP/public-profile-fixture"
+          marker=$(cat "$RUNNER_TEMP/public-profile-fixture")
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ && "$marker" =~ ^[a-f0-9]{20}$ ]]
+          ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" "$marker" verify < scripts/operations/staging-public-profiles-cleanup.sh
+          touch "$RUNNER_TEMP/public-profile-fixture-armed"
+      - name: Verify deployed public profiles over HTTPS
+        run: |
+          set -euo pipefail
+          export SMOKE_MARKER
+          SMOKE_MARKER=$(cat "$RUNNER_TEMP/public-profile-fixture")
+          node scripts/operations/staging-public-profiles-smoke.mjs
+      - name: Remove synthetic staging accounts and lists
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -f "$RUNNER_TEMP/public-profile-fixture-armed" ]; then exit 0; fi
+          marker=$(cat "$RUNNER_TEMP/public-profile-fixture")
+          [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ && "$marker" =~ ^[a-f0-9]{20}$ ]]
+          ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" "$marker" cleanup < scripts/operations/staging-public-profiles-cleanup.sh
+      - name: Remove private runner files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight" "$RUNNER_TEMP/public-profile-fixture" "$RUNNER_TEMP/public-profile-fixture-armed"
