@@ -7,6 +7,7 @@ namespace MyFunList\Infrastructure;
 use MyFunList\Auth\DuplicateEmail;
 use PDO;
 use PDOException;
+use Throwable;
 
 final class UserRepository
 {
@@ -47,7 +48,7 @@ final class UserRepository
 
         $user['id'] = (string) $user['id'];
 
-        return self::publicUser($user);
+        return self::accountUser($user);
     }
 
     public function create(string $email, string $passwordHash): array
@@ -75,6 +76,48 @@ final class UserRepository
         $statement->execute([$displayName, $id]);
     }
 
+    public function profileForId(string $id): ?array
+    {
+        $statement = $this->connection()->prepare(
+            'SELECT id, email, display_name, created_at, username, biography, avatar_url, profile_visibility FROM users WHERE id = ?',
+        );
+        $statement->execute([$id]);
+        $row = $statement->fetch();
+        return $row === false ? null : [
+            'user' => self::accountUser($row),
+            'publicProfile' => [
+                'username' => $row['username'], 'biography' => $row['biography'],
+                'avatarUrl' => $row['avatar_url'], 'visibility' => $row['profile_visibility'],
+            ],
+        ];
+    }
+
+    public function usernameAvailable(string $username, string $id): bool
+    {
+        $statement = $this->connection()->prepare('SELECT 1 FROM users WHERE username = ? AND id <> ?');
+        $statement->execute([$username, $id]);
+        return $statement->fetchColumn() === false;
+    }
+
+    public function updateProfile(string $id, ?string $displayName, array $settings): ?array
+    {
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            $statement = $connection->prepare(
+                'UPDATE users SET display_name = ?, username = ?, biography = ?, avatar_url = ?, profile_visibility = ? WHERE id = ?',
+            );
+            $statement->execute([$displayName, $settings['username'], $settings['biography'], $settings['avatarUrl'],
+                $settings['visibility'], $id]);
+            $profile = $this->profileForId($id);
+            $connection->commit();
+            return $profile;
+        } catch (Throwable $error) {
+            if ($connection->inTransaction()) $connection->rollBack();
+            throw $error;
+        }
+    }
+
     public function passwordHashForId(string $id): ?string
     {
         $statement = $this->connection()->prepare('SELECT password_hash FROM users WHERE id = ? LIMIT 1');
@@ -95,7 +138,7 @@ final class UserRepository
         return $this->connection ??= $this->database->connect();
     }
 
-    private static function publicUser(array $row): array
+    private static function accountUser(array $row): array
     {
         $createdAt = new \DateTimeImmutable($row['created_at'], new \DateTimeZone('UTC'));
 

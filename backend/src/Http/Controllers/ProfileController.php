@@ -22,14 +22,17 @@ final class ProfileController
 
     public function show(AuthenticatedUser $identity): JsonResponse
     {
-        return JsonResponse::data(['user' => $this->profiles->profile($identity)], headers: self::NO_STORE);
+        return JsonResponse::data($this->profiles->profile($identity), headers: self::NO_STORE);
     }
 
     public function update(AuthenticatedUser $identity): JsonResponse
     {
-        $user = $this->profiles->updateDisplayName($identity, JsonRequest::body());
+        return JsonResponse::data($this->profiles->update($identity, JsonRequest::body(12288)), headers: self::NO_STORE);
+    }
 
-        return JsonResponse::data(['user' => $user], headers: self::NO_STORE);
+    public function availability(AuthenticatedUser $identity): JsonResponse
+    {
+        return JsonResponse::data($this->profiles->availability($identity, $_GET['username'] ?? null), headers: self::NO_STORE);
     }
 
     public function changePassword(AuthenticatedUser $identity): JsonResponse

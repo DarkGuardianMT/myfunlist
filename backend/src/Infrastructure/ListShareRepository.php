@@ -36,6 +36,54 @@ final class ListShareRepository
             [$visibility, $token, $id, $userId]);
     }
 
+    public function countPublic(string $kind, string $userId): int
+    {
+        $table = self::table($kind);
+        return (int) $this->run("SELECT COUNT(*) FROM $table WHERE user_id = ? AND visibility = 'public' AND share_token IS NOT NULL",
+            [$userId])->fetchColumn();
+    }
+
+    public function publicPage(string $kind, string $userId, ?string $after, int $pageSize): array
+    {
+        $table = self::table($kind);
+        $count = $kind === 'lists'
+            ? 'SELECT COUNT(*) FROM list_items li JOIN user_media um ON um.id = li.user_media_id AND um.user_id = l.user_id
+               WHERE li.list_id = l.id'
+            : 'SELECT COUNT(*) FROM tier_list_items i WHERE i.list_id = l.id';
+        $cursor = $after === null ? '' : ' AND l.id < CAST(? AS UNSIGNED)';
+        $values = $after === null ? [$userId] : [$userId, $after];
+        return $this->run("SELECT l.id, l.share_token, l.title, l.description, ($count) AS item_count
+            FROM $table l WHERE l.user_id = ? AND l.visibility = 'public' AND l.share_token IS NOT NULL$cursor
+            ORDER BY l.id DESC LIMIT $pageSize", $values)->fetchAll();
+    }
+
+    public function publicArtwork(string $kind, string $userId, array $ids): array
+    {
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+        // De lijst-ID's komen uit dezelfde leestransactie. Haal hoogstens drie kaarten per lijst op.
+        $ranked = $kind === 'lists'
+            ? "SELECT li.list_id, um.media_id, NULL AS custom_artwork, NULL AS custom_type, NULL AS custom_title,
+                      ROW_NUMBER() OVER (PARTITION BY li.list_id ORDER BY li.added_at DESC, li.user_media_id DESC) AS sample_position
+               FROM list_items li JOIN user_media um ON um.id = li.user_media_id AND um.user_id = ?
+               WHERE li.list_id IN ($placeholders)"
+            : "SELECT i.list_id, i.media_id, i.custom_artwork, i.custom_type, i.custom_title,
+                      ROW_NUMBER() OVER (PARTITION BY i.list_id ORDER BY t.position, i.position) AS sample_position
+               FROM tier_list_items i JOIN tier_list_tiers t ON t.list_id = i.list_id AND t.tier_key = i.tier_key
+               WHERE i.list_id IN ($placeholders)";
+        return $this->run("SELECT s.list_id, s.custom_artwork, s.custom_type, s.custom_title,
+                   m.source, m.media_type, m.title, m.metadata
+            FROM ($ranked) s LEFT JOIN media m ON m.id = s.media_id
+            WHERE s.sample_position <= 3 ORDER BY s.list_id, s.sample_position",
+            $kind === 'lists' ? [$userId, ...$ids] : $ids)->fetchAll();
+    }
+
+    public function publicTierColors(array $ids): array
+    {
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+        return $this->run("SELECT list_id, color FROM tier_list_tiers
+            WHERE list_id IN ($placeholders) AND position < 4 ORDER BY list_id, position", $ids)->fetchAll();
+    }
+
     private function run(string $sql, array $values): PDOStatement
     {
         $statement = $this->connection->prepare($sql);

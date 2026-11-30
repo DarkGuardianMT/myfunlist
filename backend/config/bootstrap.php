@@ -7,6 +7,7 @@ use MyFunList\Auth\AuthService;
 use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Auth\PasswordHasher;
 use MyFunList\Auth\ProfileService;
+use MyFunList\Auth\PublicProfileService;
 use MyFunList\Domain\MediaRules;
 use MyFunList\Http\Controllers\AuthController;
 use MyFunList\Http\Controllers\DiscoverController;
@@ -17,6 +18,7 @@ use MyFunList\Http\Controllers\ListSharingController;
 use MyFunList\Http\Controllers\MediaController;
 use MyFunList\Http\Controllers\OpenLibraryController;
 use MyFunList\Http\Controllers\ProfileController;
+use MyFunList\Http\Controllers\PublicProfileController;
 use MyFunList\Http\Controllers\TierListController;
 use MyFunList\Http\JsonResponse;
 use MyFunList\Http\Middleware\AuthMiddleware;
@@ -101,6 +103,9 @@ $router->add('GET', '/api/v1/profile', $middleware->requireUser([$profile, 'show
 $router->add('PATCH', '/api/v1/profile', $middleware->requireUser(
     $middleware->csrf([$profile, 'update']),
 ));
+$router->add('GET', '/api/v1/profile/username-availability', $middleware->requireUser(
+    $limits->user('profile_availability_user', [$profile, 'availability']),
+));
 $router->add('POST', '/api/v1/account/password', $middleware->requireUser(
     $middleware->csrf($limits->user('password_user', [$profile, 'changePassword'])),
 ));
@@ -138,6 +143,10 @@ $router->add('DELETE', '/api/v1/lists/{listId}/items/{entryId}', $middleware->re
 
 $tierListsPath = '/api/v1/tier-lists';
 $tierListsEnabled = ($_ENV['TIER_LISTS_ENABLED'] ?? $_SERVER['TIER_LISTS_ENABLED'] ?? getenv('TIER_LISTS_ENABLED')) === 'true';
+$publicProfiles = new PublicProfileController(new PublicProfileService($database, $tierListsEnabled));
+$router->add('GET', '/api/v1/profile/preview', $middleware->requireUser([$publicProfiles, 'preview']));
+$router->add('GET', '/api/v1/public-profiles/{username}', $limits->ip('public_profile_ip', [$publicProfiles, 'show']),
+    ['username' => static fn (string $segment): bool => $segment !== '']);
 if ($tierListsEnabled) {
     $tierLists = new TierListController(new TierListService($database), new TierListMediaPreparation($database, $providers, $openLibraryAccess));
     $details = $tierListsPath . '/{id}';
@@ -166,4 +175,6 @@ foreach ($tierListsEnabled ? ['lists', 'tier-lists'] : ['lists'] as $kind) {
         static fn (): JsonResponse => $sharing->show($kind)));
 }
 
-return new Application($router, [$tierListsPath, '/api/v1/list-sharing', '/api/v1/shared']);
+return new Application($router, [
+    $tierListsPath, '/api/v1/list-sharing', '/api/v1/shared', '/api/v1/profile', '/api/v1/public-profiles',
+]);

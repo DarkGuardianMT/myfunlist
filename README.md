@@ -77,7 +77,7 @@ For hosting, security configuration, and release checks, see [Deployment](docs/D
 ## Project Status
 
 MyFunList is under active development. Staging includes Tier List custom media, migration 007 and PNG export.
-Custom List and Tier List sharing is in review. Public launch, anime, public profiles and social features remain future work.
+Custom Lists and Tier Lists support anonymous sharing links. The public profiles review adds opt-in profiles and brings an account's Public lists together. Public launch, anime, and social features remain future work.
 See [Project context](PROJECT_CONTEXT.md) for the current baseline and [Project history](docs/PROJECT_HISTORY.md) for milestones, UI audits and verification records.
 
 Email verification, password reset, email changes, and account deletion are not implemented.

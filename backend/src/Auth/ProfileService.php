@@ -6,6 +6,7 @@ namespace MyFunList\Auth;
 
 use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\UserRepository;
+use PDOException;
 
 final class ProfileService
 {
@@ -17,36 +18,40 @@ final class ProfileService
 
     public function profile(AuthenticatedUser $identity): array
     {
-        return $this->users->findById($identity->id)
+        return $this->users->profileForId($identity->id)
             ?? throw new ApiException(401, 'unauthenticated', 'Authentication required.');
     }
 
-    public function updateDisplayName(AuthenticatedUser $identity, array $input): array
+    public function availability(AuthenticatedUser $identity, mixed $input): array
     {
-        if (!array_key_exists('displayName', $input) || array_diff(array_keys($input), ['displayName']) !== []) {
-            throw new ApiException(422, 'validation_error', 'Check the supplied fields.', [
-                'displayName' => 'Supply only a display name.',
+        $username = ProfileRules::checkedUsername($input);
+        return ['username' => $username, 'available' => $this->users->usernameAvailable($username, $identity->id)];
+    }
+
+    public function update(AuthenticatedUser $identity, array $input): array
+    {
+        $keys = array_keys($input);
+        if ($keys === ['displayName']) {
+            $this->users->updateDisplayName($identity->id, ProfileRules::displayName($input['displayName']));
+            return ['user' => $this->profile($identity)['user']];
+        }
+
+        $fields = ['displayName', 'username', 'biography', 'avatarUrl', 'visibility'];
+        if (count($keys) !== count($fields) || array_diff($keys, $fields) !== []) {
+            throw ProfileRules::invalid(['displayName' => 'Send a display name or all public profile settings.']);
+        }
+        $name = ProfileRules::displayName($input['displayName']);
+        $settings = ProfileRules::settings($input);
+        try {
+            return $this->users->updateProfile($identity->id, $name, $settings)
+                ?? throw new ApiException(401, 'unauthenticated', 'Authentication required.');
+        } catch (PDOException $exception) {
+            // Alleen de gebruikersnaam kan bij deze UPDATE een unieke sleutel raken.
+            if ((int) ($exception->errorInfo[1] ?? 0) !== 1062) throw $exception;
+            throw new ApiException(409, 'username_in_use', 'This username is already in use.', [
+                'username' => 'This username is already in use.',
             ]);
         }
-
-        $name = $input['displayName'];
-        if ($name !== null) {
-            if (!is_string($name)) {
-                $name = false;
-            } else {
-                $name = preg_replace('/^\s+|\s+$/u', '', $name);
-            }
-            if (!is_string($name) || $name === '' || preg_match('/\p{C}/u', $name) !== 0
-                || preg_match_all('/./us', $name) > 80) {
-                throw new ApiException(422, 'validation_error', 'Check the supplied fields.', [
-                    'displayName' => 'Use 1 to 80 characters without control characters, or clear the name.',
-                ]);
-            }
-        }
-
-        $this->users->updateDisplayName($identity->id, $name);
-
-        return $this->profile($identity);
     }
 
     public function changePassword(AuthenticatedUser $identity, array $input): void

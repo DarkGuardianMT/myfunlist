@@ -89,9 +89,10 @@ $versions = [
     '006_create_tier_lists' => 'pending',
     '007_add_tier_list_custom_media' => 'pending',
     '008_add_list_sharing' => 'pending',
+    '009_add_public_profiles' => 'pending',
 ];
 verify($runner->status() === $versions, 'Fresh migrations must be pending.');
-$previousVersions = array_slice(array_keys($versions), 0, -2);
+$previousVersions = array_slice(array_keys($versions), 0, 6);
 $previousDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mfl-schema-006-' . bin2hex(random_bytes(8));
 if (!mkdir($previousDirectory, 0700)) {
     throw new RuntimeException('Could not create the isolated migration fixture directory.');
@@ -126,8 +127,8 @@ $connection->prepare("INSERT INTO tier_list_tiers (list_id, tier_key, name, colo
 $connection->prepare("INSERT INTO tier_list_items (list_id, tier_key, media_id, position) VALUES (?, 'top', ?, 0)")->execute([$previousBoard, $previousMedia]);
 
 verify($runner->migrate() === array_fill_keys($previousVersions, 'already applied')
-    + ['007_add_tier_list_custom_media' => 'applied', '008_add_list_sharing' => 'applied'],
-    'An existing 006 database must apply only migrations 007 and 008.');
+    + ['007_add_tier_list_custom_media' => 'applied', '008_add_list_sharing' => 'applied', '009_add_public_profiles' => 'applied'],
+    'An existing 006 database must apply only migrations 007 through 009.');
 $placement = $connection->prepare('SELECT i.*, b.revision FROM tier_list_items i JOIN tier_lists b ON b.id = i.list_id WHERE i.list_id = ?');
 $placement->execute([$previousBoard]);
 $row = $placement->fetch();
@@ -150,6 +151,17 @@ verify($sharing->fetch() === ['visibility' => 'private', 'share_token' => null],
     'Migration 008 must make every existing Tier List private.');
 expectConstraint(static fn () => $connection->prepare("UPDATE lists SET visibility = 'public' WHERE id = ?")->execute([$previousList]),
     'A shared list must have a share token.');
+$existingProfile = $connection->prepare('SELECT username, biography, avatar_url, profile_visibility FROM users WHERE id = ?');
+$existingProfile->execute([$previousUser]);
+verify($existingProfile->fetch() === ['username' => null, 'biography' => null, 'avatar_url' => null, 'profile_visibility' => 'private'],
+    'Migration 009 must retain existing users as Private without a username or profile data.');
+foreach (["profile_visibility = 'public'", "username = 'bad-name'", "username = 'BadName'", "username = 'admin'"] as $invalidProfile) {
+    expectConstraint(static fn () => $connection->prepare("UPDATE users SET $invalidProfile WHERE id = ?")->execute([$previousUser]),
+        'The database must enforce valid usernames and require one on a Public profile.');
+}
+verify($connection->query("SELECT collation_name FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'username'")->fetchColumn() === 'ascii_general_ci',
+    'The unique username column must use a case-insensitive collation.');
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$previousUser]);
 $connection->prepare('DELETE FROM media WHERE id = ?')->execute([$previousMedia]);
 

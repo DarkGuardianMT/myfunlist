@@ -158,7 +158,8 @@ Authentication is not stored in browser localStorage. Production session storage
 
 ### Profile and password
 
-- Authenticated `GET /api/v1/profile` returns the private profile.
+- Authenticated `GET /api/v1/profile` returns `{user, publicProfile}`. The existing `user` shape is unchanged.
+- To save public profile settings with `PATCH /api/v1/profile`, send `displayName`, `username`, `biography`, `avatarUrl`, and `visibility` together. This returns `{user, publicProfile}`. A display-name-only update still returns `{user}`.
 - `PATCH /api/v1/profile` accepts `{"displayName":"Example User"}` or `{"displayName":null}` to clear it.
   The name is optional, non-unique, and at most 80 Unicode characters after trimming. Email is read-only.
 - `POST /api/v1/account/password` accepts `{"currentPassword":"...","newPassword":"..."}` and returns 204 on success.
@@ -167,6 +168,22 @@ Authentication is not stored in browser localStorage. Production session storage
 
 Registration and password changes require 12–128 characters. With PHP's `PASSWORD_DEFAULT` fallback,
 passwords are also limited to 72 bytes. Argon2id is used when available.
+
+#### Public profiles
+
+Migration 009 leaves existing and new accounts Private, with no assigned username. Private accounts can reserve a username. Usernames use 3 to 30 ASCII letters, numbers or underscores and are stored in lowercase. Reserved names are rejected. A Public profile requires a username. The unique index decides competing claims and the losing save returns 409 `username_in_use` without changing any fields. Changing the username removes the previous URL immediately and releases that username for other accounts.
+
+| Route | Access and response |
+| --- | --- |
+| `GET /api/v1/profile/username-availability?username=example` | Session owner. Returns `{username, available}` for a valid name. The current owner's saved username is available to them. |
+| `GET /api/v1/profile/preview` | Session owner. Returns the public projection of their own saved profile and Public lists even when their profile is Private. The UI overlays the unsaved form locally. |
+| `GET /api/v1/public-profiles/{username}` | Anonymous. Finds a Public profile by username. Private and missing profiles both return 404 `profile_not_found`. The frontend route is `/u/:username`. |
+
+The preview and public reads accept `kind=lists` (default) or `kind=tier-lists` and an optional `after` cursor. Both return `{profile, counts, tierListsEnabled, items, nextCursor}`. The profile contains only username, display name, biography and avatar URL. Counts cover Public lists. Each page contains at most 12 cards with a title, description excerpt, item count, current sharing token, up to three artwork samples and up to four tier colors. Pass `nextCursor` back as `after` to continue, and treat it as opaque. The backend gate hides Tier List counts and cards, and the UI shows Tier Lists when both gates are enabled.
+
+Every profile read is uncached. Public reads are limited to 60 per minute per server-observed IP. Availability checks are limited to 30 per minute per signed-in account. A profile visibility or username change leaves list sharing untouched. A list that is deleted, made Private or made Unlisted disappears from new profile responses. Link replacement is reflected in new card links.
+
+Biography is optional multiline plain text, limited to 500 Unicode code points. The optional avatar URL must use HTTPS and a qualified hostname without credentials, IP literals or local hostnames. The browser requests it directly with no referrer and uses initials for a missing, rejected or broken image.
 
 ### Library
 
@@ -240,7 +257,7 @@ and storage doubles that reject all SQL except the bounded ownership-scoped memb
 
 ### List sharing
 
-Migration 008 adds visibility and a share token to each list type. Existing and new lists default to Private. Unlisted and Public both support anonymous viewing by link. Public is stored separately for future profile integration. Public profiles and list discovery are outside this release.
+Migration 008 adds visibility and a share token to each list type. Existing and new lists default to Private. Unlisted and Public both support anonymous viewing by link. Public lists can also appear on a Public profile. [Public profiles](#public-profiles)
 
 | Method and path | Access and purpose |
 | --- | --- |
