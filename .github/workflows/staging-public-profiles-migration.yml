@@ -1,0 +1,42 @@
+name: Staging public profiles migration 009
+
+on:
+  push:
+    branches: [ops/staging-public-profiles-20261130]
+    paths: ['.github/workflows/staging-public-profiles-migration.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-public-profiles-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Back up, apply, and verify migration 009
+        run: ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s < scripts/operations/staging-public-profiles-migration.sh
+      - name: Verify pre-merge HTTPS health
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 \
+            https://lightcyan-snake-955164.hostingersite.com/api/v1/health \
+            --output "$RUNNER_TEMP/staging-pr25-health.json"
+          node -e 'if(require(process.env.RUNNER_TEMP+"/staging-pr25-health.json").data?.status!=="ok")process.exit(1)'
+      - name: Remove ephemeral SSH credentials
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight"
