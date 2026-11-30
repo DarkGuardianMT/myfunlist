@@ -85,6 +85,7 @@ function token(ListsHttpClient $client): string
 }
 
 require __DIR__ . '/support/database.php';
+require __DIR__ . '/support/public_profiles.php';
 $config = Config::database();
 assertSafeTestDatabase($config, $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV'));
 verifyLists($config['database'] === 'myfunlist_test'
@@ -106,6 +107,7 @@ if (!is_dir(dirname($serverLog))) {
 }
 $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
     'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test', 'TIER_LISTS_ENABLED' => 'true',
+    'OPEN_LIBRARY_PILOT_ENABLED' => 'false',
 ]);
 $process = proc_open(
     [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', 'public', 'public/index.php'],
@@ -223,7 +225,7 @@ try {
         'INSERT INTO user_media (user_id, media_id, status, rating) VALUES (?, ?, ?, ?)',
     );
     $fixtures = [
-        ['google-books', 'book', 'Book', ['authors' => ['Writer']], 'reading', 8.0],
+        ['google-books', 'book', 'Book', ['authors' => ['Writer'], 'coverImage' => 'https://images.example.test/book.jpg'], 'reading', 8.0],
         ['tmdb', 'movie', 'Movie', ['releaseYear' => '2025'], 'watched', 9.0],
         ['tmdb', 'tv', 'Show', ['firstAirYear' => '2024'], 'watching', null],
         ['rawg', 'game', 'Game', ['platforms' => ['PC']], 'playing', 7.5],
@@ -303,13 +305,14 @@ try {
     $boardPath = '/api/v1/tier-lists/' . $board['id'];
     $providerItem = ['source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => $fixtureSourceIds['movie']];
     $customItem = ['source' => 'custom', 'mediaType' => 'book', 'sourceId' => '57e31a84-5088-4fb4-b87d-20d811ddc45d',
-        'title' => 'Private draft novel', 'year' => 2024, 'artworkImage' => null];
+        'title' => 'Private draft novel', 'year' => 2024, 'artworkImage' => 'https://images.example.test/ranked.jpg'];
     $board['tiers'][0]['items'] = [$providerItem, $customItem];
     $board['unranked'] = [['source' => 'rawg', 'mediaType' => 'game', 'sourceId' => $fixtureSourceIds['game']]];
     $updatedBoard = $a->request('PUT', $boardPath, array_intersect_key($board, array_flip([
         'title','description','allowedTypes','revision','tiers','unranked',
     ])), $aToken);
     verifyLists($updatedBoard['status'] === 200, 'The sharing fixture must preserve provider and custom ranking.');
+    checkPublicProfiles($database, $a, $b, $anonymous, $users, $tokens, $suffix, $listId, $board, $entryIds['book']);
     $ownedLists = $a->request('GET', '/api/v1/lists')['json']['data'];
     foreach (['lists' => '/api/v1/lists/' . $listId, 'tier-lists' => $boardPath] as $kind => $ownerPath) {
         $settingsPath = '/api/v1/list-sharing/' . $kind . '/' . basename($ownerPath);

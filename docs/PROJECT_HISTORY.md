@@ -1,5 +1,9 @@
 # MyFunList project history
 
+## Public profiles review — 30 November 2026
+
+The review branch builds on PR #24's sharing routes. Migration 009 adds opt-in public profiles, while the Profile page provides an authenticated preview and username availability. The guest view shows paginated Public Custom Lists and Tier Lists using their current sharing links. [Public profiles contract](DEVELOPMENT.md#public-profiles) · [List sharing PR](https://github.com/DarkGuardianMT/myfunlist/pull/24)
+
 ## Tier List PNG export staging release — 30 November 2026
 
 PR #23 added client-side PNG export of the current Tier List draft in the active theme, including custom media, Unranked and artwork fallbacks. The squash commit `ad7adcb7acb7c1bcafdc463baf7994bcfffff3d3` passed staging deployment, HTTPS API health and the Open Library probe. The release built on PR #22's risk-based development workflow. [PR #23](https://github.com/DarkGuardianMT/myfunlist/pull/23) · [PR #23 staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46321425816) · [PR #22 staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46319203773/attempts/2)

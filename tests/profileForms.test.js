@@ -16,22 +16,23 @@ const { createRouter, createMemoryHistory } = await import('vue-router')
 const { currentUser, isAuthLoading } = await import('../src/composables/authState.js')
 const { clearCsrfToken } = await import('../src/services/apiClient.js')
 
-async function component(path) {
-  const source = readFileSync(new URL(path, import.meta.url), 'utf8')
+function componentModule(url) {
+  const source = readFileSync(url, 'utf8')
   const { descriptor } = parse(source)
-  let code = compileScript(descriptor, { id: path, inlineTemplate: true }).content
-  code = code.replace(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
-  code = code.replace(/from ['"]vue-router['"]/g, `from '${import.meta.resolve('vue-router')}'`)
-  code = code.replace(/from ['"]\.\.\/composables\/useAuth\.js['"]/g,
-    `from '${new URL('../src/composables/useAuth.js', import.meta.url).href}'`)
-  code = code.replace(/from ['"]\.\.\/composables\/useTheme\.js['"]/g,
-    `from '${new URL('../src/composables/useTheme.js', import.meta.url).href}'`)
-  return (await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)).default
+  const code = compileScript(descriptor, { id: url.pathname, inlineTemplate: true }).content
+    .replace(/from ['"]([^'"]+)['"]/g, (_, path) => {
+      if (!path.startsWith('.')) return `from '${import.meta.resolve(path)}'`
+      const target = new URL(path, url)
+      return `from '${path.endsWith('.vue') ? componentModule(target) : target.href}'`
+    })
+  return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 }
 
+const component = async path => (await import(componentModule(new URL(path, import.meta.url)))).default
 const ProfileView = await component('../src/views/ProfileView.vue')
 const AppHeader = await component('../src/components/AppHeader.vue')
 const user = { id: '1', email: 'one@example.test', displayName: null, createdAt: '2026-01-02T00:00:00.000Z' }
+const publicProfile = { username: null, biography: null, avatarUrl: null, visibility: 'private' }
 
 function router() {
   return createRouter({ history: createMemoryHistory(), routes: [
@@ -59,6 +60,7 @@ test('Profile forms show validation, loading, success, and clear password values
     calls.push({ path, options })
     if (path.endsWith('/csrf')) return data({ csrfToken: `csrf-${calls.length}` })
     if (path.endsWith('/profile')) {
+      if (options.method === 'GET') return data({ user, publicProfile })
       if (profileMode === 'reject') return error({ displayName: 'Invalid display name.' })
       return new Promise((resolve) => { resolveName = resolve })
     }
@@ -71,26 +73,27 @@ test('Profile forms show validation, loading, success, and clear password values
   const view = mount(ProfileView, { global: { plugins: [router()] } })
   const header = mount(AppHeader, { global: { plugins: [router()] } })
   try {
+    await flushPromises()
     assert.match(view.text(), /Member since/)
     assert.match(header.text(), /one@example.test/)
 
     profileMode = 'reject'
-    await view.get('#profile-display-name').setValue('Invalid')
+    await view.get('#profile-displayName').setValue('Invalid')
     await view.findAll('form')[0].trigger('submit')
     await flushPromises()
     assert.match(view.get('[role="alert"]').text(), /Invalid display name/)
 
     profileMode = 'pending'
-    await view.get('#profile-display-name').setValue(' José ')
+    await view.get('#profile-displayName').setValue(' José ')
     await view.findAll('form')[0].trigger('submit')
     await nextTick()
     assert.equal(view.findAll('button[type="submit"]')[0].attributes('disabled') !== undefined, true)
     assert.match(view.text(), /Saving…/)
-    resolveName(data({ user: { ...user, displayName: 'José' } }))
+    resolveName(data({ user: { ...user, displayName: 'José' }, publicProfile }))
     await flushPromises()
-    assert.match(view.text(), /Display name saved/)
+    assert.match(view.text(), /Profile saved/)
     assert.match(header.text(), /José/)
-    assert.equal(view.get('#profile-display-name').element.value, 'José')
+    assert.equal(view.get('#profile-displayName').element.value, 'José')
 
     await view.get('#profile-current-password').setValue('old-password')
     await view.get('#profile-new-password').setValue('new-password-long')
@@ -128,22 +131,28 @@ test('Anonymous Profile makes no request and account switch clears form state', 
   currentUser.value = null
   isAuthLoading.value = false
   let requests = 0
-  globalThis.fetch = async () => { requests++; throw new Error('Unexpected request') }
+  globalThis.fetch = async (path) => {
+    requests++
+    assert.equal(path, '/api/v1/profile')
+    return data({ user: currentUser.value, publicProfile })
+  }
   const view = mount(ProfileView, { global: { plugins: [router()] } })
   try {
     assert.match(view.text(), /Login or register/)
     assert.equal(requests, 0)
     currentUser.value = { ...user, displayName: 'One' }
-    await nextTick()
-    await view.get('#profile-display-name').setValue('Unsaved')
+    await flushPromises()
+    await view.get('#profile-displayName').setValue('Unsaved')
+    await view.get('#profile-biography').setValue('Private draft')
     await view.get('#profile-current-password').setValue('private')
     currentUser.value = { ...user, id: '2', email: 'two@example.test', displayName: null }
-    await nextTick()
-    assert.equal(view.get('#profile-display-name').element.value, '')
+    await flushPromises()
+    assert.equal(view.get('#profile-displayName').element.value, '')
+    assert.equal(view.get('#profile-biography').element.value, '')
     assert.equal(view.get('#profile-current-password').element.value, '')
     assert.match(view.text(), /two@example.test/)
     assert.doesNotMatch(view.text(), /Unsaved/)
-    assert.equal(requests, 0)
+    assert.equal(requests, 2)
   } finally {
     view.unmount()
   }
@@ -157,18 +166,19 @@ test('Profile offers an authenticated mobile Logout action', async () => {
   await activeRouter.push('/profile')
   await activeRouter.isReady()
   globalThis.fetch = async (path) => {
+    if (path.endsWith('/profile')) return data({ user, publicProfile })
     if (path.endsWith('/csrf')) return data({ csrfToken: 'mobile-logout-csrf' })
     if (path.endsWith('/logout')) return { ok: true, status: 204 }
     throw new Error(path)
   }
   const view = mount(ProfileView, { global: { plugins: [activeRouter] } })
   try {
-    assert.equal(view.get('.mobile-profile-logout').text(), 'Logout')
-    await view.get('.mobile-profile-logout').trigger('click')
+    assert.equal(view.get('.profile-logout').text(), 'Logout')
+    await view.get('.profile-logout').trigger('click')
     await flushPromises()
     assert.equal(currentUser.value, null)
     assert.equal(activeRouter.currentRoute.value.path, '/')
-    assert.equal(view.find('.mobile-profile-logout').exists(), false)
+    assert.equal(view.find('.profile-logout').exists(), false)
   } finally {
     view.unmount()
   }

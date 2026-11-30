@@ -84,12 +84,12 @@ export function useAuth() {
     authError.value = ''
   }
 
-  async function updateDisplayName(displayName) {
+  async function updateProfile(settings) {
     const accountId = currentUser.value?.id
     const version = accountVersion
-    const data = await request('/api/v1/profile', { method: 'PATCH', body: { displayName } })
+    const data = await request('/api/v1/profile', { method: 'PATCH', body: settings, timeoutMs: 11000 })
     if (accountVersion === version && currentUser.value?.id === accountId) currentUser.value = data.user
-    return data.user
+    return data
   }
 
   async function changePassword(currentPassword, newPassword) {
@@ -109,6 +109,7 @@ export function useAuth() {
     login: (email, password) => authenticate('/api/v1/auth/login', email, password),
     register: (email, password) => authenticate('/api/v1/auth/register', email, password),
     logout,
-    updateDisplayName, changePassword,
+    updateProfile, changePassword,
+    updateDisplayName: async displayName => (await updateProfile({ displayName })).user,
   }
 }

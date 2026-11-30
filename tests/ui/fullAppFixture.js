@@ -54,7 +54,15 @@ export function fullApp(sandbox, authenticated = true) {
   sandbox.apiResponses['GET /api/v1/library'] = () => ok(state.library)
   sandbox.apiResponses['POST /api/v1/auth/logout'] = () => { state.authenticated = false; return noContent() }
   for (const action of ['login','register']) sandbox.apiResponses[`POST /api/v1/auth/${action}`] = () => { state.authenticated = true; return ok({ user: state.user }) }
-  sandbox.apiResponses['PATCH /api/v1/profile'] = request => { Object.assign(state.user, request.postDataJSON()); return ok({ user: state.user }) }
+  state.publicProfile = { username: null, biography: null, avatarUrl: null, visibility: 'private' }
+  sandbox.apiResponses['GET /api/v1/profile'] = () => ok({ user: state.user, publicProfile: state.publicProfile })
+  sandbox.apiResponses['PATCH /api/v1/profile'] = request => {
+    const { displayName, ...publicProfile } = request.postDataJSON()
+    state.user.displayName = displayName
+    if (publicProfile.username) publicProfile.username = publicProfile.username.toLowerCase()
+    Object.assign(state.publicProfile, publicProfile)
+    return ok({ user: state.user, publicProfile: state.publicProfile })
+  }
   sandbox.apiResponses['POST /api/v1/account/password'] = () => { state.passwordChanges++; return noContent() }
   sandbox.apiResponses['GET /api/v1/lists'] = () => ok(state.lists.map(listSummary))
   sandbox.apiResponses['GET /api/v1/lists/memberships'] = () => ok({ memberships: Object.entries(state.members).sort(([a],[b])=>Number(a)-Number(b))

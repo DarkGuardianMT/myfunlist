@@ -20,10 +20,12 @@ Apply migration 007 before deploying the custom-media API to any additional envi
 
 List sharing requires migration 008 before deployment. Verify the target and private backup after release approval, then apply the migration and confirm that existing lists default to Private. Keep the same-origin shared routes available through the SPA fallback. [List sharing contract](DEVELOPMENT.md#list-sharing)
 
+Public profiles require migration 009 before deploying the profile API and UI. After release approval, follow the target and backup checks below, then confirm existing accounts have Private visibility and no username. Verify the SPA fallback on a direct `/u/:username` URL and confirm public-profile API responses carry `Cache-Control: private, no-store`. [Public profiles contract](DEVELOPMENT.md#public-profiles)
+
 ## Layout and prerequisites
 
 - Serve the output of `npm run build` at the root of one HTTPS origin, planned as `https://myfunlist.app`. Route `/api/*` on that same origin to `backend/public/index.php`; the current API lives under `/api/v1/*`. No separate API host or CORS configuration is needed.
-- The web server must serve real `/assets/*` files directly and return the built `index.html` for frontend routes such as `/discover`, `/library`, `/lists/123`, `/profile`, `/login`, and `/register`. Match `/api/*` before the SPA fallback: API misses must remain JSON 404/405 responses from PHP, never HTML. Reject access to other backend paths and to hidden files.
+- The web server must serve real `/assets/*` files directly and return the built `index.html` for frontend routes such as `/discover`, `/library`, `/lists/123`, `/profile`, `/u/example`, `/login`, and `/register`. Match `/api/*` before the SPA fallback: API misses must remain JSON 404/405 responses from PHP, never HTML. Reject access to other backend paths and to hidden files.
 - Only `backend/public` may be PHP web-facing. Keep `backend/.env`, `src`, `config`, `database`, `vendor`, tests, Composer files, logs, backups, recovery files, and session files outside the public document root. The physical frontend directory and PHP entry path depend on hosting; verify the resulting URL behavior before release.
 - Use PHP 8.2+ with `curl`, `pdo_mysql`, and installed Composer dependencies, plus MySQL 8.0.16+ or a compatible MariaDB version. Install dependencies from the lockfile with `composer install --no-dev --optimize-autoloader` in `backend/`. Never expose Composer or migration commands over HTTP.
 
