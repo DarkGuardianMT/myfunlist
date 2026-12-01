@@ -55,18 +55,30 @@ try {
     if (!is_string($state) || !preg_match('/^[0-9A-Z]{5}$/D', $state)) $state = 'unknown';
     printf("Database rejected the deployed statement while %s. SQLSTATE %s, native code %d.\n", $phase, $state, (int) $number);
     if (isset($db, $statement, $visibility, $fields, $id) && in_array((int) $number, [1267, 1270, 1271], true)) {
+        preg_match_all('/\(([a-z0-9_]+),(EXPLICIT|IMPLICIT|COERCIBLE|NONE)\)/', (string) ($error->errorInfo[2] ?? ''), $reported);
+        echo 'Collations reported by the native driver: ', implode(', ', $reported[1]), ".\n";
         $collations = $db->query("SELECT @@collation_connection AS connection_collation,
             (SELECT collation_name FROM information_schema.columns WHERE table_schema = DATABASE()
              AND table_name = 'users' AND column_name = 'profile_visibility') AS visibility_collation")->fetch();
         foreach ($collations as $part => $value) {
             if (is_string($value) && preg_match('/^[a-z0-9_]+$/D', $value)) echo "$part=$value\n";
         }
-        try {
-            $candidate = str_replace("profile_visibility = 'private'", "profile_visibility = _ascii'private' COLLATE ascii_bin", $statement);
-            $db->prepare($candidate)->execute([$visibility, $visibility, ...$fields, ...$fields, $visibility, $id]);
-            echo "A visibility-only collation qualifier accepted the same synthetic inputs.\n";
-        } catch (Throwable) {
-            echo "A visibility-only collation qualifier did not resolve the diagnostic.\n";
+        $predicates = [
+            'visibility parameter' => ["? = 'public'", $visibility],
+            'binary display name' => ['BINARY display_name <=> BINARY ?', $fields[0]],
+            'username' => ['username <=> ?', $fields[1]],
+            'binary biography' => ['BINARY biography <=> BINARY ?', $fields[2]],
+            'avatar URL' => ['avatar_url <=> ?', $fields[3]],
+        ];
+        foreach ($predicates as $name => [$predicate, $parameter]) {
+            try {
+                $test = $db->prepare("SELECT $predicate FROM users WHERE id = ?");
+                $test->execute([$parameter, $id]);
+                $test->fetchColumn();
+                echo "Isolated predicate accepted: $name.\n";
+            } catch (PDOException $error) {
+                echo "Isolated predicate rejected: $name. Native code ", (int) ($error->errorInfo[1] ?? 0), ".\n";
+            }
         }
     }
 } catch (Throwable) {

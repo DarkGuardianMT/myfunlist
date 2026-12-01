@@ -40,7 +40,6 @@ jobs:
           ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" \
             < scripts/operations/staging-community-profile-diagnostic.sh
       - name: Prepare temporary synthetic staging fixtures
-        if: ${{ false }}
         run: |
           set -euo pipefail
           umask 077
@@ -49,8 +48,7 @@ jobs:
           printf '%s\n' "$marker" > "$RUNNER_TEMP/community-fixture"
           ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" "$marker" seed \
             < scripts/operations/staging-community-fixtures.sh
-      - name: Check Community and unchanged sharing routes with scoped HTTPS diagnostics
-        if: ${{ false }}
+      - name: Check remaining Community and sharing behavior over HTTPS using scoped profile fixtures
         run: |
           set -euo pipefail
           export SMOKE_MARKER

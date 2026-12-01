@@ -3,13 +3,19 @@ umask 077
 release=$1
 marker=$2
 mode=$3
+suffix=${4:-}
+visibility=${5:-}
 [[ "$release" =~ ^[a-f0-9]{40}$ && "$marker" =~ ^[a-f0-9]{16}$ ]]
-[[ "$mode" == seed || "$mode" == cleanup ]]
+[[ "$mode" == seed || "$mode" == cleanup || "$mode" == profile ]]
+if [[ "$mode" == profile ]]; then
+  [[ "$suffix" =~ ^(a|new|b)$ && "$visibility" =~ ^(public|private)$ ]]
+fi
 cd /home/u403470553/myfunlist-stage
 test "$(git rev-parse HEAD)" = "$release"
 git diff --quiet && git diff --cached --quiet || exit 1
 cd backend
 export RELEASE_FIXTURE_MARKER="$marker" RELEASE_FIXTURE_MODE="$mode"
+export RELEASE_FIXTURE_SUFFIX="$suffix" RELEASE_FIXTURE_VISIBILITY="$visibility"
 php -d display_errors=0 -d log_errors=0 <<'PHP'
 <?php
 
@@ -35,6 +41,28 @@ try {
     $emails = ["release26-$marker-a@example.test", "release26-$marker-b@example.test"];
     $subject = "release26-$marker";
     $title = "Synthetic Community fixture $marker";
+    if (getenv('RELEASE_FIXTURE_MODE') === 'profile') {
+        $suffix = getenv('RELEASE_FIXTURE_SUFFIX');
+        $visibility = getenv('RELEASE_FIXTURE_VISIBILITY');
+        fixtureCheck(in_array($suffix, ['a', 'new', 'b'], true) && in_array($visibility, ['public', 'private'], true));
+        $email = $suffix === 'b' ? $emails[1] : $emails[0];
+        $allowed = $suffix === 'b' ? ["mfl26_{$marker}_b"] : ["mfl26_{$marker}_a", "mfl26_{$marker}_new"];
+        $db->beginTransaction();
+        $read = $db->prepare('SELECT id, username, profile_published_at FROM users WHERE email = ? FOR UPDATE');
+        $read->execute([$email]);
+        $fixture = $read->fetch();
+        fixtureCheck($fixture !== false && ($fixture['username'] === null || in_array($fixture['username'], $allowed, true)));
+        $now = $visibility === 'public' ? $db->query('SELECT UTC_TIMESTAMP(6)')->fetchColumn() : null;
+        $date = $now === null ? null : ($fixture['profile_published_at'] ?? $now);
+        $write = $db->prepare('UPDATE users SET username = ?, display_name = ?, biography = ?, avatar_url = NULL,
+            profile_visibility = ?, profile_published_at = ?, public_profile_updated_at = ? WHERE id = ? AND email = ?');
+        $write->execute(["mfl26_{$marker}_$suffix", "Community $marker $suffix", 'Synthetic Community biography.',
+            $visibility, $date, $now, $fixture['id'], $email]);
+        $read->execute([$email]);
+        fixtureCheck($read->fetch()['username'] === "mfl26_{$marker}_$suffix");
+        $db->commit();
+        exit(0);
+    }
     $accounts = $db->prepare('SELECT id, email, username FROM users WHERE email IN (?, ?) FOR UPDATE');
     $media = $db->prepare("SELECT id, title FROM media WHERE source = 'google-books' AND media_type = 'book' AND source_id = ? FOR UPDATE");
     $db->beginTransaction();

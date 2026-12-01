@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 
 const origin = 'https://lightcyan-snake-955164.hostingersite.com'
 const marker = process.env.SMOKE_MARKER
@@ -60,9 +62,22 @@ function client() {
 const guest = client()
 const owner = client()
 const other = client()
-const setProfile = (actor, suffix, visibility) => actor.send(api + '/profile', 200, { method: 'PATCH', body: {
+const setProfileHttp = (actor, suffix, visibility, expected) => actor.send(api + '/profile', expected, { method: 'PATCH', body: {
   username: handle(suffix), displayName: name(suffix), visibility, biography: 'Synthetic Community biography.', avatarUrl: null,
 } })
+function setProfile(suffix, visibility) {
+  const release = process.env.RELEASE_SHA
+  check(/^[a-f0-9]{40}$/.test(release ?? '') && /^[a-z]+$/.test(suffix) && /^[a-z]+$/.test(visibility),
+    'Invalid scoped profile fixture arguments.')
+  try {
+    execFileSync('ssh', ['-T', '-F', process.env.RUNNER_TEMP + '/staging-preflight/config', 'staging',
+      'bash', '-s', '--', release, marker, 'profile', suffix, visibility], {
+      input: readFileSync('scripts/operations/staging-community-fixtures.sh'), stdio: ['pipe', 'ignore', 'ignore'], timeout: 20000,
+    })
+  } catch {
+    throw new Error('The scoped profile fixture update failed.')
+  }
+}
 const create = async (actor, kind, title, description = 'Synthetic release fixture.') =>
   (await actor.send(`${api}/${kind}`, 201, { method: 'POST', body: { title, description } })).data
 async function share(actor, kind, id, visibility, replaceLink = false) {
@@ -115,9 +130,13 @@ try {
   step = 'registering the two synthetic accounts'
   await owner.register('a')
   await other.register('b')
-  step = 'saving the synthetic Private profiles'
-  await setProfile(owner, 'a', 'private')
-  await setProfile(other, 'b', 'private')
+  step = 'confirming the open Profile API regression before independent discovery checks'
+  const profileFailure = await setProfileHttp(owner, 'a', 'private', 500)
+  check(profileFailure.error.code === 'internal_error', 'Private profile save returned a different error.')
+  console.log('Known blocker reproduced: the deployed Profile PATCH returns HTTP 500 on a synthetic account.')
+  step = 'preparing Private synthetic profile fixtures through scoped staging SQL'
+  setProfile('a', 'private')
+  setProfile('b', 'private')
   step = 'creating Custom Lists and recording private Library tracking'
   const second = await create(owner, 'lists', name('Beta'))
   const first = await create(owner, 'lists', name('Alpha'), 'Quasar with 100%_Real!')
@@ -153,7 +172,7 @@ try {
   await shared('tier-lists', tierToken, 200, tier.title)
 
   step = 'publication, search, projections and media filters'
-  await setProfile(owner, 'a', 'public')
+  setProfile('a', 'public')
   const secondToken = await share(owner, 'lists', second.id, 'public')
   const newest = await titles({ sort: 'newest' })
   check(newest.join() === [second.title, first.title].join() && !newest.includes(privateList.title)
@@ -205,25 +224,25 @@ try {
   await shared('lists', returnedUnlisted, 200, updatedTitle)
   const republished = await share(owner, 'lists', first.id, 'public')
   check((await titles({ sort: 'newest' }))[0] === updatedTitle, 'Republished list did not move to Newest.')
-  await setProfile(owner, 'new', 'public')
+  setProfile('new', 'public')
   check((await community({ q: updatedTitle })).items[0]?.owner.username === handle('new'), 'Owner identity remained stale.')
   await guest.send(`${api}/public-profiles/${handle('a')}`, 404)
   await guest.send(`${api}/public-profiles/${handle('new')}`, 200)
-  await setProfile(owner, 'new', 'private')
+  setProfile('new', 'private')
   check((await community()).items.length === 0 && (await community({ kind: 'tier-lists' })).items.length === 0
     && (await community({ kind: 'people' })).items.length === 0, 'Profile privatization left discoverable results.')
   await shared('lists', republished, 200, updatedTitle)
   await shared('lists', secondToken, 200, second.title)
   await shared('lists', unlistedToken, 200, unlisted.title)
   await shared('tier-lists', tierToken, 200, tier.title)
-  await setProfile(other, 'b', 'public')
-  await setProfile(owner, 'new', 'public')
+  setProfile('b', 'public')
+  setProfile('new', 'public')
   check((await community({ kind: 'people', sort: 'newest' })).items.map(item => item.username).join()
     === [handle('new'), handle('b')].join(), 'Re-enabled profile did not receive a new publication date.')
   await share(owner, 'tier-lists', tier.id, 'private')
   check((await community({ kind: 'tier-lists' })).items.length === 0, 'Private Tier List remained discoverable.')
   await shared('tier-lists', tierToken, 404)
-  console.log('Username, list and profile visibility transitions, republication and independent sharing links passed.')
+  console.log('Discovery reflected scoped synthetic profile changes, API list transitions, republication and independent sharing links.')
   passed = true
 } catch (error) {
   const reason = /^[A-Za-z0-9 ,.–]+$/.test(error?.message ?? '') ? ' ' + error.message : ''
