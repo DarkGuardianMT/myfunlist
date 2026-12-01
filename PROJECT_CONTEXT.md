@@ -4,7 +4,7 @@ MyFunList tracks books, movies, TV shows and games in a private account Library.
 
 ## Current staging release
 
-[Hostinger staging](https://lightcyan-snake-955164.hostingersite.com) runs PR #23 at `ad7adcb7acb7c1bcafdc463baf7994bcfffff3d3` with both Tier Lists gates enabled and migration 007. The deployment workflow passed the HTTPS health and Open Library checks. Authenticated HTTPS smoke for the PR #21 release passed for custom media, ordering and Library independence. Public launch at the planned domain `myfunlist.app` remains a separate decision. [Verified PR #23 deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46321425816) · [PR #21 release record](docs/PROJECT_HISTORY.md#tier-lists-custom-media-staging-release--29-november-2026)
+[Hostinger staging](https://lightcyan-snake-955164.hostingersite.com) runs PR #26 at `afde8c65e37d7657e825ec10fd47c7cae5034b16` with both Tier Lists gates enabled and migration 010. The mandatory deployment passed HTTPS health and the configured Open Library check. Full staging acceptance is blocked by profile and list-sharing saves returning HTTP 500 on MariaDB 11.8.9. Public launch at the planned domain `myfunlist.app` remains a separate decision. [Staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46672657660) · [Release record](docs/PROJECT_HISTORY.md#community-discovery-staging-release--1-december-2026)
 
 ## Architecture and data
 
