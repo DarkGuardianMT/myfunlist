@@ -1,12 +1,11 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import ProfileAvatar from './ProfileAvatar.vue'
-import MediaArtwork from './MediaArtwork.vue'
-import MediaTypeIcon from './MediaTypeIcon.vue'
+import PublicListCard from './PublicListCard.vue'
 import RawgAttribution from './RawgAttribution.vue'
 import TmdbAttribution from './TmdbAttribution.vue'
 import { tierProfilesEnabled } from '../services/publicProfiles.js'
-import '../../prototypes/tier-lists/tier-lists.css'
+import { moveTabFocus } from '../utils/tabFocus.js'
 
 const props = defineProps({
   loadPage: { type: Function, required: true },
@@ -63,19 +62,6 @@ function pick(key) {
   kind.value = key
   cursors.value = [null]
   load()
-}
-
-function moveTabFocus(event, index) {
-  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End']
-  if (!keys.includes(event.key)) return
-  event.preventDefault()
-  const buttons = event.currentTarget.parentElement.querySelectorAll('[role="tab"]')
-  let target = index
-  if (event.key === 'Home') target = 0
-  if (event.key === 'End') target = buttons.length - 1
-  if (event.key === 'ArrowLeft') target = (index - 1 + buttons.length) % buttons.length
-  if (event.key === 'ArrowRight') target = (index + 1) % buttons.length
-  buttons[target].focus()
 }
 
 function changePage(next) {
@@ -152,26 +138,8 @@ onBeforeUnmount(() => {
               {{ cursors.length > 1 ? 'There are no lists on this page.' : `There are no public ${tabName.toLowerCase()} yet.` }}
             </p>
             <ul v-else class="list-summary-grid public-profile-grid" :aria-label="`Public ${tabName}`">
-              <li v-for="item in items" :key="item.shareToken" class="list-summary-card">
-                <RouterLink class="public-list-card"
-                  :to="{ name: 'shared-list', params: { kind }, hash: '#' + item.shareToken }">
-                  <div class="list-art" aria-hidden="true">
-                    <MediaArtwork v-for="(image, index) in item.artwork" :key="index" :media="image"
-                      :linked="false" no-referrer />
-                    <span v-if="!item.artwork.length" class="list-art__empty">
-                      <MediaTypeIcon :type="kind === 'tier-lists' ? 'game' : 'book'" />No artwork
-                    </span>
-                    <div v-if="item.tierColors.length" class="public-list-tiers">
-                      <span v-for="(color, index) in item.tierColors" :key="index" :data-color="color" />
-                    </div>
-                  </div>
-                  <div class="list-summary-card__body">
-                    <p class="list-meta">{{ kind === 'tier-lists' ? 'Tier List' : 'Custom List' }} · {{ item.itemCount }} {{ item.itemCount === 1 ? 'item' : 'items' }}</p>
-                    <component :is="tabs.length > 1 ? 'h2' : 'h3'" class="public-list-title">{{ item.title }}</component>
-                    <p v-if="item.description" class="list-summary-description">{{ item.description }}</p>
-                  </div>
-                </RouterLink>
-              </li>
+              <PublicListCard v-for="item in items" :key="item.shareToken" :item="item" :kind="kind"
+                :heading="tabs.length > 1 ? 'h2' : 'h3'" />
             </ul>
             <nav v-if="cursors.length > 1 || result.nextCursor" class="public-profile-pagination" aria-label="List pages">
               <button type="button" class="text-button" :disabled="cursors.length === 1" @click="changePage(false)">Previous</button>
@@ -214,18 +182,6 @@ onBeforeUnmount(() => {
 }
 .public-profile-tabs button[aria-selected='true'] { color: var(--color-primary-ink); border-bottom-color: currentColor; }
 .public-profile-grid { display: grid; margin: 0; padding: 0; list-style: none; }
-.public-profile-grid > li { min-width: 0; }
-.public-list-card { display: block; height: 100%; color: var(--color-text); text-decoration: none; overflow-wrap: anywhere; }
-.public-list-card:focus-visible { outline: 2px solid var(--color-primary-ink); outline-offset: -3px; }
-.public-list-card:hover .public-list-title, .public-list-card:focus-visible .public-list-title { color: var(--color-primary-ink); }
-.public-list-title { margin: 0 0 0.5rem; font-size: 1.35rem; letter-spacing: -0.035em; }
-.public-list-card .list-art { height: clamp(8.5rem, 17vw, 12rem); padding: 1rem; }
-.public-list-card .list-art :deep(.media-artwork) { width: 5.25rem; height: 100%; flex: 0 1 5.25rem; }
-.public-list-card .list-summary-card__body { padding: 1rem 1.15rem 1.25rem; }
-.public-list-card .list-meta { margin: 0 0 0.3rem; color: var(--color-text-muted); }
-.public-list-card .list-summary-description { margin: 0; white-space: pre-line; color: var(--color-text-muted); }
-.public-list-tiers { display: flex; flex-direction: column; gap: 0.25rem; position: absolute; inset: 1rem auto auto 1rem; }
-.public-list-tiers span { background: var(--tier-color); width: 1.1rem; height: 0.3rem; border-radius: 0.2rem; }
 .public-profile-pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; }
 .public-profile-pagination button { min-height: 44px; }
 .public-profile-pagination button:disabled { opacity: 0.55; cursor: default; }

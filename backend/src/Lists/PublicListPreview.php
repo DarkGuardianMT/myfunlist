@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MyFunList\Lists;
+
+use MyFunList\Infrastructure\ListShareRepository;
+use MyFunList\TierLists\TierListMedia;
+
+final class PublicListPreview
+{
+    public static function cards(ListShareRepository $repository, string $kind, array $rows): array
+    {
+        if ($rows === []) return [];
+
+        $ids = array_column($rows, 'id');
+        $artwork = [];
+        foreach ($repository->publicArtwork($kind, $ids) as $row) {
+            $metadata = json_decode($row['metadata'] ?? '{}', true);
+            $image = TierListMedia::safeImage($row['custom_artwork'])
+                ?? TierListMedia::safeImage($metadata['coverImage'] ?? null)
+                ?? TierListMedia::safeImage($metadata['posterImage'] ?? null)
+                ?? TierListMedia::safeImage($metadata['artworkImage'] ?? null);
+            if ($image !== null) {
+                $artwork[$row['list_id']][] = [
+                    'artworkImage' => $image,
+                    'mediaType' => $row['media_type'] ?? $row['custom_type'],
+                    'title' => $row['title'] ?? $row['custom_title'],
+                    'source' => $row['source'] ?? 'custom',
+                ];
+            }
+        }
+        $colors = [];
+        if ($kind === 'tier-lists') {
+            foreach ($repository->publicTierColors($ids) as $row) {
+                $colors[$row['list_id']][] = $row['color'];
+            }
+        }
+
+        return array_map(static fn (array $row): array => [
+            'title' => $row['title'],
+            'description' => self::excerpt($row['description']),
+            'itemCount' => (int) $row['item_count'],
+            'shareToken' => $row['share_token'],
+            'artwork' => $artwork[$row['id']] ?? [],
+            'tierColors' => $colors[$row['id']] ?? [],
+        ], $rows);
+    }
+
+    public static function excerpt(?string $text): ?string
+    {
+        return $text === null ? null : preg_replace('/^(.{180}).+$/us', '$1…', $text);
+    }
+}

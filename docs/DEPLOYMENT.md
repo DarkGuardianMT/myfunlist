@@ -22,6 +22,8 @@ List sharing requires migration 008 before deployment. Verify the target and pri
 
 Public profiles require migration 009 before deploying the profile API and UI. After release approval, follow the target and backup checks below, then confirm existing accounts have Private visibility and no username. Verify the SPA fallback on a direct `/u/:username` URL and confirm public-profile API responses carry `Cache-Control: private, no-store`. [Public profiles contract](DEVELOPMENT.md#public-profiles)
 
+Community discovery requires migration 010. The migration establishes a shared publication baseline for existing Public profiles and lists. Verify that visibility and current share tokens are preserved, direct `/community` URLs load through the SPA fallback, and discovery responses use `Cache-Control: private, no-store`. [Community contract](DEVELOPMENT.md#community-discovery)
+
 ## Layout and prerequisites
 
 - Serve the output of `npm run build` at the root of one HTTPS origin, planned as `https://myfunlist.app`. Route `/api/*` on that same origin to `backend/public/index.php`; the current API lives under `/api/v1/*`. No separate API host or CORS configuration is needed.

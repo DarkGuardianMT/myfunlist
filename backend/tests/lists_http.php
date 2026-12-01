@@ -86,6 +86,7 @@ function token(ListsHttpClient $client): string
 
 require __DIR__ . '/support/database.php';
 require __DIR__ . '/support/public_profiles.php';
+require __DIR__ . '/support/community.php';
 $config = Config::database();
 assertSafeTestDatabase($config, $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV'));
 verifyLists($config['database'] === 'myfunlist_test'
@@ -313,6 +314,7 @@ try {
     ])), $aToken);
     verifyLists($updatedBoard['status'] === 200, 'The sharing fixture must preserve provider and custom ranking.');
     checkPublicProfiles($database, $a, $b, $anonymous, $users, $tokens, $suffix, $listId, $board, $entryIds['book']);
+    checkCommunity($database, $a, $b, $anonymous, $users, $tokens, $suffix, $entryIds, $board['id']);
     $ownedLists = $a->request('GET', '/api/v1/lists')['json']['data'];
     foreach (['lists' => '/api/v1/lists/' . $listId, 'tier-lists' => $boardPath] as $kind => $ownerPath) {
         $settingsPath = '/api/v1/list-sharing/' . $kind . '/' . basename($ownerPath);

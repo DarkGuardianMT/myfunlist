@@ -185,6 +185,24 @@ Every profile read is uncached. Public reads are limited to 60 per minute per se
 
 Biography is optional multiline plain text, limited to 500 Unicode code points. The optional avatar URL must use HTTPS and a qualified hostname without credentials, IP literals or local hostnames. The browser requests it directly with no referrer and uses initials for a missing, rejected or broken image.
 
+#### Community discovery
+
+`GET /api/v1/community` is anonymous and uses `Cache-Control: private, no-store` on all responses. The shared limiter allows 60 requests per minute per server-observed IP and returns 429 with `Retry-After` on exhaustion. The service uses stored media metadata and makes no provider API requests.
+
+| Parameter | Values |
+| --- | --- |
+| `kind` | `lists` (default), `tier-lists`, `people`. A disabled Tier Lists API returns 404 for that kind. |
+| `q` | Optional case-insensitive substring (up to 120 Unicode code points). Characters such as `%` and `_` are literal. |
+| `media` | Empty for all media, or `book`, `movie`, `tv`, `game` for lists containing that type. Tier Lists use saved provider or custom items, including Unranked. People accepts only the empty filter. |
+| `sort` | `newest`, `updated`, `name`, or `relevance` with a query. Defaults to `newest` when browsing and `relevance` when searching. |
+| `page` | 1–10,000, default 1. Each response contains up to 12 items. |
+
+List search matches title, description, owner username and owner display name. People search matches username and display name. Relevance prioritizes exact matches. All orders use the record ID as the final tie-breaker. Page numbers apply to the currently eligible snapshot, so changes between requests can shift results across page boundaries. The frontend stores the tab, submitted query, active filters, sort and page in `/community` URLs. Changing a search, tab, filter or sort returns to page 1.
+
+The response contains `{items, nextPage, tierListsEnabled}`. A list card reuses the public-profile list projection and adds `owner: {username, displayName}`. Only Public lists with a current valid share token and a Public owner with a valid username qualify. People cards contain username, display name, biography excerpt, avatar URL and counts of the same eligible lists. When Tier Lists are disabled, the Tier List count is omitted. People can appear with zero Public lists. Ineligible lists and profiles do not contribute to page availability, results or counts. Share links remain valid under their existing list-level settings when a profile becomes Private.
+
+Migration 010 assigns one UTC migration-time baseline to existing Public profiles and Public lists because their historical publication dates are unavailable. A profile starts a new publication period each time it becomes Public. A list starts a new publication period each time it becomes Public from Private or Unlisted. Leaving Public clears that record’s publication date. A list’s discovery date is the later of its own publication and its owner’s profile publication. Link replacement and username changes preserve the current publication period. Recently updated uses the later of discovery and saved list changes for lists, and the most recent saved public profile field change or publication for People.
+
 ### Library
 
 All Library routes require authentication:

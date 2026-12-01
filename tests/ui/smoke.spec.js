@@ -8,10 +8,15 @@ test('anonymous navigation, responsive controls and theme switching', async ({ p
   const mobile = testInfo.project.name === 'mobile'
   const navigation = page.getByRole('navigation', { name: mobile ? 'Mobile navigation' : 'Main navigation', exact: true })
   await expect(navigation).toBeVisible()
-  if (mobile) await expect(navigation.getByRole('link')).toHaveCount(5)
+  if (mobile) await expect(navigation.getByRole('link')).toHaveCount(6)
   await page.getByRole('button', { name: 'Movies', exact: true }).click()
   await expect(page.getByLabel('Movie title', { exact: true })).toBeVisible()
-  await navigation.getByRole('link', { name: 'Login', exact: true }).click()
+  if (mobile && process.env.MYFUNLIST_UI_TEST_TIER_LISTS === 'true') {
+    await page.locator('summary[aria-label="Account menu"]').click()
+    await page.getByRole('banner').getByRole('link', { name: 'Login', exact: true }).click()
+  } else {
+    await navigation.getByRole('link', { name: 'Login', exact: true }).click()
+  }
   await expect(page.getByRole('heading', { name: 'Login', exact: true })).toBeVisible()
   await expect(page.getByLabel('Email', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Switch to dark mode', exact: true }).filter({ visible: true }).click()

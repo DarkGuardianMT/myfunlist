@@ -32,8 +32,10 @@ final class ListShareRepository
     {
         $table = self::table($kind);
         // Zichtbaarheid verandert de bestaande volgorde en bordrevisie niet.
-        $this->run("UPDATE $table SET visibility = ?, share_token = ?, updated_at = updated_at WHERE id = ? AND user_id = ?",
-            [$visibility, $token, $id, $userId]);
+        $this->run("UPDATE $table SET
+            published_at = CASE WHEN ? = 'public' THEN COALESCE(published_at, UTC_TIMESTAMP(6)) END,
+            visibility = ?, share_token = ?, updated_at = updated_at WHERE id = ? AND user_id = ?",
+            [$visibility, $visibility, $token, $id, $userId]);
     }
 
     public function countPublic(string $kind, string $userId): int
@@ -46,10 +48,7 @@ final class ListShareRepository
     public function publicPage(string $kind, string $userId, ?string $after, int $pageSize): array
     {
         $table = self::table($kind);
-        $count = $kind === 'lists'
-            ? 'SELECT COUNT(*) FROM list_items li JOIN user_media um ON um.id = li.user_media_id AND um.user_id = l.user_id
-               WHERE li.list_id = l.id'
-            : 'SELECT COUNT(*) FROM tier_list_items i WHERE i.list_id = l.id';
+        $count = self::itemCountSql($kind, 'l');
         $cursor = $after === null ? '' : ' AND l.id < CAST(? AS UNSIGNED)';
         $values = $after === null ? [$userId] : [$userId, $after];
         return $this->run("SELECT l.id, l.share_token, l.title, l.description, ($count) AS item_count
@@ -57,14 +56,23 @@ final class ListShareRepository
             ORDER BY l.id DESC LIMIT $pageSize", $values)->fetchAll();
     }
 
-    public function publicArtwork(string $kind, string $userId, array $ids): array
+    public static function itemCountSql(string $kind, string $listAlias): string
+    {
+        return $kind === 'lists'
+            ? "SELECT COUNT(*) FROM list_items li JOIN user_media um ON um.id = li.user_media_id AND um.user_id = $listAlias.user_id
+               WHERE li.list_id = $listAlias.id"
+            : "SELECT COUNT(*) FROM tier_list_items i WHERE i.list_id = $listAlias.id";
+    }
+
+    public function publicArtwork(string $kind, array $ids): array
     {
         $placeholders = implode(', ', array_fill(0, count($ids), '?'));
         // De lijst-ID's komen uit dezelfde leestransactie. Haal hoogstens drie kaarten per lijst op.
         $ranked = $kind === 'lists'
             ? "SELECT li.list_id, um.media_id, NULL AS custom_artwork, NULL AS custom_type, NULL AS custom_title,
                       ROW_NUMBER() OVER (PARTITION BY li.list_id ORDER BY li.added_at DESC, li.user_media_id DESC) AS sample_position
-               FROM list_items li JOIN user_media um ON um.id = li.user_media_id AND um.user_id = ?
+               FROM list_items li JOIN lists l ON l.id = li.list_id
+               JOIN user_media um ON um.id = li.user_media_id AND um.user_id = l.user_id
                WHERE li.list_id IN ($placeholders)"
             : "SELECT i.list_id, i.media_id, i.custom_artwork, i.custom_type, i.custom_title,
                       ROW_NUMBER() OVER (PARTITION BY i.list_id ORDER BY t.position, i.position) AS sample_position
@@ -74,7 +82,7 @@ final class ListShareRepository
                    m.source, m.media_type, m.title, m.metadata
             FROM ($ranked) s LEFT JOIN media m ON m.id = s.media_id
             WHERE s.sample_position <= 3 ORDER BY s.list_id, s.sample_position",
-            $kind === 'lists' ? [$userId, ...$ids] : $ids)->fetchAll();
+            $ids)->fetchAll();
     }
 
     public function publicTierColors(array $ids): array

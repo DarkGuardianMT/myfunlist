@@ -8,7 +8,7 @@ use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\ListShareRepository;
 use MyFunList\TierLists\TierListDraft;
-use MyFunList\TierLists\TierListMedia;
+use MyFunList\Lists\PublicListPreview;
 use Throwable;
 
 final class PublicProfileService
@@ -78,54 +78,13 @@ final class PublicProfileService
     private function page(ListShareRepository $repository, string $kind, string $userId, ?string $after): array
     {
         $rows = $repository->publicPage($kind, $userId, $after, self::PAGE_SIZE + 1);
-        if ($rows === []) return ['items' => [], 'nextCursor' => null];
-
         $hasMore = count($rows) > self::PAGE_SIZE;
         if ($hasMore) array_pop($rows);
-        $ids = array_column($rows, 'id');
-        $artwork = [];
-        foreach ($repository->publicArtwork($kind, $userId, $ids) as $row) {
-            $image = self::artwork($row);
-            if ($image !== null) $artwork[$row['list_id']][] = $image;
-        }
-        $colors = [];
-        if ($kind === 'tier-lists') {
-            foreach ($repository->publicTierColors($ids) as $row) {
-                $colors[$row['list_id']][] = $row['color'];
-            }
-        }
 
         return [
-            'items' => array_map(static fn (array $row): array => [
-                'title' => $row['title'],
-                'description' => self::descriptionPreview($row['description']),
-                'itemCount' => (int) $row['item_count'],
-                'shareToken' => $row['share_token'],
-                'artwork' => $artwork[$row['id']] ?? [],
-                'tierColors' => $colors[$row['id']] ?? [],
-            ], $rows),
-            'nextCursor' => $hasMore ? (string) end($ids) : null,
+            'items' => PublicListPreview::cards($repository, $kind, $rows),
+            'nextCursor' => $hasMore ? (string) end($rows)['id'] : null,
         ];
-    }
-
-    private static function artwork(array $row): ?array
-    {
-        $metadata = json_decode($row['metadata'] ?? '{}', true);
-        $image = TierListMedia::safeImage($row['custom_artwork'])
-            ?? TierListMedia::safeImage($metadata['coverImage'] ?? null)
-            ?? TierListMedia::safeImage($metadata['posterImage'] ?? null)
-            ?? TierListMedia::safeImage($metadata['artworkImage'] ?? null);
-        return $image === null ? null : [
-            'artworkImage' => $image,
-            'mediaType' => $row['media_type'] ?? $row['custom_type'],
-            'title' => $row['title'] ?? $row['custom_title'],
-            'source' => $row['source'] ?? 'custom',
-        ];
-    }
-
-    private static function descriptionPreview(?string $description): ?string
-    {
-        return $description === null ? null : preg_replace('/^(.{180}).+$/us', '$1…', $description);
     }
 
     private static function missing(): ApiException

@@ -1,5 +1,9 @@
 # MyFunList project history
 
+## Community discovery review — 1 December 2026
+
+The review adds guest browsing and search at `/community` for Public Custom Lists, Public Tier Lists and opt-in profiles. Migration 010 tracks publication periods so Newest reflects when content became discoverable. Cards reuse the shared list and public profile routes. [Community contract](DEVELOPMENT.md#community-discovery)
+
 ## Public profiles review — 30 November 2026
 
 The review branch builds on PR #24's sharing routes. Migration 009 adds opt-in public profiles, while the Profile page provides an authenticated preview and username availability. The guest view shows paginated Public Custom Lists and Tier Lists using their current sharing links. [Public profiles contract](DEVELOPMENT.md#public-profiles) · [List sharing PR](https://github.com/DarkGuardianMT/myfunlist/pull/24)

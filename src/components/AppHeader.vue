@@ -67,6 +67,7 @@ async function handleLogout() {
       <nav class="site-nav" aria-label="Main navigation">
         <RouterLink to="/">Home</RouterLink>
         <RouterLink to="/discover">Discover</RouterLink>
+        <RouterLink to="/community">Community</RouterLink>
         <RouterLink to="/library">Library</RouterLink>
         <RouterLink to="/lists" :class="{ 'nav-section-active': listsActive }">Lists</RouterLink>
         <RouterLink v-if="tierListsEnabled" to="/tier-lists" :class="{ 'nav-section-active': tierListsActive }"
@@ -113,6 +114,10 @@ async function handleLogout() {
     <RouterLink to="/discover">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>
       <span>Discover</span>
+    </RouterLink>
+    <RouterLink to="/community">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3" /><path d="M3 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 4v2" /></svg>
+      <span>Community</span>
     </RouterLink>
     <RouterLink to="/library">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 4h5v17H3zM9.5 4h5v17h-5zM17 6l4 1-2 14-4-1z" /></svg>
