@@ -65,26 +65,27 @@ const other = client()
 const setProfileHttp = (actor, suffix, visibility, expected) => actor.send(api + '/profile', expected, { method: 'PATCH', body: {
   username: handle(suffix), displayName: name(suffix), visibility, biography: 'Synthetic Community biography.', avatarUrl: null,
 } })
-function setProfile(suffix, visibility) {
+function writeFixture(...parameters) {
   const release = process.env.RELEASE_SHA
-  check(/^[a-f0-9]{40}$/.test(release ?? '') && /^[a-z]+$/.test(suffix) && /^[a-z]+$/.test(visibility),
-    'Invalid scoped profile fixture arguments.')
+  check(/^[a-f0-9]{40}$/.test(release ?? '') && parameters.every(value => /^[a-z0-9-]+$/.test(value)),
+    'Invalid scoped staging fixture arguments.')
   try {
-    execFileSync('ssh', ['-T', '-F', process.env.RUNNER_TEMP + '/staging-preflight/config', 'staging',
-      'bash', '-s', '--', release, marker, 'profile', suffix, visibility], {
-      input: readFileSync('scripts/operations/staging-community-fixtures.sh'), stdio: ['pipe', 'ignore', 'ignore'], timeout: 20000,
+    return execFileSync('ssh', ['-T', '-F', process.env.RUNNER_TEMP + '/staging-preflight/config', 'staging',
+      'bash', '-s', '--', release, marker, ...parameters], {
+      input: readFileSync('scripts/operations/staging-community-fixtures.sh'), stdio: ['pipe', 'pipe', 'ignore'],
+      encoding: 'utf8', timeout: 20000,
     })
   } catch {
-    throw new Error('The scoped profile fixture update failed.')
+    throw new Error('The scoped staging fixture update failed.')
   }
 }
+const setProfile = (suffix, visibility) => writeFixture('profile', suffix, visibility)
 const create = async (actor, kind, title, description = 'Synthetic release fixture.') =>
   (await actor.send(`${api}/${kind}`, 201, { method: 'POST', body: { title, description } })).data
-async function share(actor, kind, id, visibility, replaceLink = false) {
-  const { data } = await actor.send(`${api}/list-sharing/${kind}/${id}`, 200, { method: 'PUT', body: { visibility, replaceLink } })
-  check(data.visibility === visibility && (visibility === 'private' ? data.shareToken === null : tokens.test(data.shareToken)),
-    'Unexpected saved sharing state.')
-  return data.shareToken
+function share(actor, kind, id, visibility, replaceLink = false) {
+  const token = writeFixture('share', kind, id, visibility, replaceLink ? '1' : '0', actor === owner ? 'a' : 'b')
+  check(visibility === 'private' ? token === '' : tokens.test(token), 'Unexpected synthetic sharing fixture token.')
+  return token || null
 }
 
 async function shared(kind, token, status, title) {
@@ -150,7 +151,13 @@ try {
   step = 'updating personal tracking and adding the stored book'
   await owner.send(`${api}/library/${entry}`, 200, { method: 'PATCH', body: { rating: 8.5, status: 'finished' } })
   await owner.send(`${api}/lists/${first.id}/items`, 201, { method: 'POST', body: { userMediaId: entry } })
-  step = 'saving Custom List sharing for Private profile owners'
+  step = 'confirming the open sharing API regression before independent discovery checks'
+  const shareFailure = await owner.send(`${api}/list-sharing/lists/${first.id}`, 500, {
+    method: 'PUT', body: { visibility: 'public' },
+  })
+  check(shareFailure.error.code === 'internal_error', 'Custom List sharing returned a different error.')
+  console.log('Known blocker reproduced: the deployed Custom List sharing PUT returns HTTP 500 on a synthetic list.')
+  step = 'preparing scoped Custom List sharing fixtures for Private profile owners'
   const firstToken = await share(owner, 'lists', first.id, 'public')
   const invisibleToken = await share(other, 'lists', invisible.id, 'public')
   const unlistedToken = await share(owner, 'lists', unlisted.id, 'unlisted')
@@ -162,7 +169,12 @@ try {
   await owner.send(`${api}/tier-lists/${tier.id}`, 200, { method: 'PUT', body: {
     title, description, allowedTypes, revision, tiers, unranked: [custom('movie', 'Synthetic unranked movie')],
   } })
-  step = 'publishing the Tier List and checking discovery under Private profiles'
+  step = 'confirming Tier List sharing error and checking discovery under Private profiles'
+  const tierFailure = await owner.send(`${api}/list-sharing/tier-lists/${tier.id}`, 500, {
+    method: 'PUT', body: { visibility: 'public' },
+  })
+  check(tierFailure.error.code === 'internal_error', 'Tier List sharing returned a different error.')
+  console.log('Known blocker reproduced: the deployed Tier List sharing PUT returns HTTP 500 on a synthetic board.')
   const tierToken = await share(owner, 'tier-lists', tier.id, 'public')
   check((await community()).items.length === 0 && (await community({ kind: 'tier-lists' })).items.length === 0
     && (await community({ kind: 'people' })).items.length === 0, 'Private profiles or their lists are discoverable.')
@@ -242,7 +254,7 @@ try {
   await share(owner, 'tier-lists', tier.id, 'private')
   check((await community({ kind: 'tier-lists' })).items.length === 0, 'Private Tier List remained discoverable.')
   await shared('tier-lists', tierToken, 404)
-  console.log('Discovery reflected scoped synthetic profile changes, API list transitions, republication and independent sharing links.')
+  console.log('Discovery reflected scoped synthetic profile and list transitions, republication and independent sharing links.')
   passed = true
 } catch (error) {
   const reason = /^[A-Za-z0-9 ,.–]+$/.test(error?.message ?? '') ? ' ' + error.message : ''

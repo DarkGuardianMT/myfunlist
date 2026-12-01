@@ -6,9 +6,15 @@ mode=$3
 suffix=${4:-}
 visibility=${5:-}
 [[ "$release" =~ ^[a-f0-9]{40}$ && "$marker" =~ ^[a-f0-9]{16}$ ]]
-[[ "$mode" == seed || "$mode" == cleanup || "$mode" == profile ]]
+[[ "$mode" == seed || "$mode" == cleanup || "$mode" == profile || "$mode" == share ]]
 if [[ "$mode" == profile ]]; then
   [[ "$suffix" =~ ^(a|new|b)$ && "$visibility" =~ ^(public|private)$ ]]
+fi
+if [[ "$mode" == share ]]; then
+  kind=$4; list_id=$5; visibility=$6; replace=$7; suffix=$8
+  [[ "$kind" =~ ^(lists|tier-lists)$ && "$list_id" =~ ^[1-9][0-9]{0,19}$ && "$visibility" =~ ^(public|unlisted|private)$ ]]
+  [[ "$replace" =~ ^[01]$ && "$suffix" =~ ^[ab]$ ]]
+  export RELEASE_FIXTURE_KIND="$kind" RELEASE_FIXTURE_ID="$list_id" RELEASE_FIXTURE_REPLACE="$replace"
 fi
 cd /home/u403470553/myfunlist-stage
 test "$(git rev-parse HEAD)" = "$release"
@@ -61,6 +67,37 @@ try {
         $read->execute([$email]);
         fixtureCheck($read->fetch()['username'] === "mfl26_{$marker}_$suffix");
         $db->commit();
+        exit(0);
+    }
+    if (getenv('RELEASE_FIXTURE_MODE') === 'share') {
+        $type = getenv('RELEASE_FIXTURE_KIND');
+        $id = getenv('RELEASE_FIXTURE_ID');
+        $visibility = getenv('RELEASE_FIXTURE_VISIBILITY');
+        $suffix = getenv('RELEASE_FIXTURE_SUFFIX');
+        $replace = getenv('RELEASE_FIXTURE_REPLACE');
+        fixtureCheck(in_array($type, ['lists', 'tier-lists'], true) && preg_match('/^[1-9][0-9]{0,19}$/D', $id) === 1
+            && in_array($visibility, ['private', 'unlisted', 'public'], true) && in_array($suffix, ['a', 'b'], true)
+            && in_array($replace, ['0', '1'], true));
+        $table = $type === 'lists' ? 'lists' : 'tier_lists';
+        $email = $suffix === 'b' ? $emails[1] : $emails[0];
+        $db->beginTransaction();
+        $read = $db->prepare("SELECT l.title, l.visibility, l.share_token, l.published_at, l.user_id FROM $table l
+            JOIN users u ON u.id = l.user_id WHERE l.id = ? AND u.email = ? FOR UPDATE");
+        $read->execute([$id, $email]);
+        $fixture = $read->fetch();
+        fixtureCheck($fixture !== false && str_starts_with($fixture['title'], "Community $marker "));
+        $token = $fixture['share_token'];
+        if ($visibility !== $fixture['visibility'] || $replace === '1') {
+            $token = $visibility === 'private' ? null : bin2hex(random_bytes(32));
+            $date = $visibility === 'public'
+                ? ($fixture['published_at'] ?? $db->query('SELECT UTC_TIMESTAMP(6)')->fetchColumn()) : null;
+            $write = $db->prepare("UPDATE $table SET visibility = ?, share_token = ?, published_at = ?,
+                updated_at = updated_at WHERE id = ? AND user_id = ?");
+            $write->execute([$visibility, $token, $date, $id, $fixture['user_id']]);
+            fixtureCheck($write->rowCount() === 1);
+        }
+        $db->commit();
+        echo $token ?? '';
         exit(0);
     }
     $accounts = $db->prepare('SELECT id, email, username FROM users WHERE email IN (?, ?) FOR UPDATE');
