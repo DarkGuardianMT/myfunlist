@@ -44,7 +44,7 @@ jobs:
           printf '%s\n' "$marker" > "$RUNNER_TEMP/community-fixture"
           ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" "$marker" seed \
             < scripts/operations/staging-community-fixtures.sh
-      - name: Check Community and unchanged sharing routes over staging HTTPS
+      - name: Check Community and unchanged sharing routes with scoped HTTPS diagnostics
         run: |
           set -euo pipefail
           export SMOKE_MARKER

@@ -112,11 +112,13 @@ try {
     'Synthetic release scope is not empty.')
   check((await community({ page: 0 }, 422)).code === 'validation_error', 'Invalid page was accepted.')
 
-  step = 'authenticated synthetic accounts and eligible list preparation'
+  step = 'registering the two synthetic accounts'
   await owner.register('a')
   await other.register('b')
+  step = 'saving the synthetic Private profiles'
   await setProfile(owner, 'a', 'private')
   await setProfile(other, 'b', 'private')
+  step = 'creating Custom Lists and recording private Library tracking'
   const second = await create(owner, 'lists', name('Beta'))
   const first = await create(owner, 'lists', name('Alpha'), 'Quasar with 100%_Real!')
   const invisible = await create(other, 'lists', name('Other owner'))
@@ -126,8 +128,10 @@ try {
     media: { source: 'google-books', mediaType: 'book', sourceId: `release26-${marker}` },
   } })
   const entry = book.data.item.userMedia.id
+  step = 'updating personal tracking and adding the stored book'
   await owner.send(`${api}/library/${entry}`, 200, { method: 'PATCH', body: { rating: 8.5, status: 'finished' } })
   await owner.send(`${api}/lists/${first.id}/items`, 201, { method: 'POST', body: { userMediaId: entry } })
+  step = 'saving Custom List sharing for Private profile owners'
   const firstToken = await share(owner, 'lists', first.id, 'public')
   const invisibleToken = await share(other, 'lists', invisible.id, 'public')
   const unlistedToken = await share(owner, 'lists', unlisted.id, 'unlisted')
@@ -135,12 +139,15 @@ try {
   const { title, description, allowedTypes, revision, tiers } = tier
   const custom = (mediaType, label) => ({ source: 'custom', mediaType, sourceId: randomUUID(), title: label, year: 2026, artworkImage: null })
   tiers[0].items = [custom('book', 'Synthetic ranked book')]
+  step = 'saving ranked and Unranked custom media'
   await owner.send(`${api}/tier-lists/${tier.id}`, 200, { method: 'PUT', body: {
     title, description, allowedTypes, revision, tiers, unranked: [custom('movie', 'Synthetic unranked movie')],
   } })
+  step = 'publishing the Tier List and checking discovery under Private profiles'
   const tierToken = await share(owner, 'tier-lists', tier.id, 'public')
   check((await community()).items.length === 0 && (await community({ kind: 'tier-lists' })).items.length === 0
     && (await community({ kind: 'people' })).items.length === 0, 'Private profiles or their lists are discoverable.')
+  step = 'reading share links under Private profiles'
   await shared('lists', firstToken, 200, first.title)
   await shared('lists', invisibleToken, 200, invisible.title)
   await shared('tier-lists', tierToken, 200, tier.title)
