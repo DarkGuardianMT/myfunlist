@@ -31,11 +31,12 @@ final class ListShareRepository
     public function write(string $kind, string $id, string $userId, string $visibility, ?string $token): void
     {
         $table = self::table($kind);
+        $isPublic = (int) ($visibility === 'public');
         // Zichtbaarheid verandert de bestaande volgorde en bordrevisie niet.
         $this->run("UPDATE $table SET
-            published_at = CASE WHEN ? = 'public' THEN COALESCE(published_at, UTC_TIMESTAMP(6)) END,
+            published_at = CASE WHEN CAST(? AS UNSIGNED) = 1 THEN COALESCE(published_at, UTC_TIMESTAMP(6)) END,
             visibility = ?, share_token = ?, updated_at = updated_at WHERE id = ? AND user_id = ?",
-            [$visibility, $visibility, $token, $id, $userId]);
+            [$isPublic, $visibility, $token, $id, $userId]);
     }
 
     public function countPublic(string $kind, string $userId): int

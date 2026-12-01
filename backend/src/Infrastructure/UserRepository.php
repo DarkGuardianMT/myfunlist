@@ -107,11 +107,11 @@ final class UserRepository
         $connection = $this->connection();
         $connection->beginTransaction();
         try {
-            // Bereken de datums vóór de nieuwe zichtbaarheid en profielvelden worden opgeslagen.
+            // Bereken de datums vóór de nieuwe waarden en gebruik een numerieke vlag voor publicatie.
             $statement = $connection->prepare(<<<'SQL'
 UPDATE users SET
-    profile_published_at = CASE WHEN ? = 'public' THEN COALESCE(profile_published_at, UTC_TIMESTAMP(6)) END,
-    public_profile_updated_at = CASE WHEN ? = 'public' THEN
+    profile_published_at = CASE WHEN CAST(? AS UNSIGNED) = 1 THEN COALESCE(profile_published_at, UTC_TIMESTAMP(6)) END,
+    public_profile_updated_at = CASE WHEN CAST(? AS UNSIGNED) = 1 THEN
         CASE WHEN profile_visibility = 'private' OR public_profile_updated_at IS NULL
             OR NOT (BINARY display_name <=> BINARY ? AND username <=> ?
                 AND BINARY biography <=> BINARY ? AND avatar_url <=> ?)
@@ -122,7 +122,8 @@ WHERE id = ?
 SQL);
             $fields = [$displayName, $settings['username'], $settings['biography'], $settings['avatarUrl']];
             $visibility = $settings['visibility'];
-            $statement->execute([$visibility, $visibility, ...$fields, ...$fields, $visibility, $id]);
+            $isPublic = (int) ($visibility === 'public');
+            $statement->execute([$isPublic, $isPublic, ...$fields, ...$fields, $visibility, $id]);
             $profile = $this->profileForId($id);
             $connection->commit();
             return $profile;

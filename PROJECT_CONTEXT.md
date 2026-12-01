@@ -4,7 +4,7 @@ MyFunList tracks books, movies, TV shows and games in a private account Library.
 
 ## Current staging release
 
-[Hostinger staging](https://lightcyan-snake-955164.hostingersite.com) runs PR #23 at `ad7adcb7acb7c1bcafdc463baf7994bcfffff3d3` with both Tier Lists gates enabled and migration 007. The deployment workflow passed the HTTPS health and Open Library checks. Authenticated HTTPS smoke for the PR #21 release passed for custom media, ordering and Library independence. Public launch at the planned domain `myfunlist.app` remains a separate decision. [Verified PR #23 deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46321425816) · [PR #21 release record](docs/PROJECT_HISTORY.md#tier-lists-custom-media-staging-release--29-november-2026)
+[Hostinger staging](https://lightcyan-snake-955164.hostingersite.com) runs PR #26 at `afde8c65e37d7657e825ec10fd47c7cae5034b16` with both Tier Lists gates enabled and migration 010. The deployment passed HTTPS health and the configured Open Library check. Discovery and shared-link reads passed with scoped synthetic fixtures. Profile saves and both list-sharing settings endpoints return HTTP 500 on staging because MariaDB 11.8.9 rejects the prepared visibility comparison. The proposed hotfix computes the publication flag from validated visibility in PHP and uses a numeric SQL predicate within the existing atomic writes. Public launch at the planned domain `myfunlist.app` remains a separate decision. [Deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46672657660) · [Staging diagnostic and acceptance](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46675181215)
 
 ## Architecture and data
 

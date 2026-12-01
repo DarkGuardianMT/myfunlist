@@ -1,5 +1,11 @@
 # MyFunList project history
 
+## Community publication SQL hotfix review — 1 December 2026
+
+PR #26 deployed to staging at `afde8c6` after migration 010. Profile saves and both list-sharing settings endpoints returned HTTP 500 on MariaDB 11.8.9. The staging diagnostic isolated native error 1267 in `? = 'public'`, which compared `utf8mb4_general_ci` and `utf8mb4_unicode_ci`. The review uses one numeric publication flag derived from validated visibility in each write. Migration 010 and the database collation configuration are unchanged. [Deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46672657660) · [Staging diagnostic](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46675181215)
+
+A disposable MariaDB 11.8.9 instance with `utf8mb4_unicode_ci`, UTC, and native PDO prepares reproduced the original error and all four HTTP 500 responses. With the proposed fix, the same requests returned 200. Guarded schema, auth, list, public-profile, Community, and Tier Lists checks passed on MariaDB 11.8.9 and 10.4.32.
+
 ## Community discovery review — 1 December 2026
 
 The review adds guest browsing and search at `/community` for Public Custom Lists, Public Tier Lists and opt-in profiles. Migration 010 tracks publication periods so Newest reflects when content became discoverable. Cards reuse the shared list and public profile routes. [Community contract](DEVELOPMENT.md#community-discovery)
