@@ -315,6 +315,10 @@ try {
     verifyLists($updatedBoard['status'] === 200, 'The sharing fixture must preserve provider and custom ranking.');
     checkPublicProfiles($database, $a, $b, $anonymous, $users, $tokens, $suffix, $listId, $board, $entryIds['book']);
     checkCommunity($database, $a, $b, $anonymous, $users, $tokens, $suffix, $entryIds, $board['id']);
+    $sharingProfile = ['displayName' => null, 'username' => 'sharing_' . $suffix, 'biography' => null,
+        'avatarUrl' => null, 'visibility' => 'public'];
+    verifyLists($a->request('PATCH', '/api/v1/profile', $sharingProfile, $aToken)['status'] === 200,
+        'Sharing transition checks require a Public owner.');
     $ownedLists = $a->request('GET', '/api/v1/lists')['json']['data'];
     foreach (['lists' => '/api/v1/lists/' . $listId, 'tier-lists' => $boardPath] as $kind => $ownerPath) {
         $settingsPath = '/api/v1/list-sharing/' . $kind . '/' . basename($ownerPath);
@@ -322,9 +326,22 @@ try {
         $change = static fn (string $visibility, bool $replace = false): array =>
             $a->request('PUT', $settingsPath, ['visibility' => $visibility, 'replaceLink' => $replace], $aToken);
         $read = static fn (?string $shareToken): array => $anonymous->request('GET', $sharedPath, shareToken: $shareToken);
+        $community = static function () use ($anonymous, $kind, $sharingProfile): array {
+            $query = http_build_query(['kind' => $kind, 'q' => $sharingProfile['username']]);
+            $response = $anonymous->request('GET', '/api/v1/community?' . $query);
+            verifyLists($response['status'] === 200, 'Community reads must succeed during sharing transitions.');
+            return array_column($response['json']['data']['items'], 'shareToken');
+        };
+        $table = $kind === 'lists' ? 'lists' : 'tier_lists';
+        $publishedAt = static function () use ($database, $table, $ownerPath): ?string {
+            $statement = $database->prepare("SELECT published_at FROM $table WHERE id = ?");
+            $statement->execute([basename($ownerPath)]);
+            return $statement->fetchColumn();
+        };
         $original = $a->request('GET', $ownerPath)['json']['data'];
         $private = ['visibility' => 'private', 'shareToken' => null];
-        verifyLists($a->request('GET', $settingsPath)['json']['data'] === $private, 'Lists must start private.');
+        verifyLists($a->request('GET', $settingsPath)['json']['data'] === $private && $publishedAt() === null
+            && $community() === [], 'Lists must start Private and undiscoverable.');
         verifyLists($anonymous->request('GET', $settingsPath)['status'] === 401, 'Anonymous settings must remain private.');
         verifyLists($a->request('PUT', $settingsPath, ['visibility' => 'unlisted'])['status'] === 403,
             'Visibility changes must require CSRF.');
@@ -343,6 +360,7 @@ try {
         $unlistedToken = $unlisted['shareToken'] ?? '';
         verifyLists(preg_match('/^[a-f0-9]{64}$/D', $unlistedToken) === 1
             && $change('unlisted')['json']['data'] === $unlisted
+            && $publishedAt() === null && $community() === []
             && $a->request('GET', $settingsPath)['json']['data'] === $unlisted,
             'An unlisted token must persist and a repeated visibility change must be idempotent.');
         $shared = $read($unlistedToken);
@@ -380,20 +398,26 @@ try {
             'Share tokens must be resolved for the correct list type.');
 
         $publicToken = $change('public')['json']['data']['shareToken'];
-        verifyLists($read($unlistedToken)['status'] === 404 && $read($publicToken)['json']['data']['visibility'] === 'public',
+        $publication = $publishedAt();
+        verifyLists($read($unlistedToken)['status'] === 404 && $read($publicToken)['json']['data']['visibility'] === 'public'
+            && is_string($publication) && $community() === [$publicToken],
             'Publishing must rotate the link and allow anonymous viewing.');
         $replaced = $change('public', true)['json']['data']['shareToken'];
-        verifyLists($read($publicToken)['status'] === 404 && $read($replaced)['status'] === 200,
-            'Replacing a public link must invalidate the previous token.');
+        verifyLists($read($publicToken)['status'] === 404 && $read($replaced)['status'] === 200
+            && $publishedAt() === $publication && $community() === [$replaced],
+            'Replacing a Public link must update Community and revoke the old token while preserving publication.');
         $restricted = $change('unlisted')['json']['data']['shareToken'];
-        verifyLists($read($replaced)['status'] === 404 && $read($restricted)['status'] === 200,
+        verifyLists($read($replaced)['status'] === 404 && $read($restricted)['status'] === 200
+            && $publishedAt() === null && $community() === [],
             'Returning a public list to Unlisted must revoke the public token.');
         verifyLists($change('private')['json']['data'] === $private && $read($restricted)['status'] === 404
+            && $publishedAt() === null && $community() === []
             && $a->request('GET', $ownerPath)['json']['data'] === $original,
             'Making a list private must revoke sharing and preserve the exact owner view.');
         $republished = $change('public')['json']['data']['shareToken'];
         verifyLists($read($republished)['status'] === 200 && $read($restricted)['status'] === 404
-            && $read($replaced)['status'] === 404, 'Republishing a private list cannot restore old links.');
+            && $read($replaced)['status'] === 404 && $publishedAt() > $publication && $community() === [$republished],
+            'Republishing a Private list must start a new publication period with a new link.');
         if ($kind === 'tier-lists') {
             verifyLists($a->request('DELETE', $ownerPath, ['revision' => $original['revision']], $aToken)['status'] === 204
                 && $read($republished)['status'] === 404, 'Deleting a Tier List must revoke its link.');
@@ -401,6 +425,8 @@ try {
             $listShareToken = $republished;
         }
     }
+    verifyLists($a->request('PATCH', '/api/v1/profile', array_replace($sharingProfile, ['username' => null, 'visibility' => 'private']),
+        $aToken)['status'] === 200, 'Sharing checks must restore the fixture owner to a Private profile.');
     verifyLists($a->request('GET', '/api/v1/lists')['json']['data'] === $ownedLists, 'Visibility must not reorder the owner\'s lists.');
 
     $bookPath = $itemsPath . '/' . $entryIds['book'];

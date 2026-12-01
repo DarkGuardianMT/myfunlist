@@ -28,6 +28,12 @@ function checkPublicProfiles(
         'avatarUrl' => 'https://images.example.test/avatar.jpg', 'visibility' => 'private'];
     $save = static fn (array $changes = []): array => $owner->request('PATCH', $profile, array_replace($settings, $changes), $ownerToken);
     $read = static fn (string $query = ''): array => $guest->request('GET', $public . $query);
+    $dates = static function () use ($database, $ids): array {
+        $statement = $database->prepare('SELECT profile_published_at AS published, public_profile_updated_at AS edited FROM users WHERE id = ?');
+        $statement->execute([$ids[0]]);
+        return $statement->fetch();
+    };
+    $privateDates = ['published' => null, 'edited' => null];
     verifyLists($owner->request('GET', $profile)['json']['data']['publicProfile'] === $initial
         && $guest->request('GET', $preview)['status'] === 401
         && $guest->request('GET', $availability . $username)['status'] === 401,
@@ -56,6 +62,7 @@ function checkPublicProfiles(
     $private = $save();
     verifyLists($private['status'] === 200 && $private['json']['data']['publicProfile']['username'] === $username,
         'A username must be stored in lowercase.');
+    verifyLists($dates() === $privateDates, 'Private profile saves must leave both publication timestamps unset.');
     $missing = $guest->request('GET', '/api/v1/public-profiles/absent_' . $suffix);
     $hidden = $read();
     verifyLists($hidden['status'] === 404 && $hidden['json'] === $missing['json']
@@ -84,6 +91,10 @@ function checkPublicProfiles(
         && $other->request('GET', $preview . '?userId=' . $ids[0])['json']['data']['counts'] === ['lists' => 0, 'tier-lists' => 0]
         && $read()['status'] === 404, 'The preview must show only the session owner and their Public lists without publishing.');
     verifyLists($save(['visibility' => 'public'])['status'] === 200, 'Publishing a valid profile must succeed.');
+    $publication = $dates();
+    verifyLists(is_string($publication['published']) && $publication['edited'] === $publication['published']
+        && $save(['visibility' => 'public'])['status'] === 200 && $dates() === $publication,
+        'Publishing must set both timestamps and an identical Public save must preserve them.');
     $response = $read();
     $data = $response['json']['data'];
     verifyLists($response['status'] === 200 && array_keys($data) === ['profile', 'counts', 'tierListsEnabled', 'items', 'nextCursor']
@@ -109,6 +120,26 @@ function checkPublicProfiles(
     verifyLists($disabled['counts']['tier-lists'] === 0 && $disabled['items'] === [] && !$disabled['tierListsEnabled'],
         'The backend Tier Lists feature gate must hide counts and content.');
 
+    $changes = ['visibility' => 'public'];
+    foreach (['biography' => "CAFÉ 📚\n<strong>Plain text</strong>", 'avatarUrl' => 'https://images.example.test/Avatar.jpg'] as $field => $value) {
+        $changes[$field] = $value;
+        $previousEdit = $dates()['edited'];
+        $edited = $save($changes);
+        $after = $dates();
+        verifyLists($edited['status'] === 200 && $edited['json']['data']['publicProfile'][$field] === $value
+            && $after['published'] === $publication['published'] && $after['edited'] > $previousEdit,
+            "Changing a Public profile's $field must advance only its edit timestamp.");
+    }
+    $previousEdit = $dates()['edited'];
+    $legacy = static fn (?string $name): array => $owner->request('PATCH', $profile, ['displayName' => $name], $ownerToken);
+    verifyLists($legacy('reader')['status'] === 200 && $read()['json']['data']['profile']['displayName'] === 'reader'
+        && $dates()['published'] === $publication['published'] && $dates()['edited'] > $previousEdit,
+        'A case-only legacy display name change must update the public profile and its edit timestamp.');
+    $afterLegacy = $dates();
+    verifyLists($legacy('reader')['status'] === 200 && $dates() === $afterLegacy
+        && $legacy(null)['status'] === 200 && $dates()['published'] === $publication['published']
+        && $dates()['edited'] > $afterLegacy['edited'], 'Legacy display name updates must distinguish no-ops from clearing a value.');
+
     $replacement = $share('/api/v1/list-sharing/lists/' . $artList, 'public', true);
     verifyLists($replacement !== $customToken && $read()['json']['data']['items'][0]['shareToken'] === $replacement
         && $guest->request('GET', '/api/v1/shared/lists', shareToken: $customToken)['status'] === 404,
@@ -121,12 +152,13 @@ function checkPublicProfiles(
         && $guest->request('GET', '/api/v1/shared/tier-lists', shareToken: $tierToken)['status'] === 404,
         'Making Public lists Unlisted or Private must immediately remove them from profiles and keep the sharing rules.');
     $customToken = $share('/api/v1/list-sharing/lists/' . $artList, 'public');
-    verifyLists($save()['status'] === 200 && $read()['json'] === $missing['json']
+    verifyLists($save()['status'] === 200 && $dates() === $privateDates && $read()['json'] === $missing['json']
         && $guest->request('GET', '/api/v1/shared/lists', shareToken: $customToken)['status'] === 200
         && $guest->request('GET', '/api/v1/shared/lists', shareToken: $unlistedToken)['status'] === 200,
         'A profile becoming Private must preserve Public and Unlisted sharing links.');
     $renamed = 'renamed_' . $suffix;
     verifyLists($save(['username' => $renamed, 'visibility' => 'public'])['status'] === 200
+        && $dates()['published'] > $publication['published'] && $dates()['edited'] === $dates()['published']
         && $read()['json'] === $missing['json']
         && $guest->request('GET', '/api/v1/public-profiles/' . strtoupper($renamed))['status'] === 200,
         'Changing a username must invalidate the previous URL and expose the new address.');
