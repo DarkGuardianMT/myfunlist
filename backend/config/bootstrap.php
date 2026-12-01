@@ -8,6 +8,7 @@ use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Auth\PasswordHasher;
 use MyFunList\Auth\ProfileService;
 use MyFunList\Auth\PublicProfileService;
+use MyFunList\Community\CommunityService;
 use MyFunList\Domain\MediaRules;
 use MyFunList\Http\Controllers\AuthController;
 use MyFunList\Http\Controllers\DiscoverController;
@@ -143,6 +144,9 @@ $router->add('DELETE', '/api/v1/lists/{listId}/items/{entryId}', $middleware->re
 
 $tierListsPath = '/api/v1/tier-lists';
 $tierListsEnabled = ($_ENV['TIER_LISTS_ENABLED'] ?? $_SERVER['TIER_LISTS_ENABLED'] ?? getenv('TIER_LISTS_ENABLED')) === 'true';
+$community = new CommunityService($database, $tierListsEnabled);
+$router->add('GET', '/api/v1/community', $limits->ip('community_ip',
+    static fn (): JsonResponse => JsonResponse::data($community->browse($_GET))));
 $publicProfiles = new PublicProfileController(new PublicProfileService($database, $tierListsEnabled));
 $router->add('GET', '/api/v1/profile/preview', $middleware->requireUser([$publicProfiles, 'preview']));
 $router->add('GET', '/api/v1/public-profiles/{username}', $limits->ip('public_profile_ip', [$publicProfiles, 'show']),
@@ -176,5 +180,5 @@ foreach ($tierListsEnabled ? ['lists', 'tier-lists'] : ['lists'] as $kind) {
 }
 
 return new Application($router, [
-    $tierListsPath, '/api/v1/list-sharing', '/api/v1/shared', '/api/v1/profile', '/api/v1/public-profiles',
+    $tierListsPath, '/api/v1/list-sharing', '/api/v1/shared', '/api/v1/profile', '/api/v1/public-profiles', '/api/v1/community',
 ]);

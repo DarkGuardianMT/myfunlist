@@ -90,27 +90,31 @@ $versions = [
     '007_add_tier_list_custom_media' => 'pending',
     '008_add_list_sharing' => 'pending',
     '009_add_public_profiles' => 'pending',
+    '010_add_community_discovery' => 'pending',
 ];
 verify($runner->status() === $versions, 'Fresh migrations must be pending.');
-$previousVersions = array_slice(array_keys($versions), 0, 6);
-$previousDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mfl-schema-006-' . bin2hex(random_bytes(8));
-if (!mkdir($previousDirectory, 0700)) {
-    throw new RuntimeException('Could not create the isolated migration fixture directory.');
-}
-try {
-    foreach ($previousVersions as $version) {
-        if (!copy(dirname(__DIR__) . '/database/migrations/' . $version . '.php', $previousDirectory . '/' . $version . '.php')) {
-            throw new RuntimeException('Could not prepare the migration fixture.');
+function migrateFixtureThrough(PDO $connection, string $database, array $versions): array
+{
+    $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mfl-schema-' . bin2hex(random_bytes(8));
+    if (!mkdir($directory, 0700)) {
+        throw new RuntimeException('Could not create the isolated migration fixture directory.');
+    }
+    try {
+        foreach ($versions as $version) {
+            if (!copy(dirname(__DIR__) . '/database/migrations/' . $version . '.php', $directory . '/' . $version . '.php')) {
+                throw new RuntimeException('Could not prepare the migration fixture.');
+            }
         }
+        return (new MigrationRunner($connection, $directory, $database))->migrate();
+    } finally {
+        foreach (glob($directory . '/*.php') ?: [] as $path) unlink($path);
+        rmdir($directory);
     }
-    $previousRunner = new MigrationRunner($connection, $previousDirectory, $config['database']);
-    verify($previousRunner->migrate() === array_fill_keys($previousVersions, 'applied'), 'Fresh migrations through 006 must apply once.');
-} finally {
-    foreach (glob($previousDirectory . '/*.php') ?: [] as $path) {
-        unlink($path);
-    }
-    rmdir($previousDirectory);
 }
+
+$previousVersions = array_slice(array_keys($versions), 0, 6);
+verify(migrateFixtureThrough($connection, $config['database'], $previousVersions) === array_fill_keys($previousVersions, 'applied'),
+    'Fresh migrations through 006 must apply once.');
 
 $connection->exec("INSERT INTO users (email, password_hash) VALUES ('migration-fixture@example.test', 'fixture')");
 $previousUser = $connection->lastInsertId();
@@ -126,7 +130,8 @@ $connection->prepare("INSERT INTO tier_list_tiers (list_id, tier_key, name, colo
     (?, 'top', 'Top', 'Lime', 0), (?, 'unranked', 'Unranked', 'Slate', 12)")->execute([$previousBoard, $previousBoard]);
 $connection->prepare("INSERT INTO tier_list_items (list_id, tier_key, media_id, position) VALUES (?, 'top', ?, 0)")->execute([$previousBoard, $previousMedia]);
 
-verify($runner->migrate() === array_fill_keys($previousVersions, 'already applied')
+$profileVersions = array_slice(array_keys($versions), 0, 9);
+verify(migrateFixtureThrough($connection, $config['database'], $profileVersions) === array_fill_keys($previousVersions, 'already applied')
     + ['007_add_tier_list_custom_media' => 'applied', '008_add_list_sharing' => 'applied', '009_add_public_profiles' => 'applied'],
     'An existing 006 database must apply only migrations 007 through 009.');
 $placement = $connection->prepare('SELECT i.*, b.revision FROM tier_list_items i JOIN tier_lists b ON b.id = i.list_id WHERE i.list_id = ?');
@@ -162,6 +167,35 @@ foreach (["profile_visibility = 'public'", "username = 'bad-name'", "username = 
 verify($connection->query("SELECT collation_name FROM information_schema.columns
     WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'username'")->fetchColumn() === 'ascii_general_ci',
     'The unique username column must use a case-insensitive collation.');
+
+$connection->prepare("UPDATE users SET username = 'migration_reader', profile_visibility = 'public',
+    created_at = '2020-01-01', updated_at = '2020-01-02' WHERE id = ?")->execute([$previousUser]);
+$connection->prepare("UPDATE lists SET visibility = 'public', share_token = REPEAT('a', 64),
+    created_at = '2020-01-01', updated_at = '2020-01-02' WHERE id = ?")->execute([$previousList]);
+$connection->prepare("UPDATE tier_lists SET visibility = 'public', share_token = REPEAT('b', 64),
+    created_at = '2020-01-01', updated_at = '2020-01-02' WHERE id = ?")->execute([$previousBoard]);
+$connection->prepare("INSERT INTO lists (user_id, title, visibility, share_token) VALUES
+    (?, 'Unlisted migration fixture', 'unlisted', REPEAT('c', 64)), (?, 'Private migration fixture', 'private', NULL)")
+    ->execute([$previousUser, $previousUser]);
+$connection->exec("INSERT INTO users (email, password_hash) VALUES ('migration-private@example.test', 'fixture')");
+$privateUser = $connection->lastInsertId();
+
+verify($runner->migrate() === array_fill_keys($profileVersions, 'already applied')
+    + ['010_add_community_discovery' => 'applied'], 'Migration 010 must upgrade a 009 database.');
+$baseline = $connection->query("SELECT profile_published_at FROM users WHERE username = 'migration_reader'")->fetchColumn();
+verify(is_string($baseline) && $baseline > '2020-01-02'
+    && $connection->query("SELECT public_profile_updated_at FROM users WHERE username = 'migration_reader'")->fetchColumn() === $baseline
+    && $connection->query("SELECT profile_published_at FROM users WHERE email = 'migration-private@example.test'")->fetchColumn() === null,
+    'Only Public profiles receive the migration-time publication baseline.');
+foreach (['lists' => 'a', 'tier_lists' => 'b'] as $table => $letter) {
+    $row = $connection->query("SELECT visibility, share_token, updated_at, published_at FROM $table WHERE visibility = 'public'")->fetch();
+    verify($row === ['visibility' => 'public', 'share_token' => str_repeat($letter, 64),
+        'updated_at' => '2020-01-02 00:00:00.000000', 'published_at' => $baseline],
+        'Migration 010 must retain link tokens, visibility and update dates while sharing one baseline.');
+}
+verify((int) $connection->query("SELECT COUNT(*) FROM lists WHERE visibility <> 'public' AND published_at IS NOT NULL")->fetchColumn() === 0,
+    'Migration 010 must leave Private and Unlisted lists unpublished.');
+$connection->prepare('DELETE FROM users WHERE id = ?')->execute([$privateUser]);
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$previousUser]);
 $connection->prepare('DELETE FROM media WHERE id = ?')->execute([$previousMedia]);
 
@@ -191,7 +225,8 @@ SELECT index_name FROM information_schema.statistics WHERE table_schema = DATABA
 SQL)->fetchAll(PDO::FETCH_COLUMN);
 foreach (['uq_users_email', 'uq_media_external_identity', 'uq_user_media_user_media',
     'idx_user_media_user_added', 'idx_user_media_media', 'PRIMARY',
-    'idx_lists_user_updated', 'idx_list_items_user_media', 'idx_rate_limit_expires'] as $index) {
+    'idx_lists_user_updated', 'idx_list_items_user_media', 'idx_rate_limit_expires',
+    'idx_users_community', 'idx_lists_community', 'idx_tier_lists_community'] as $index) {
     verify(in_array($index, $indexes, true), "Missing index {$index}.");
 }
 

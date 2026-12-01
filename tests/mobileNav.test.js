@@ -6,7 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { JSDOM } from 'jsdom'
 import { createServer } from 'vite'
 
-test('mobile navigation keeps five routes and follows account and active-route state', async () => {
+test('mobile navigation includes Community and follows account and active-route state', async () => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
   try {
     const { default: AppHeader } = await server.ssrLoadModule('/src/components/AppHeader.vue')
@@ -16,7 +16,7 @@ test('mobile navigation keeps five routes and follows account and active-route s
     async function render(path, user) {
       state.currentUser.value = user
       const router = createRouter({ history: createMemoryHistory(), routes:
-        ['/', '/discover', '/library', '/lists', '/lists/:id', '/profile', '/login', '/register']
+        ['/', '/discover', '/community', '/library', '/lists', '/lists/:id', '/profile', '/login', '/register']
           .map((route) => ({ path: route, component: { render: () => null } })),
       })
       await router.push(path)
@@ -32,16 +32,16 @@ test('mobile navigation keeps five routes and follows account and active-route s
     assert.ok(desktop && mobile)
     assert.equal(desktop.getAttribute('aria-label'), 'Main navigation')
     assert.equal(mobile.getAttribute('aria-label'), 'Mobile navigation')
-    assert.deepEqual([...desktop.querySelectorAll('a')].slice(0, 5).map((link) => link.textContent),
-      ['Home', 'Discover', 'Library', 'Lists', 'Profile'])
+    assert.deepEqual([...desktop.querySelectorAll('a')].slice(0, 6).map((link) => link.textContent),
+      ['Home', 'Discover', 'Community', 'Library', 'Lists', 'Profile'])
     assert.deepEqual([...mobile.querySelectorAll('a')].map((link) =>
       [link.textContent.trim(), link.getAttribute('href')]), [
-      ['Home', '/'], ['Discover', '/discover'], ['Library', '/library'],
+      ['Home', '/'], ['Discover', '/discover'], ['Community', '/community'], ['Library', '/library'],
       ['Lists', '/lists'], ['Login', '/login'],
     ])
     assert.equal(mobile.querySelectorAll('[aria-current="page"]').length, 1)
     assert.equal(mobile.querySelector('[aria-current="page"]').textContent.trim(), 'Login')
-    assert.equal(mobile.querySelectorAll('svg[aria-hidden="true"]').length, 5)
+    assert.equal(mobile.querySelectorAll('svg[aria-hidden="true"]').length, 6)
     assert.match(anonymous.querySelector('.mobile-theme-toggle').getAttribute('aria-label'), /Switch to .* mode/)
 
     const registered = await render('/register', null)
@@ -60,11 +60,14 @@ test('mobile navigation keeps five routes and follows account and active-route s
     assert.equal(listDetail.querySelectorAll('.mobile-nav [aria-current="page"]').length, 1)
     const discover = await render('/discover', user)
     assert.equal(discover.querySelector('.mobile-nav [aria-current="page"]').textContent.trim(), 'Discover')
-    for (const [path, label] of [['/', 'Home'], ['/library', 'Library'], ['/lists', 'Lists']]) {
+    for (const [path, label] of [['/', 'Home'], ['/community', 'Community'], ['/library', 'Library'], ['/lists', 'Lists']]) {
       const page = await render(path, user)
       assert.equal(page.querySelector('.mobile-nav [aria-current="page"]').textContent.trim(), label)
       assert.equal(page.querySelectorAll('.mobile-nav [aria-current="page"]').length, 1)
     }
+    const guestCommunity = await render('/community', null)
+    assert.equal(guestCommunity.querySelector('.site-nav [aria-current="page"]').textContent, 'Community')
+    assert.equal(guestCommunity.querySelector('.mobile-nav [aria-current="page"]').textContent, 'Community')
   } finally {
     await server.close()
   }

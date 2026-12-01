@@ -72,8 +72,11 @@ final class UserRepository
 
     public function updateDisplayName(string $id, ?string $displayName): void
     {
-        $statement = $this->connection()->prepare('UPDATE users SET display_name = ? WHERE id = ?');
-        $statement->execute([$displayName, $id]);
+        $statement = $this->connection()->prepare("UPDATE users SET
+            public_profile_updated_at = CASE WHEN profile_visibility = 'public'
+                AND NOT (BINARY display_name <=> BINARY ?) THEN UTC_TIMESTAMP(6) ELSE public_profile_updated_at END,
+            display_name = ? WHERE id = ?");
+        $statement->execute([$displayName, $displayName, $id]);
     }
 
     public function profileForId(string $id): ?array
@@ -104,11 +107,22 @@ final class UserRepository
         $connection = $this->connection();
         $connection->beginTransaction();
         try {
-            $statement = $connection->prepare(
-                'UPDATE users SET display_name = ?, username = ?, biography = ?, avatar_url = ?, profile_visibility = ? WHERE id = ?',
-            );
-            $statement->execute([$displayName, $settings['username'], $settings['biography'], $settings['avatarUrl'],
-                $settings['visibility'], $id]);
+            // Bereken de datums vóór de nieuwe zichtbaarheid en profielvelden worden opgeslagen.
+            $statement = $connection->prepare(<<<'SQL'
+UPDATE users SET
+    profile_published_at = CASE WHEN ? = 'public' THEN COALESCE(profile_published_at, UTC_TIMESTAMP(6)) END,
+    public_profile_updated_at = CASE WHEN ? = 'public' THEN
+        CASE WHEN profile_visibility = 'private' OR public_profile_updated_at IS NULL
+            OR NOT (BINARY display_name <=> BINARY ? AND username <=> ?
+                AND BINARY biography <=> BINARY ? AND avatar_url <=> ?)
+        THEN UTC_TIMESTAMP(6) ELSE public_profile_updated_at END
+    END,
+    display_name = ?, username = ?, biography = ?, avatar_url = ?, profile_visibility = ?
+WHERE id = ?
+SQL);
+            $fields = [$displayName, $settings['username'], $settings['biography'], $settings['avatarUrl']];
+            $visibility = $settings['visibility'];
+            $statement->execute([$visibility, $visibility, ...$fields, ...$fields, $visibility, $id]);
             $profile = $this->profileForId($id);
             $connection->commit();
             return $profile;

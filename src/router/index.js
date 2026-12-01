@@ -17,6 +17,7 @@ const router = createRouter({
   routes: [
     { path: '/', component: HomeView },
     { path: '/discover', component: DiscoverView },
+    { path: '/community', name: 'community', component: () => import('../views/CommunityView.vue') },
     { path: '/media/:mediaType/:source/:sourceId', name: 'media-detail', component: MediaDetailView },
     { path: '/library', component: LibraryView },
     { path: '/lists', component: ListsView },
