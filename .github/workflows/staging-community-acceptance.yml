@@ -1,0 +1,64 @@
+name: Staging Community HTTPS acceptance
+
+on:
+  push:
+    branches: [ops/staging-community-discovery-20261201]
+    paths: ['.github/workflows/staging-community-acceptance.yml']
+
+permissions:
+  contents: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-community-discovery-20261201'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      RELEASE_SHA: afde8c65e37d7657e825ec10fd47c7cae5034b16
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm normal write routing and configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          base=https://lightcyan-snake-955164.hostingersite.com
+          status=$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' -X PATCH "$base/api/v1/profile")
+          test "$status" = 401
+          node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Prepare temporary synthetic staging fixtures
+        run: |
+          set -euo pipefail
+          umask 077
+          marker=$(node -e 'console.log(require("node:crypto").randomBytes(8).toString("hex"))')
+          [[ "$marker" =~ ^[a-f0-9]{16}$ ]]
+          printf '%s\n' "$marker" > "$RUNNER_TEMP/community-fixture"
+          ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" "$marker" seed \
+            < scripts/operations/staging-community-fixtures.sh
+      - name: Check Community and unchanged sharing routes over staging HTTPS
+        run: |
+          set -euo pipefail
+          export SMOKE_MARKER
+          SMOKE_MARKER=$(cat "$RUNNER_TEMP/community-fixture")
+          node scripts/operations/staging-community-smoke.mjs
+      - name: Remove and verify temporary staging data
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -f "$RUNNER_TEMP/community-fixture" ]; then exit 0; fi
+          marker=$(cat "$RUNNER_TEMP/community-fixture")
+          [[ "$marker" =~ ^[a-f0-9]{16}$ ]]
+          ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" "$marker" cleanup \
+            < scripts/operations/staging-community-fixtures.sh
+      - name: Remove ephemeral runner files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight" "$RUNNER_TEMP/community-fixture"
