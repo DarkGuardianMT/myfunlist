@@ -1,0 +1,89 @@
+name: Verify Community deployment and restore staging writes
+
+on:
+  push:
+    branches: [ops/staging-community-discovery-20261201]
+    paths: ['.github/workflows/staging-community-unlock.yml']
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  unlock:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-community-discovery-20261201'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      RELEASE_SHA: afde8c65e37d7657e825ec10fd47c7cae5034b16
+      OPEN_LIBRARY_EXPECTED_ACCESS_MODE: ${{ vars.OPEN_LIBRARY_EXPECTED_ACCESS_MODE }}
+      VITE_OPEN_LIBRARY_DISCOVER_ENABLED: 'true'
+      STAGING_ORIGIN: https://lightcyan-snake-955164.hostingersite.com
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm the mandatory deployment passed for this squash commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/DarkGuardianMT/myfunlist/actions/workflows/deploy-staging.yml/runs?branch=main&event=push&head_sha=$RELEASE_SHA" \
+            --output "$RUNNER_TEMP/community-deploy.json"
+          node -e 'const run=require(process.env.RUNNER_TEMP+"/community-deploy.json").workflow_runs[0]; if(run?.head_sha!==process.env.RELEASE_SHA||run?.conclusion!=="success")process.exit(1); console.log("Mandatory staging deployment passed for the exact release commit.")'
+      - name: Verify HTTPS health, configured Open Library mode and Community while writes are paused
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 "$STAGING_ORIGIN/api/v1/health" --output "$RUNNER_TEMP/community-health.json"
+          node -e 'if(require(process.env.RUNNER_TEMP+"/community-health.json").data?.status!=="ok")process.exit(1)'
+          pilot=$(curl --silent --show-error --max-time 15 --output "$RUNNER_TEMP/community-pilot.json" --write-out '%{http_code}' "$STAGING_ORIGIN/api/v1/pilot/open-library/search")
+          node scripts/verifyOpenLibraryPilot.mjs "$pilot" "$RUNNER_TEMP/community-pilot.json"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          const request = (path, method = 'GET') => fetch(process.env.STAGING_ORIGIN + path, {
+            method, redirect: 'error', signal: AbortSignal.timeout(15000),
+          })
+          const route = await request('/community')
+          assert.equal(route.status, 200)
+          assert.ok(route.headers.get('content-type')?.includes('text/html'))
+          const asset = (await route.text()).match(/src="(\/assets\/index-[A-Za-z0-9_-]+\.js)"/)?.[1]
+          assert.ok(asset)
+          const script = await request(asset)
+          assert.equal(script.status, 200)
+          assert.ok((await script.text()).includes('/community'))
+          for (const kind of ['lists', 'tier-lists', 'people']) {
+            const result = await request('/api/v1/community?kind=' + kind)
+            assert.equal(result.status, 200)
+            assert.match(result.headers.get('cache-control') ?? '', /\bno-store\b/i)
+            const { data } = await result.json()
+            assert.ok(Array.isArray(data?.items) && data?.tierListsEnabled === true)
+          }
+          assert.equal((await request('/api/v1/profile', 'PATCH')).status, 503)
+          assert.equal((await request('/api/v1/list-sharing/lists/1', 'PUT')).status, 503)
+          console.log('Direct Community route, deployed asset, anonymous sections and no-store passed with writes still paused.')
+          JS
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Verify deployed checkout and preserved database, then restore writes
+        run: bash scripts/operations/run-staging-community-ssh.sh finish "$RELEASE_SHA"
+      - name: Confirm normal API access controls
+        run: |
+          set -euo pipefail
+          probe() { curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "$@"; }
+          test "$(probe -X PATCH "$STAGING_ORIGIN/api/v1/profile")" = 401
+          test "$(probe -X PUT "$STAGING_ORIGIN/api/v1/list-sharing/lists/1")" = 401
+          test "$(probe -X PUT "$STAGING_ORIGIN/api/v1/list-sharing/tier-lists/1")" = 401
+          echo 'HTTPS verified that normal authenticated write routing was restored.'
+      - name: Remove ephemeral SSH credentials
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight"
