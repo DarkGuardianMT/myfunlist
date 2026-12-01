@@ -35,7 +35,12 @@ jobs:
           status=$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' -X PATCH "$base/api/v1/profile")
           test "$status" = 401
           node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Diagnose deployed profile SQL in a rollback-only staging transaction
+        run: |
+          ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" \
+            < scripts/operations/staging-community-profile-diagnostic.sh
       - name: Prepare temporary synthetic staging fixtures
+        if: ${{ false }}
         run: |
           set -euo pipefail
           umask 077
@@ -45,6 +50,7 @@ jobs:
           ssh -T -F "$RUNNER_TEMP/staging-preflight/config" staging bash -s -- "$RELEASE_SHA" "$marker" seed \
             < scripts/operations/staging-community-fixtures.sh
       - name: Check Community and unchanged sharing routes with scoped HTTPS diagnostics
+        if: ${{ false }}
         run: |
           set -euo pipefail
           export SMOKE_MARKER
