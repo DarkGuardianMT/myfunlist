@@ -12,4 +12,4 @@ $environment = RepositoryBuilder::createWithDefaultAdapters()
     ->addReader(PutenvAdapter::class)
     ->immutable()
     ->make();
-Dotenv::create($environment, dirname(__DIR__))->safeLoad();
+Dotenv::create($environment, $environmentDirectory ?? dirname(__DIR__))->safeLoad();

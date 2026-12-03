@@ -1,5 +1,21 @@
 # MyFunList project history
 
+## CI and deployment reliability review — 3 December 2026
+
+The review adds risk-based, secret-free PR verification and a gated staging release that prepares dependencies, verifies schema and checks both application versions before opening access. MariaDB parity checks use a disposable GitHub Actions service. [Deployment and recovery](DEPLOYMENT.md#automated-staging-deployment)
+
+## Account and Library reliability staging release — 3 December 2026
+
+The owner approved PR #29 at `fdd152efef94cca7d833ccb1a18087697966f9bf` against `359c8037804a5388dd04a6f756219b676d68c796`. Pinned SSH confirmed that checkout and matched the database to the previous verified backup. A temporary maintenance gate blocked private reads, writes and login while allowing the mandatory anonymous health and queryless Open Library probes. The first gate also blocked rewritten health requests. Original access rules were restored before any backup or DDL, and the corrected gate was verified on HTTPS before proceeding.
+
+At 19:23 CET a private native transactional backup passed staging identity, gzip, SHA-256, dump completion and table coverage checks. The dump stayed on the host. An isolated restore into a disposable MariaDB 11.8.9 instance with networking disabled verified all 12 tables, the ledger through 011, the original users schema, and representative account and PNG rows. With the gate active, migration 012 added `users.session_version INT UNSIGNED NOT NULL DEFAULT 1`. Every existing account received version 1. Counts and checksums for original rows matched across accounts and password hashes, media, Library entries, Custom Lists, memberships, Tier Lists, placements, covers, sharing tokens and publication timestamps.
+
+The squash commit `b2c2c2aa3cdcb7af8f83544277484d712cd0ed78` matched the reviewed tree. Mandatory frontend tests, production build, PHP verification, staging upload, HTTPS health and the configured public Open Library validation passed. Process inspection observed new PHP request workers. Parallel independent HTTPS sessions verified the authentication boundary before lifting maintenance. The original access rules were restored after synthetic data cleanup. The first HTTPS check immediately after restoring the rules still saw the gate. A follow-up confirmed normal access. [PR #29](https://github.com/DarkGuardianMT/myfunlist/pull/29) · [Deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47192005978)
+
+Live HTTPS checks covered registration, login, logout, restoration, expiry of a pre-upgrade session, revocation of a second session after password change, cookie and CSRF rotation, rejection of stale writes, and preservation of valid sessions after a rejected password change. A separate account stayed authenticated. The Library and import API rejected account mismatches even with valid CSRF. Tracking, interrupted and duplicate-safe import, and committed removal from two Custom Lists passed with cached synthetic media. The initial import sequence received a 503 after the first batch committed. A paced follow-up confirmed the committed batch and completed the retry without duplicates. The pre-upgrade cover and its public sharing link still served the same PNG. Scoped SQL verified removal of synthetic users, owned rows and catalogue fixtures.
+
+Isolated Chromium loopback checks covered delayed Library loading and retry, account-switch import cancellation, and the eight-second Undo and open-list recovery after committed removal. The live checks used HTTPS API requests. This release used pinned SSH directly and created no temporary workflow to retire.
+
 ## Account and Library reliability review — 3 December 2026
 
 The review reproduces cross-account continuation of a legacy import and fixes the account boundary, separates session readiness from Library reads, recovers open Custom Lists after deferred Library removals, and adds session revocation with migration 012. The staging release below remains the verified baseline. [Project context](../PROJECT_CONTEXT.md#account-and-library-reliability)

@@ -264,7 +264,7 @@ test('HTTPS transport uses fresh verified TLS connections and header-only creden
 
 test('package stays outside application routes, deployment uploads and startup scripts', () => {
   const deployment = readFileSync(new URL('../.github/workflows/deploy-staging.yml', import.meta.url), 'utf8')
-  assert.match(deployment, /dist\//)
+  assert.match(deployment, /rsync[^\n]* dist scripts\/deploy\/verify-https\.php/)
   assert.doesNotMatch(deployment, /web-worker|endpoint\.php/)
   const bootstrap = readFileSync(new URL('../backend/config/bootstrap.php', import.meta.url), 'utf8')
   assert.doesNotMatch(bootstrap, /WebDiagnostic|diagnostics\/web-worker/)

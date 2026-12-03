@@ -1,0 +1,142 @@
+name: Verify pull request
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      frontend: ${{ steps.plan.outputs.frontend }}
+      backend: ${{ steps.plan.outputs.backend }}
+      database: ${{ steps.plan.outputs.database }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Check documentation and classify the merge diff
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci/classify-pr.mjs
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24.15.0'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Verify the SSH host pin against a disposable loopback server
+        if: needs.changes.outputs.database == 'true'
+        run: |
+          sudo install -d -m 755 /run/sshd
+          node --test tests/pinnedSshConnection.test.mjs
+      - name: Build production frontend with staged features
+        env:
+          VITE_TIER_LISTS_ENABLED: 'true'
+          VITE_OPEN_LIBRARY_DISCOVER_ENABLED: 'true'
+        run: npm run build
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.database == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.2'
+          extensions: curl, pdo_mysql
+          coverage: none
+          tools: composer:v2
+      - run: bash scripts/ci/verify-php.sh
+
+  database:
+    needs: changes
+    if: needs.changes.outputs.database == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mariadb:
+        image: mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+        env:
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
+          MARIADB_DATABASE: myfunlist_test
+          MARIADB_USER: myfunlist_test
+          MARIADB_PASSWORD: disposable-ci-fixture
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 12
+    env:
+      APP_ENV: testing
+      DB_HOST: 127.0.0.1
+      DB_DATABASE: myfunlist_test
+      DB_USERNAME: myfunlist_test
+      DB_PASSWORD: disposable-ci-fixture
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.2'
+          extensions: curl, pdo_mysql
+          coverage: none
+          tools: composer:v2
+      - run: bash scripts/ci/verify-php.sh database
+        env:
+          DB_PORT: ${{ job.services.mariadb.ports[3306] }}
+
+  verified:
+    name: PR verification
+    needs: [changes, frontend, backend, database]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      PLAN: ${{ needs.changes.result }}
+      WANT_FRONTEND: ${{ needs.changes.outputs.frontend }}
+      WANT_BACKEND: ${{ needs.changes.outputs.backend }}
+      WANT_DATABASE: ${{ needs.changes.outputs.database }}
+      FRONTEND: ${{ needs.frontend.result }}
+      BACKEND: ${{ needs.backend.result }}
+      DATABASE: ${{ needs.database.result }}
+    steps:
+      - name: Require each planned result
+        run: |
+          set -euo pipefail
+          printf 'Plan: %s\nFrontend: %s\nPHP: %s\nMariaDB: %s\n' "$PLAN" "$FRONTEND" "$BACKEND" "$DATABASE"
+          test "$PLAN" = success
+          for want in "$WANT_FRONTEND" "$WANT_BACKEND" "$WANT_DATABASE"; do
+            [[ "$want" == true || "$want" == false ]]
+          done
+          test "$FRONTEND" = "$(if [[ "$WANT_FRONTEND" == true ]]; then echo success; else echo skipped; fi)"
+          test "$BACKEND" = "$(if [[ "$WANT_BACKEND" == true && "$WANT_DATABASE" == false ]]; then echo success; else echo skipped; fi)"
+          test "$DATABASE" = "$(if [[ "$WANT_DATABASE" == true ]]; then echo success; else echo skipped; fi)"

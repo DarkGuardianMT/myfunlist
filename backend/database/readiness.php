@@ -1,0 +1,49 @@
+<?php
+
+declare(strict_types=1);
+
+// Zet per migratie de vereiste objecten van dit schema vast. Werk controles bij als een volgende migratie ze vervangt.
+return [
+    '001_create_core_schema' => [
+        'columns' => ['users.email', 'users.password_hash', 'media.source_id', 'user_media.media_id', 'user_media.rating'],
+        'objects' => ['users.uq_users_email', 'media.uq_media_external_identity', 'user_media.fk_user_media_user'],
+    ],
+    '002_add_user_display_name' => ['columns' => ['users.display_name']],
+    '003_create_custom_lists' => [
+        'columns' => ['lists.user_id', 'lists.title', 'list_items.list_id', 'list_items.user_media_id'],
+    ],
+    '004_create_rate_limit_counters' => ['columns' => ['rate_limit_counters.subject_hash', 'rate_limit_counters.request_count']],
+    '005_create_open_library_state' => ['columns' => ['open_library_state.state_json']],
+    '006_create_tier_lists' => [
+        'columns' => ['tier_lists.revision', 'tier_list_tiers.position', 'tier_list_items.position'],
+        'objects' => ['tier_list_tiers.fk_tier_list_tiers_list', 'tier_list_items.fk_tier_list_items_tier'],
+    ],
+    '007_add_tier_list_custom_media' => [
+        'columns' => ['tier_list_items.custom_id', 'tier_list_items.custom_type', 'tier_list_items.custom_title',
+            'tier_list_items.custom_year', 'tier_list_items.custom_artwork'],
+        'objects' => ['tier_list_items.uq_tier_list_catalogue_media', 'tier_list_items.chk_tier_list_item_media'],
+    ],
+    '008_add_list_sharing' => [
+        'columns' => ['lists.visibility', 'lists.share_token', 'tier_lists.visibility', 'tier_lists.share_token'],
+        'objects' => ['lists.chk_lists_share_token', 'tier_lists.chk_tier_lists_share_token'],
+    ],
+    '009_add_public_profiles' => [
+        'columns' => ['users.username', 'users.biography', 'users.avatar_url', 'users.profile_visibility'],
+        'objects' => ['users.chk_users_username', 'users.chk_users_profile_visibility',
+            'lists.idx_lists_public_profile', 'tier_lists.idx_tier_lists_public_profile'],
+    ],
+    '010_add_community_discovery' => [
+        'columns' => ['users.profile_published_at', 'users.public_profile_updated_at', 'lists.published_at', 'tier_lists.published_at'],
+        'objects' => ['users.idx_users_community', 'lists.idx_lists_community', 'tier_lists.idx_tier_lists_community'],
+    ],
+    '011_add_tier_list_covers' => [
+        'columns' => ['tier_list_covers.list_id', 'tier_list_covers.cover_id', 'tier_list_covers.mode',
+            'tier_list_covers.revision', 'tier_list_covers.content_hash', 'tier_list_covers.sources', 'tier_list_covers.png'],
+        'objects' => ['tier_list_covers.fk_tier_list_covers_board', 'tier_list_covers.chk_tier_list_covers_size',
+            'tier_list_covers.chk_tier_list_covers_revision'],
+    ],
+    '012_add_user_session_version' => [
+        'columns' => ['users.session_version'],
+        'unsignedIntegerDefaults' => ['users.session_version' => 1],
+    ],
+];
