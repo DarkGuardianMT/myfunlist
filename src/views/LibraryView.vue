@@ -48,11 +48,15 @@ useBrowsingReady('/library', computed(() => !isAuthLoading.value && (
   !currentUser.value || isLibraryLoaded.value || Boolean(libraryError.value)
 )))
 
-watch([currentUser, isAuthLoading], async () => {
+async function readLibrary() {
+  try { await loadLibrary() } catch { /* De gedeelde foutstatus toont de oorzaak. */ }
+}
+
+watch([currentUser, isAuthLoading], () => {
   feedback.value = ''
   busyMediaKeys.value = new Set()
   if (currentUser.value && !isAuthLoading.value) {
-    try { await loadLibrary() } catch { /* De gedeelde foutstatus toont de oorzaak. */ }
+    void readLibrary()
   }
 }, { immediate: true })
 
@@ -128,7 +132,7 @@ function handleRemove(item) {
     </div>
     <div v-else-if="libraryError" class="library-empty" role="alert">
       <p>Your Library could not be loaded. {{ libraryError }}</p>
-      <button class="text-button" type="button" @click="loadLibrary()">Try again</button>
+      <button class="text-button" type="button" @click="readLibrary">Try again</button>
     </div>
     <p v-else-if="isLibraryLoading || !isLibraryLoaded" class="library-empty" role="status">Loading your Library…</p>
     <div v-else-if="!libraryItems.length" class="library-empty">

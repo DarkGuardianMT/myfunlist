@@ -20,7 +20,7 @@ final class UserRepository
     public function findByEmail(string $email): ?array
     {
         $statement = $this->connection()->prepare(
-            'SELECT id, email, password_hash FROM users WHERE email = ? LIMIT 1',
+            'SELECT id, email, display_name, created_at, password_hash, session_version FROM users WHERE email = ? LIMIT 1',
         );
         $statement->execute([$email]);
         $user = $statement->fetch();
@@ -67,7 +67,8 @@ final class UserRepository
             throw $exception;
         }
 
-        return $this->findById((string) $this->connection()->lastInsertId());
+        // De versie bij de INSERT blijft bepalend, ook als een andere sessie het wachtwoord intussen wijzigt.
+        return ['user' => $this->findById((string) $this->connection()->lastInsertId()), 'sessionVersion' => 1];
     }
 
     public function updateDisplayName(string $id, ?string $displayName): void
@@ -133,19 +134,38 @@ SQL);
         }
     }
 
-    public function passwordHashForId(string $id): ?string
+    public function passwordHashForSession(string $id, int $version): ?string
     {
-        $statement = $this->connection()->prepare('SELECT password_hash FROM users WHERE id = ? LIMIT 1');
-        $statement->execute([$id]);
+        $statement = $this->connection()->prepare('SELECT password_hash FROM users WHERE id = ? AND session_version = ?');
+        $statement->execute([$id, $version]);
         $hash = $statement->fetchColumn();
 
         return is_string($hash) ? $hash : null;
     }
 
-    public function updatePasswordHash(string $id, string $passwordHash): void
+    public function sessionVersionForId(string $id): ?int
     {
-        $statement = $this->connection()->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
-        $statement->execute([$passwordHash, $id]);
+        $statement = $this->connection()->prepare('SELECT session_version FROM users WHERE id = ?');
+        $statement->execute([$id]);
+        $version = $statement->fetchColumn();
+        return $version === false ? null : (int) $version;
+    }
+
+    public function rehashPassword(string $id, int $version, string $oldHash, string $newHash): void
+    {
+        $statement = $this->connection()->prepare(
+            'UPDATE users SET password_hash = ? WHERE id = ? AND session_version = ? AND BINARY password_hash = ?',
+        );
+        $statement->execute([$newHash, $id, $version, $oldHash]);
+    }
+
+    public function replacePassword(string $id, int $version, string $newHash): bool
+    {
+        $statement = $this->connection()->prepare(
+            'UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ? AND session_version = ?',
+        );
+        $statement->execute([$newHash, $id, $version]);
+        return $statement->rowCount() === 1;
     }
 
     private function connection(): PDO
@@ -153,7 +173,7 @@ SQL);
         return $this->connection ??= $this->database->connect();
     }
 
-    private static function accountUser(array $row): array
+    public static function accountUser(array $row): array
     {
         $createdAt = new \DateTimeImmutable($row['created_at'], new \DateTimeZone('UTC'));
 

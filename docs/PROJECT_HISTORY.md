@@ -1,5 +1,19 @@
 # MyFunList project history
 
+## Account and Library reliability review — 3 December 2026
+
+The review reproduces cross-account continuation of a legacy import and fixes the account boundary, separates session readiness from Library reads, recovers open Custom Lists after deferred Library removals, and adds session revocation with migration 012. The staging release below remains the verified baseline. [Project context](../PROJECT_CONTEXT.md#account-and-library-reliability)
+
+## Automatic Tier List covers staging release — 3 December 2026
+
+The approved PR #28 head was `ec0109f52c3bb42c93da62f1d748fefb8b41d684` against `131ee6bfe993a85e138b8abaf11c5472425f52f8`. Preflight confirmed the 001–010 migration ledger, PHP zlib, 1 MiB raw HTTPS PUT transport, database packet headroom, private filesystem space and a CSP compatible with blob previews. The first run stopped before backup and DDL when HTTPS did not reflect the write pause. It restored the original access rules. [First preflight](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47134966001)
+
+A native transactional backup stayed on the private staging host. At 16:11 CET its database identity, gzip integrity, SHA-256, completion marker and table coverage passed archive verification. The verification covered the archive itself. With API writes paused, migration 011 added the empty InnoDB cover table. The verifier checked the new ledger, columns, primary and unique indexes, revision and byte-size constraints, and deletion cascade. Exact counts and digests matched before and after the migration for accounts, Library data, boards, placements, sharing tokens and publication timestamps. Original access rules were restored after verification. [Backup and migration](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47135303543)
+
+The squash commit `359c8037804a5388dd04a6f756219b676d68c796` passed the mandatory staging workflow, including 449 frontend tests, the production build, PHP verification, HTTPS health and the public Open Library probe. Pinned SSH independently confirmed the deployed SHA, reviewed tree and ledger through 011. [PR #28](https://github.com/DarkGuardianMT/myfunlist/pull/28) · [Deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47135741613)
+
+Synthetic staging HTTPS fixtures verified an exact 1 MiB PNG upload, sanitized PNG delivery and image headers, refresh and fresh-login persistence, unchanged-ranking reuse, changed-ranking replacement and stale-revision rejection. Private, Unlisted and Public permissions, cross-account and CSRF rejection, link rotation and revocation, and Community and public profile references passed. A paced download probe verified the shared owner and guest allowance with uncached `429` responses and `Retry-After`. API deletion and read-only SQL verified cover and placement cleanup before the synthetic accounts were removed. The temporary workflows were retired. Browser-generated cover and desktop/mobile layout evidence comes from the earlier isolated loopback checks. [HTTPS acceptance and cleanup](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47137057605)
+
 ## Automatic Tier List covers review — 3 December 2026
 
 Tier List preview cards display revision-bound covers generated from saved boards. Migration 011 adds bounded InnoDB storage with owner and share-token access. [Cover lifecycle and storage](TIER_LISTS_DESIGN.md#automatic-covers)

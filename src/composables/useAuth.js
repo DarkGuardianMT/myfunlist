@@ -1,12 +1,12 @@
 import { computed, readonly } from 'vue'
-import { authError, currentUser, isAuthLoading } from './authState.js'
+import { authError, authTransitions, currentUser, isAuthLoading } from './authState.js'
 import {
   advanceAuthEpoch, clearCsrfToken, refreshCsrfToken, request,
   setSessionExpiredHandler,
 } from '../services/apiClient.js'
 import { resetLibrary, useLibrary } from './useLibrary.js'
 import { resetLists } from './useLists.js'
-import { checkLegacyImport, resetImportPrompt } from './useLegacyImport.js'
+import { checkLegacyImport, interruptLegacyImport, resetImportPrompt } from './useLegacyImport.js'
 
 const { loadLibrary } = useLibrary()
 let bootstrapPromise = null
@@ -15,38 +15,35 @@ let accountVersion = 0
 function setAccount(user) {
   accountVersion++
   advanceAuthEpoch()
-  currentUser.value = user
+  clearCsrfToken()
   resetLibrary()
   resetLists()
   resetImportPrompt()
+  currentUser.value = user
 }
 
 setSessionExpiredHandler(() => {
   if (currentUser.value) {
     setAccount(null)
-    clearCsrfToken()
     authError.value = 'Your session ended. Please log in again.'
   }
 })
 
-async function finishAuthentication(user) {
+function finishAuthentication(user) {
   setAccount(user)
-  try { await refreshCsrfToken() } catch { clearCsrfToken() }
-  try { await loadLibrary() } catch { /* Het bibliotheekscherm toont de laadfout. */ }
-  if (currentUser.value?.id !== user.id) {
-    throw new Error('Your session ended. Please log in again.')
-  }
+  authError.value = ''
+  isAuthLoading.value = false
   checkLegacyImport()
+  void loadLibrary().catch(() => { /* De Library toont haar eigen foutstatus. */ })
 }
 
 export function useAuth() {
   async function refreshCurrentUser() {
     const version = accountVersion
     try {
-      const data = await request('/api/v1/auth/me', { handleUnauthorized: false })
+      const data = await request('/api/v1/auth/me', { handleUnauthorized: false, timeoutMs: 11000 })
       if (version !== accountVersion) return
-      await finishAuthentication(data.user)
-      authError.value = ''
+      finishAuthentication(data.user)
     } catch (error) {
       if (version !== accountVersion) return
       setAccount(null)
@@ -63,24 +60,42 @@ export function useAuth() {
   }
 
   async function authenticate(path, email, password) {
+    const version = accountVersion
     authError.value = ''
+    authTransitions.value++
+    const interrupted = interruptLegacyImport()
     try {
       const data = await request(path, {
         method: 'POST', body: { email, password }, handleUnauthorized: false,
       })
-      await finishAuthentication(data.user)
-      isAuthLoading.value = false
+      if (version !== accountVersion) return
+      finishAuthentication(data.user)
       return data.user
     } catch (error) {
-      authError.value = error.message
+      if (version === accountVersion) {
+        authError.value = error.message
+        if (interrupted) checkLegacyImport()
+      }
       throw error
+    } finally {
+      authTransitions.value--
     }
   }
 
   async function logout() {
-    await request('/api/v1/auth/logout', { method: 'POST' })
+    const version = accountVersion
+    authTransitions.value++
+    const interrupted = interruptLegacyImport()
+    try {
+      await request('/api/v1/auth/logout', { method: 'POST' })
+    } catch (error) {
+      if (interrupted && version === accountVersion) checkLegacyImport()
+      throw error
+    } finally {
+      authTransitions.value--
+    }
+    if (version !== accountVersion) return
     setAccount(null)
-    clearCsrfToken()
     authError.value = ''
   }
 
@@ -98,8 +113,11 @@ export function useAuth() {
       method: 'POST', body: { currentPassword, newPassword },
     })
     if (accountVersion !== version) return
+    if (interruptLegacyImport()) checkLegacyImport()
     clearCsrfToken()
-    try { await refreshCsrfToken() } catch { clearCsrfToken() }
+    try { await refreshCsrfToken(11000) } catch {
+      if (accountVersion === version) clearCsrfToken()
+    }
   }
 
   return {

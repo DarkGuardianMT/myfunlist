@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace {
     require dirname(__DIR__) . '/vendor/autoload.php';
+    require __DIR__ . '/support/session_users.php';
     require __DIR__ . '/support/open_library_pdo.php';
 }
 
@@ -273,10 +274,12 @@ namespace {
         verifyAdmission(admissionRequest($bootstrap, ['q' => 'Hobbit', 'userId' => '10'])->status === 401,
             'Headers and query IDs must not replace session authentication.');
         $_SESSION['user_id'] = '20';
+        $_SESSION['user_session_version'] = 1;
         $response = admissionRequest($bootstrap);
         verifyAdmission($response->status === 403 && admissionHeaders($response)['Cache-Control'] === 'no-store',
             'Ordinary authenticated users must not access the pilot.');
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         foreach ([false, ['10'], '', '20', '110', '010', '10,', '10,,20', '10, 20', 'fixture@example.test', str_repeat('1', 420), implode(',', range(1, 21))] as $invalid) {
             $_ENV['OPEN_LIBRARY_TESTER_USER_IDS'] = $invalid;
             verifyAdmission(admissionRequest($bootstrap)->status === 403, 'Missing, malformed or nonmatching allowlists must fail closed.');
@@ -287,9 +290,11 @@ namespace {
         verifyAdmission(admissionRequest($bootstrap, [])->status === 422 && Http::$calls === $beforeHttp,
             'An authorized queryless probe must reach validation without provider I/O.');
         $_SESSION['user_id'] = '20';
+        $_SESSION['user_session_version'] = 1;
         seedAdmission($db);
         verifyAdmission(admissionRequest($bootstrap)->status === 200, 'A second explicitly allowlisted session account must be authorized.');
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         seedAdmission($db);
         for ($i = 0; $i < Limiter::LIMIT; $i++) verifyAdmission(admissionRequest($bootstrap)->status === 200, 'Actual bootstrap did not admit/cache valid requests.');
         verifyAdmission(admissionRequest($bootstrap)->status === 429 && Database::$calls > 0 && session_status() === PHP_SESSION_ACTIVE,
@@ -313,6 +318,7 @@ namespace {
             verifyAdmission($response->status === 401 && json_decode($response->body(), true)['error']['code'] === 'unauthenticated',
                 'Absent/invalid public configuration must preserve anonymous 401.');
             $_SESSION['user_id'] = '30';
+            $_SESSION['user_session_version'] = 1;
             verifyAdmission(admissionRequest($restricted)->status === 403, 'Invalid public configuration must preserve account checks.');
             verifyAdmission(Database::$calls === $beforeDb, 'Restricted requests must not touch shared storage.');
         }
@@ -350,6 +356,7 @@ namespace {
 
         (new \MyFunList\Infrastructure\PhpSession())->start();
         $_SESSION['user_id'] = '30';
+        $_SESSION['user_session_version'] = 1;
         seedAdmission($db);
         verifyAdmission(admissionRequest($public)->status === 200 && $_SESSION['user_id'] === '30',
             'Any signed-in account must search publicly without allowlist membership or session changes.');

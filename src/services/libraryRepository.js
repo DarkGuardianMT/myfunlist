@@ -6,6 +6,7 @@ export { getMediaKey }
 
 const itemsByKey = new Map()
 let repositoryVersion = 0
+let writeRevision = 0
 
 export function clearLibraryRepository() {
   repositoryVersion++
@@ -19,11 +20,16 @@ function remember(item) {
   return item
 }
 
-export async function getLibrary() {
+export async function getLibrary({ signal, accountId } = {}) {
   const version = repositoryVersion
-  const items = await request('/api/v1/library')
+  const revision = writeRevision
+  const items = await request('/api/v1/library', {
+    signal, timeoutMs: 11000,
+    headers: accountId === undefined ? undefined : { 'X-Account-Id': accountId },
+  })
   if (!Array.isArray(items)) throw new Error('Invalid Library response')
   if (version === repositoryVersion) {
+    if (revision !== writeRevision) throw new Error('Your Library changed while loading. Please try again.')
     itemsByKey.clear()
     items.forEach(remember)
   }
@@ -43,7 +49,10 @@ export async function addItem(media) {
     method: 'POST',
     body: { media: { source: media.source, mediaType: media.mediaType, sourceId: media.sourceId } },
   })
-  if (version === repositoryVersion) remember(result.item)
+  if (version === repositoryVersion) {
+    writeRevision++
+    remember(result.item)
+  }
   return result
 }
 
@@ -59,7 +68,11 @@ export async function updateStatus(mediaKey, status) {
   const updated = await request(`/api/v1/library/${encodeURIComponent(item.userMedia.id)}`, {
     method: 'PATCH', body: { status },
   })
-  return version === repositoryVersion ? remember(updated) : updated
+  if (version === repositoryVersion) {
+    writeRevision++
+    remember(updated)
+  }
+  return updated
 }
 
 export async function updateRating(mediaKey, rating) {
@@ -70,7 +83,11 @@ export async function updateRating(mediaKey, rating) {
   const updated = await request(`/api/v1/library/${encodeURIComponent(item.userMedia.id)}`, {
     method: 'PATCH', body: { rating },
   })
-  return version === repositoryVersion ? remember(updated) : updated
+  if (version === repositoryVersion) {
+    writeRevision++
+    remember(updated)
+  }
+  return updated
 }
 
 export async function removeItem(mediaKey, { isCurrent = () => true, expectedId } = {}) {
@@ -82,6 +99,9 @@ export async function removeItem(mediaKey, { isCurrent = () => true, expectedId 
     method: 'DELETE', timeoutMs: 11000,
     isCurrent: () => version === repositoryVersion && entryFor(mediaKey)?.userMedia.id === item.userMedia.id && isCurrent(),
   })
-  if (version === repositoryVersion) itemsByKey.delete(mediaKey)
+  if (version === repositoryVersion) {
+    writeRevision++
+    itemsByKey.delete(mediaKey)
+  }
   return true
 }

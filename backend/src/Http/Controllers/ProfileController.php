@@ -37,8 +37,8 @@ final class ProfileController
 
     public function changePassword(AuthenticatedUser $identity): JsonResponse
     {
-        $this->profiles->changePassword($identity, JsonRequest::body());
-        $this->session->renewAuthenticatedSession();
+        $version = $this->profiles->changePassword($identity, JsonRequest::body());
+        $this->session->renewAuthenticatedSession($version);
 
         return JsonResponse::noContent();
     }

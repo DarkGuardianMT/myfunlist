@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace {
     require dirname(__DIR__) . '/vendor/autoload.php';
+    require __DIR__ . '/support/session_users.php';
     require __DIR__ . '/support/open_library_pdo.php';
 }
 
@@ -258,7 +259,7 @@ namespace {
         $_SERVER['HTTP_HOST'] = '127.0.0.1';
         unset($_SERVER['HTTPS']);
         (new \MyFunList\Infrastructure\PhpSession())->start();
-        $_SESSION = ['user_id' => '10'];
+        $_SESSION = ['user_id' => '10', 'user_session_version' => 1];
         resetOpenLibraryState($db);
         $app = require dirname(__DIR__) . '/config/bootstrap.php';
         verifyOpenLibrary($app->handle('GET', '/api/v1/pilot/open-library/search')->status === 200, 'Pilot route failed.');

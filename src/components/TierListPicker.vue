@@ -229,7 +229,7 @@ async function pickDiscover(result) {
           <option v-for="type in categories" :key="type.id" :value="type.id">{{ type.label }}</option>
         </select></label>
       </div>
-      <p v-if="isLibraryLoading" class="tier-picker-message" role="status">Loading your Library…</p>
+      <p v-if="isLibraryLoading || (!isLibraryLoaded && !libraryError)" class="tier-picker-message" role="status">Loading your Library…</p>
       <div v-else-if="libraryError" class="tier-notice">
         <p class="tier-error" role="alert">We couldn’t load your Library.</p>
         <button type="button" class="tl-button" @click="readLibrary">Retry Library</button>

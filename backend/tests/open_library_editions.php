@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/support/session_users.php';
 require __DIR__ . '/support/open_library_pdo.php';
 
 use MyFunList\Domain\MediaRules;
@@ -167,6 +168,7 @@ try {
     $_SESSION = [];
     checkEdition($app->handle('POST', '/api/v1/library')->status === 401, 'Anonymous saves must stop before database/provider access.');
     $_SESSION['user_id'] = '10';
+    $_SESSION['user_session_version'] = 1;
     checkEdition($app->handle('POST', '/api/v1/library')->status === 403, 'Authenticated saves must retain CSRF validation.');
     foreach (['OL101W', 'OL0M', 'OL202M.json', '%2Fbooks%2FOL202M'] as $invalid) {
         checkEdition($app->handle('GET', '/api/v1/media/book/open-library/' . $invalid)->status === 404,

@@ -8,8 +8,9 @@ import MediaTypeIcon from '../components/MediaTypeIcon.vue'
 import { formatListDate } from '../utils/listDisplay.js'
 
 const { currentUser, isAuthLoading, authError } = useAuth()
-const { lists, isListsLoaded, isListsLoading, listsError, loadLists, createCustomList, loadMemberships, isListMember } = useLists()
-const { displayLibraryItems, isLibraryLoaded } = useLibrary()
+const { lists, isListsLoaded, isListsLoading, listsError, libraryRemovalRevision,
+  loadLists, createCustomList, loadMemberships, isListMember } = useLists()
+const { displayLibraryItems, isLibraryLoaded, libraryError, loadLibrary } = useLibrary()
 const previewStatus = ref('idle')
 const title = ref('')
 const description = ref('')
@@ -54,9 +55,14 @@ function listPreview(list) {
   return displayLibraryItems.value.filter(item => isListMember(list.id, item.userMedia.id)).slice(0, 3)
 }
 
-watch([() => currentUser.value?.id, isAuthLoading], async () => {
+async function readLists() {
+  try { await loadLists(true) } catch { /* De gedeelde foutstatus toont de oorzaak. */ }
+}
+
+watch([() => currentUser.value?.id, isAuthLoading, libraryRemovalRevision], () => {
+  if (previewStatus.value !== 'loading') previewStatus.value = 'idle'
   if (currentUser.value && !isAuthLoading.value) {
-    try { await loadLists(true) } catch { /* De gedeelde foutstatus toont de oorzaak. */ }
+    void readLists()
   }
 }, { immediate: true })
 
@@ -84,6 +90,14 @@ async function submitCreate() {
     isCreating.value = false
   }
 }
+
+async function loadPreviewLibrary() {
+  try { await loadLibrary() } catch { /* De gedeelde status toont de bibliotheekfout. */ }
+}
+
+watch([() => currentUser.value?.id, isAuthLoading], () => {
+  if (currentUser.value && !isAuthLoading.value) void loadPreviewLibrary()
+}, { immediate: true })
 </script>
 
 <template>
@@ -123,10 +137,11 @@ async function submitCreate() {
 
       <section aria-labelledby="my-lists-heading">
         <h2 id="my-lists-heading" class="section-title">My lists</h2>
-        <p v-if="previewStatus === 'error'" class="list-preview-message" role="status">Artwork previews could not be loaded. Your lists are still available. <button class="text-button" type="button" @click="loadPreviews">Retry previews</button></p>
+        <p v-if="libraryError" class="list-preview-message" role="alert">Your Library is unavailable. <button class="text-button" type="button" @click="loadPreviewLibrary">Retry Library</button></p>
+        <p v-else-if="previewStatus === 'error'" class="list-preview-message" role="status">Artwork previews could not be loaded. Your lists are still available. <button class="text-button" type="button" @click="loadPreviews">Retry previews</button></p>
         <div v-if="listsError" class="library-empty" role="alert">
           <p>Your lists could not be loaded. {{ listsError }}</p>
-          <button type="button" class="text-button" @click="loadLists(true)">Try again</button>
+          <button type="button" class="text-button" @click="readLists">Try again</button>
         </div>
         <p v-else-if="isListsLoading || !isListsLoaded" class="library-empty" role="status">Loading your lists…</p>
         <div v-else-if="!lists.length" class="library-empty">
@@ -136,7 +151,7 @@ async function submitCreate() {
           <li v-for="list in lists" :key="list.id" class="list-summary-card">
             <RouterLink class="list-art" :to="`/lists/${list.id}`" :aria-label="`Open list ${list.title}`">
               <template v-if="listPreview(list).length"><MediaArtwork v-for="item in listPreview(list)" :key="item.userMedia.id" :media="item.media" :linked="false" /></template>
-              <span v-else class="list-art__empty"><MediaTypeIcon type="book" /><span>{{ previewStatus === 'loading' ? 'Loading artwork…' : 'A collection of your own' }}</span></span>
+              <span v-else class="list-art__empty"><MediaTypeIcon type="book" /><span>{{ libraryError ? 'Artwork unavailable' : !isLibraryLoaded || previewStatus === 'loading' ? 'Loading artwork…' : 'A collection of your own' }}</span></span>
             </RouterLink>
             <div class="list-summary-card__body">
             <h3><RouterLink :to="`/lists/${list.id}`">{{ list.title }}</RouterLink></h3>

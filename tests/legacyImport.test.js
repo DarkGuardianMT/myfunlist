@@ -225,3 +225,101 @@ test('late import result from another account cannot show a prompt or mark compl
   currentUser.value = null
   resetLibrary()
 })
+
+test('a committed first batch cannot continue after logout and another login', async () => {
+  const { useAuth } = await import('../src/composables/useAuth.js')
+  const auth = useAuth()
+  clearCsrfToken()
+  currentUser.value = { id: 'account-a' }
+  let serverAccount = 'account-a'
+  const items = Array.from({ length: 201 }, (_, index) => ({
+    ...localItem(), media: { ...book, sourceId: `isolation-${index}` },
+    userMedia: { ...localItem().userMedia, mediaKey: `google-books:book:isolation-${index}` },
+  }))
+  const raw = JSON.stringify({ version: 2, items })
+  const values = storage([['myfunlist_library', raw]])
+  const committed = []
+  const firstBatch = Promise.withResolvers()
+  const firstBody = Promise.withResolvers()
+  const response = (data) => ({ ok: true, status: 200, json: async () => ({ data }) })
+  globalThis.fetch = async (path, options) => {
+    if (path.endsWith('/csrf')) return response({ csrfToken: `token-${serverAccount}` })
+    if (path.endsWith('/logout')) {
+      serverAccount = null
+      return { ok: true, status: 204 }
+    }
+    if (path.endsWith('/login')) {
+      serverAccount = JSON.parse(options.body).email
+      return response({ user: { id: serverAccount } })
+    }
+    if (!path.endsWith('/import')) return response([])
+    assert.equal(options.headers['X-Account-Id'], serverAccount)
+    const count = JSON.parse(options.body).items.length
+    committed.push([serverAccount, count])
+    if (committed.length === 1) {
+      firstBatch.resolve(options.signal)
+      return { ok: true, status: 200, json: () => firstBody.promise }
+    }
+    return response({ summary: count === 200 ? { existing: count } : { imported: count } })
+  }
+  checkLegacyImport()
+  const offer = useLegacyImport()
+  const oldImport = offer.startImport()
+  const signal = await firstBatch.promise
+  await auth.logout()
+  await auth.login('account-b', 'password')
+  firstBody.resolve({ data: { summary: { imported: 200 } } })
+  await oldImport
+  assert.deepEqual(committed, [['account-a', 200]])
+  assert.equal(signal.aborted, true)
+  assert.equal(offer.importSummary.value, null)
+  assert.equal(offer.importError.value, '')
+  await auth.logout()
+  await auth.login('account-a', 'password')
+  assert.deepEqual(committed, [['account-a', 200]])
+  assert.match(offer.importError.value, /interrupted/i)
+  assert.equal(isImportCompleted('account-a', legacyCandidate()), false)
+  await offer.startImport()
+  assert.deepEqual(committed, [['account-a', 200], ['account-a', 200], ['account-a', 1]])
+  assert.equal(offer.importSummary.value.existing, 200)
+  assert.equal(offer.importSummary.value.imported, 1)
+  assert.equal(isImportCompleted('account-a', legacyCandidate()), true)
+  assert.equal(values.get('myfunlist_library'), raw)
+  await auth.logout()
+})
+
+test('session expiration during import stops before any further batch', { timeout: 5000 }, async () => {
+  const { useAuth } = await import('../src/composables/useAuth.js')
+  const auth = useAuth()
+  clearCsrfToken()
+  currentUser.value = { id: 'expired-import' }
+  const items = Array.from({ length: 401 }, (_, index) => ({
+    media: { ...book, sourceId: `expired-${index}` },
+    userMedia: { ...localItem().userMedia, mediaKey: `google-books:book:expired-${index}` },
+  }))
+  const raw = JSON.stringify({ version: 2, items })
+  const values = storage([['myfunlist_library', raw]])
+  let batches = 0
+  globalThis.fetch = async (path) => {
+    if (path.endsWith('/csrf')) return { ok: true, status: 200, json: async () => ({ data: { csrfToken: 'csrf' } }) }
+    if (path.endsWith('/login')) return { ok: true, status: 200, json: async () => ({ data: { user: { id: 'expired-import' } } }) }
+    if (path.endsWith('/logout')) return { ok: true, status: 204 }
+    if (path.endsWith('/import')) {
+      if (++batches === 1) return { ok: true, status: 200, json: async () => ({ data: { summary: { imported: 200 } } }) }
+      return { ok: false, status: 401, json: async () => ({ error: { code: 'unauthenticated' } }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ data: [] }) }
+  }
+  checkLegacyImport()
+  const offer = useLegacyImport()
+  await offer.startImport()
+  assert.equal(auth.currentUser.value, null)
+  assert.match(auth.authError.value, /session ended/)
+  assert.equal(batches, 2)
+  assert.equal(offer.importSummary.value, null)
+  await auth.login('member@example.test', 'password')
+  assert.match(offer.importError.value, /interrupted/i)
+  assert.equal(batches, 2)
+  assert.equal(values.get('myfunlist_library'), raw)
+  await auth.logout()
+})

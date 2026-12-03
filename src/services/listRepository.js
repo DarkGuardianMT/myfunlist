@@ -26,13 +26,13 @@ export async function getMembershipPage(after = null) {
 }
 
 export async function getLists() {
-  const lists = await request(base)
+  const lists = await request(base, { timeoutMs: 11000 })
   if (!Array.isArray(lists)) throw new Error('Invalid Lists response')
   return lists
 }
 
 export async function getList(id) {
-  const detail = await request(listPath(id))
+  const detail = await request(listPath(id), { timeoutMs: 11000 })
   if (!detail?.list || !Array.isArray(detail.items)) throw new Error('Invalid List response')
   return detail
 }

@@ -104,6 +104,10 @@ const {
 async function loadActiveLibrary() {
   if (!currentUser.value || isAuthLoading.value) return
   if (activeMediaType.value === 'book' && bookProvider.value === 'open-library') return
+  await retryLibrary()
+}
+
+async function retryLibrary() {
   try { await loadLibrary() } catch { /* De gedeelde foutstatus toont de oorzaak. */ }
 }
 
@@ -124,7 +128,7 @@ async function handleAddToLibrary(media) {
   }
   const mediaKey = getMediaKey(media)
 
-  if (!mediaKey || hasLibraryItem(media) || addingMediaKeys.value.has(mediaKey)) {
+  if (!isLibraryLoaded.value || libraryError.value || !mediaKey || hasLibraryItem(media) || addingMediaKeys.value.has(mediaKey)) {
     return
   }
 
@@ -310,7 +314,7 @@ function cardProps(media) {
 
       <p v-if="currentUser && libraryError" class="library-feedback library-feedback--error" role="alert">
         Your Library could not be loaded.
-        <button class="text-button" type="button" @click="loadLibrary()">Try again</button>
+        <button class="text-button" type="button" @click="retryLibrary">Try again</button>
       </p>
 
       <button v-if="activeSearch.status === 'error'" class="catalogue-retry" type="button" @click="handleSearch">Retry search</button>

@@ -64,11 +64,13 @@ final class AuthService
             throw new ApiException(401, 'invalid_credentials', 'Invalid email or password.');
         }
 
+        $version = (int) $user['session_version'];
         if ($this->passwords->needsRehash($user['password_hash'])) {
-            $this->users->updatePasswordHash($user['id'], $this->passwords->hash($password));
+            $this->users->rehashPassword($user['id'], $version, $user['password_hash'], $this->passwords->hash($password));
         }
 
-        return $this->users->findById($user['id']);
+        // Gebruik de versie van het gecontroleerde wachtwoord, nooit een later gelezen versie.
+        return ['user' => UserRepository::accountUser($user), 'sessionVersion' => $version];
     }
 
     public function findById(AuthenticatedUser $identity): ?array

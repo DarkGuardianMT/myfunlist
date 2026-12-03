@@ -1,4 +1,4 @@
-import { request } from './apiClient.js'
+import { ApiError, request } from './apiClient.js'
 import { readLegacyLibrary } from './legacyLibrary.js'
 
 const COMPLETED_PREFIX = 'myfunlist_import_completed_'
@@ -69,18 +69,22 @@ export function importChunks(items) {
   return chunks
 }
 
-export async function importLegacyItems(items, onProgress = () => {}) {
+export async function importLegacyItems(items, { accountId, isCurrent = () => true, signal } = {}) {
   const timestamp = new Date().toISOString()
   const chunks = importChunks(items.map((item) => toImportItem(item, timestamp)))
   const summary = { total: items.length, imported: 0, existing: 0, duplicate: 0, failed: 0, pending: items.length }
   for (const chunk of chunks) {
     try {
-      const result = await request('/api/v1/library/import', { method: 'POST', body: { items: chunk } })
+      if (!isCurrent()) throw new ApiError('Import interrupted.', 0, 'stale_request')
+      const result = await request('/api/v1/library/import', {
+        method: 'POST', body: { items: chunk }, isCurrent, signal,
+        headers: accountId === undefined ? undefined : { 'X-Account-Id': accountId },
+      })
+      if (!isCurrent()) throw new ApiError('Import interrupted.', 0, 'stale_request')
       for (const status of ['imported', 'existing', 'duplicate', 'failed']) {
         summary[status] += Number(result.summary?.[status] ?? 0)
       }
       summary.pending -= chunk.length
-      onProgress({ ...summary })
     } catch (error) {
       return { summary, error }
     }

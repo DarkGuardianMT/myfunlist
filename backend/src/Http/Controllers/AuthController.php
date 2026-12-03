@@ -28,16 +28,18 @@ final class AuthController
 
     public function register(): JsonResponse
     {
-        $user = $this->auth->register(JsonRequest::body());
-        $this->session->authenticate($user['id']);
+        $account = $this->auth->register(JsonRequest::body());
+        $user = $account['user'];
+        $this->session->authenticate($user['id'], $account['sessionVersion']);
 
         return JsonResponse::data(['user' => $user], 201, self::NO_STORE);
     }
 
     public function login(): JsonResponse
     {
-        $user = $this->auth->login(JsonRequest::body());
-        $this->session->authenticate($user['id']);
+        $account = $this->auth->login(JsonRequest::body());
+        $user = $account['user'];
+        $this->session->authenticate($user['id'], $account['sessionVersion']);
 
         return JsonResponse::data(['user' => $user], headers: self::NO_STORE);
     }

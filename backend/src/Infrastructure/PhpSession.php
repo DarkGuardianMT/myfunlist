@@ -76,7 +76,19 @@ final class PhpSession
         return is_string($id) && $id !== '' ? $id : null;
     }
 
-    public function authenticate(string $userId): void
+    public function userSessionVersion(): ?int
+    {
+        $this->start();
+        $version = $_SESSION['user_session_version'] ?? null;
+        return is_int($version) && $version > 0 ? $version : null;
+    }
+
+    public function clearAuthentication(): void
+    {
+        unset($_SESSION['user_id'], $_SESSION['user_session_version'], $_SESSION['csrf_token']);
+    }
+
+    public function authenticate(string $userId, int $version): void
     {
         $this->start();
         $_SESSION = [];
@@ -86,16 +98,18 @@ final class PhpSession
         }
 
         $_SESSION['user_id'] = $userId;
+        $_SESSION['user_session_version'] = $version;
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
 
-    public function renewAuthenticatedSession(): void
+    public function renewAuthenticatedSession(int $version): void
     {
         $this->start();
         if ($this->userId() === null || !session_regenerate_id(true)) {
             throw new RuntimeException('Session could not be renewed.');
         }
 
+        $_SESSION['user_session_version'] = $version;
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
 

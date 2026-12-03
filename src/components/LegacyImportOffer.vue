@@ -1,7 +1,7 @@
 <script setup>
 import { useLegacyImport } from '../composables/useLegacyImport.js'
 
-const { offerVisible, isImporting, importSummary, importError, dismissImport, startImport } = useLegacyImport()
+const { offerVisible, isImporting, canStartImport, importSummary, importError, dismissImport, startImport } = useLegacyImport()
 </script>
 
 <template>
@@ -9,7 +9,7 @@ const { offerVisible, isImporting, importSummary, importError, dismissImport, st
     <template v-if="offerVisible">
       <p>We found items saved in this browser. Import them into your account?</p>
       <div class="import-offer__actions">
-        <button type="button" :disabled="isImporting" @click="startImport">
+        <button type="button" :disabled="!canStartImport" @click="startImport">
           {{ isImporting ? 'Importing…' : 'Import' }}
         </button>
         <button type="button" class="text-button" :disabled="isImporting" @click="dismissImport">

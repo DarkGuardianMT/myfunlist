@@ -22,13 +22,17 @@ export function advanceAuthEpoch() {
   authEpoch++
 }
 
+export function getAuthEpoch() {
+  return authEpoch
+}
+
 export function clearCsrfToken() {
   csrfVersion++
   csrfToken = null
   csrfPromise = null
 }
 
-export async function refreshCsrfToken(timeoutMs = 0) {
+export async function refreshCsrfToken(timeoutMs = 11000) {
   if (!csrfPromise) {
     clearCsrfToken()
     const version = csrfVersion
@@ -47,24 +51,29 @@ export async function refreshCsrfToken(timeoutMs = 0) {
 
 export async function request(path, options = {}) {
   const { method = 'GET', body, handleUnauthorized = true, timeoutMs = 0, isCurrent, idempotencyKey,
-    headers: extraHeaders, credentials = 'same-origin', redirect, cache, rawBody } = options
+    headers: extraHeaders, credentials = 'same-origin', redirect, cache, rawBody, signal } = options
   const requestEpoch = authEpoch
+  const staleError = () => new ApiError('Request context changed.', 0, 'stale_request')
+  if (signal?.aborted) throw staleError()
   const headers = { Accept: 'application/json', ...extraHeaders }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey
   if (!['GET', 'HEAD'].includes(method)) {
-    headers['X-CSRF-Token'] = csrfToken || await refreshCsrfToken(timeoutMs)
+    headers['X-CSRF-Token'] = csrfToken || await refreshCsrfToken(timeoutMs || 11000)
   }
   if (requestEpoch !== authEpoch) {
     throw new ApiError('Account changed during request.', 0, 'stale_request')
   }
-  if (isCurrent && !isCurrent()) {
-    throw new ApiError('Request context changed.', 0, 'stale_request')
-  }
+  if (signal?.aborted || (isCurrent && !isCurrent())) throw staleError()
 
   const controller = timeoutMs > 0 ? new AbortController() : null
+  const fetchSignal = signal && controller ? AbortSignal.any([signal, controller.signal]) : (signal ?? controller?.signal)
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null
   const timeoutError = () => new ApiError('The request timed out. Please try again.', 0, 'request_timeout')
+  function checkCancellation() {
+    if (signal?.aborted) throw staleError()
+    if (controller?.signal.aborted) throw timeoutError()
+  }
   try {
     let response
     try {
@@ -75,24 +84,26 @@ export async function request(path, options = {}) {
         ...(redirect ? { redirect } : {}),
         ...(cache ? { cache } : {}),
         ...(rawBody !== undefined ? { body: rawBody } : body === undefined ? {} : { body: JSON.stringify(body) }),
-        ...(controller ? { signal: controller.signal } : {}),
+        ...(fetchSignal ? { signal: fetchSignal } : {}),
       })
     } catch {
-      if (controller?.signal.aborted) throw timeoutError()
+      checkCancellation()
       throw new ApiError('Could not connect to the server. Please try again.', 0, 'network_error')
     }
 
+    checkCancellation()
     if (response.status === 204) return null
     let payload
     try {
       payload = await response.json()
     } catch {
-      if (controller?.signal.aborted) throw timeoutError()
+      checkCancellation()
       if (response.status === 401 && handleUnauthorized && requestEpoch === authEpoch) {
         sessionExpired?.()
       }
       throw new ApiError('The server returned an unreadable response.', response.status, 'invalid_response')
     }
+    checkCancellation()
     if (!response.ok) {
       const error = payload?.error
       const apiError = new ApiError(

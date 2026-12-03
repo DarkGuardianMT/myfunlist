@@ -18,7 +18,7 @@ const { currentUser, isAuthLoading, authError } = useAuth()
 const { libraryItems, isLibraryLoaded, isLibraryLoading, libraryError, loadLibrary } = useLibrary()
 const {
   selectedList, selectedItems, isDetailLoaded, isDetailLoading, detailError,
-  loadList, updateCustomList, deleteCustomList, addToList, removeFromList,
+  loadList, cancelListDetail, libraryRemovalRevision, updateCustomList, deleteCustomList, addToList, removeFromList,
 } = useLists()
 const listId = computed(() => String(route.params.id))
 const editing = ref(false)
@@ -53,19 +53,33 @@ const hasTmdbMedia = computed(() => selectedItems.value.some((item) => item.medi
 const hasGames = computed(() => selectedItems.value.some((item) => item.media.mediaType === 'game'))
 useBrowsingReady('/lists', computed(() => !isDetailLoading.value && !isLibraryLoading.value))
 
-watch([() => currentUser.value?.id, isAuthLoading, listId], async () => {
+async function loadCurrentList() {
+  try { await loadList(listId.value, true) } catch { /* De detailfout toont de oorzaak. */ }
+}
+
+async function loadCurrentLibrary() {
+  try { await loadLibrary() } catch { /* De bibliotheekfout toont de oorzaak. */ }
+}
+
+watch([() => currentUser.value?.id, isAuthLoading, listId], (_context, _previous, onCleanup) => {
   feedback.value = ''
   selectedLibraryId.value = ''
   libraryFilter.value = ''
   editing.value = false
   addExpanded.value = false
   if (currentUser.value && !isAuthLoading.value) {
-    const accountId = currentUser.value.id
-    try { await loadList(listId.value, true) } catch { /* De detailfout toont de oorzaak. */ return }
-    if (currentUser.value?.id !== accountId) return
-    try { await loadLibrary() } catch { /* De bibliotheekfout toont de oorzaak. */ }
+    const id = listId.value
+    onCleanup(() => cancelListDetail(id))
+    void loadCurrentList()
+    void loadCurrentLibrary()
   }
 }, { immediate: true })
+
+watch(libraryRemovalRevision, () => {
+  if (currentUser.value && !isAuthLoading.value && !isDetailLoaded.value && !isDetailLoading.value) {
+    void loadCurrentList()
+  }
+})
 
 watch(() => selectedList.value?.id, () => {
   editTitle.value = selectedList.value?.title ?? ''
@@ -171,7 +185,7 @@ async function removeSelected(item) {
     </div>
     <div v-else-if="detailError" class="library-empty" role="alert">
       <p>{{ detailError }}</p>
-      <button type="button" class="text-button" @click="loadList(listId, true)">Try again</button>
+      <button type="button" class="text-button" @click="loadCurrentList">Try again</button>
     </div>
     <p v-else-if="isDetailLoading || !isDetailLoaded" class="library-empty" role="status">Loading this list…</p>
     <template v-else-if="selectedList">
@@ -214,7 +228,7 @@ async function removeSelected(item) {
         <summary>Add from Library</summary>
         <div v-if="libraryError" role="alert">
           <p class="list-error">Your Library could not be loaded. {{ libraryError }}</p>
-          <button type="button" class="text-button" @click="loadLibrary(true)">Try again</button>
+          <button type="button" class="text-button" @click="loadCurrentLibrary">Try again</button>
         </div>
         <p v-else-if="isLibraryLoading || !isLibraryLoaded" role="status">Loading your Library…</p>
         <div v-else-if="!libraryItems.length">
