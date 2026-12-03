@@ -64,11 +64,17 @@ function noStore(reply) {
 
 function verifiedPng(reply, expected, guest = false) {
   noStore(reply)
-  check(reply.png?.equals(expected) && reply.headers.get('content-type') === 'image/png'
-    && reply.headers.get('x-content-type-options') === 'nosniff'
-    && reply.headers.get('x-robots-tag') === 'noindex'
-    && reply.headers.get('cross-origin-resource-policy') === 'same-origin'
-    && (!guest || reply.headers.getSetCookie().length === 0), 'PNG bytes or response headers were incorrect.')
+  const values = name => (reply.headers.get(name) ?? '').toLowerCase().split(',').map(value => value.trim())
+  const checks = {
+    bytes: reply.png?.equals(expected) === true,
+    mime: reply.headers.get('content-type') === 'image/png',
+    noSniff: values('x-content-type-options').every(value => value === 'nosniff'),
+    noIndex: values('x-robots-tag').includes('noindex'),
+    sameOrigin: reply.headers.get('cross-origin-resource-policy') === 'same-origin',
+    anonymousSession: !guest || reply.headers.getSetCookie().length === 0,
+  }
+  const mismatches = Object.keys(checks).filter(key => !checks[key])
+  check(mismatches.length === 0, 'PNG verification failed for ' + mismatches.join(', ') + '.')
 }
 
 const guest = client()

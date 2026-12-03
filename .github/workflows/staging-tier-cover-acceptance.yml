@@ -3,7 +3,7 @@ name: Staging Tier List covers HTTPS acceptance
 on:
   push:
     branches: [ops/staging-tier-covers-20261203]
-    paths: ['.github/workflows/staging-tier-cover-acceptance.yml']
+    paths: ['.github/workflows/staging-tier-cover-acceptance.yml', 'scripts/operations/staging-tier-cover-acceptance.mjs']
 
 permissions:
   actions: read
