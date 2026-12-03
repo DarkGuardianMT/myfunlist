@@ -1,5 +1,15 @@
 # MyFunList project history
 
+## Automatic Tier List covers review — 3 December 2026
+
+Tier List preview cards display revision-bound covers generated from saved boards. Migration 011 adds bounded InnoDB storage with owner and share-token access. [Cover lifecycle and storage](TIER_LISTS_DESIGN.md#automatic-covers)
+
+## Community publication hotfix staging release — 1 December 2026
+
+PR #27 was approved at `2d9f0126ede71ea21dc9daf0621ecf53d4842641` and squash-merged as `131ee6bfe993a85e138b8abaf11c5472425f52f8`. The mandatory staging workflow passed for that commit, including HTTPS health and the configured Open Library check. The pinned staging check verified the deployed checkout, the migration ledger through 010, and UTC native PDO. [PR #27](https://github.com/DarkGuardianMT/myfunlist/pull/27) · [Staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46720774432)
+
+Authenticated staging HTTPS tests used the actual profile and list-sharing endpoints for every publication change. Private and Public profile saves, username and biography changes, legacy display-name updates, and all six directed list visibility transitions passed. Public and Unlisted link replacement revoked old tokens. Community reflected fresh eligibility and counts, while valid sharing links remained accessible after an owner made their profile Private. Ownership, CSRF, username uniqueness, no-store responses and public projections passed. Read-only SQL verified when publication dates were assigned, preserved or reset. Both synthetic accounts and their owned data were removed, and the temporary acceptance workflow was retired. [Staging HTTPS acceptance and cleanup](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46721620810)
+
 ## Community publication SQL hotfix review — 1 December 2026
 
 PR #26 deployed to staging at `afde8c6` after migration 010. Profile saves and both list-sharing settings endpoints returned HTTP 500 on MariaDB 11.8.9. The staging diagnostic isolated native error 1267 in `? = 'public'`, which compared `utf8mb4_general_ci` and `utf8mb4_unicode_ci`. The review uses one numeric publication flag derived from validated visibility in each write. Migration 010 and the database collation configuration are unchanged. [Deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46672657660) · [Staging diagnostic](https://github.com/DarkGuardianMT/myfunlist/actions/runs/46675181215)

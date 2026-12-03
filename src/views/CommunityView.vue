@@ -25,7 +25,9 @@ const loading = ref(true)
 let requestId = 0
 
 const items = computed(() => result.value?.items ?? [])
-const sources = computed(() => new Set(items.value.flatMap(item => item.artwork?.map(image => image.source) ?? [])))
+const sources = computed(() => new Set(items.value.flatMap(item => [
+  ...(item.artwork?.map(image => image.source) ?? []), ...(item.coverSources ?? []),
+])))
 const sorts = computed(() => communitySorts.filter(sort => sort.value !== 'relevance' || selection.value.q))
 const activeLabel = computed(() => tabs.value.find(tab => tab.key === selection.value.kind).label)
 const emptyMessage = computed(() => {

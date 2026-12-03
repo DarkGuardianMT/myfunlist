@@ -7,6 +7,7 @@ namespace MyFunList\Http\Middleware;
 use Closure;
 use MyFunList\Auth\CurrentUserProvider;
 use MyFunList\Http\JsonResponse;
+use MyFunList\Http\PngResponse;
 use MyFunList\Infrastructure\PhpSession;
 
 final class AuthMiddleware
@@ -31,7 +32,7 @@ final class AuthMiddleware
 
     public function requireUser(callable $next): Closure
     {
-        return function (...$arguments) use ($next): JsonResponse {
+        return function (...$arguments) use ($next): JsonResponse|PngResponse {
             $identity = $this->currentUsers->currentUser();
             if ($identity === null) {
                 return JsonResponse::error(401, 'unauthenticated', 'Authentication required.');

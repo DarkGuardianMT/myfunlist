@@ -21,6 +21,7 @@ use MyFunList\TierLists\TierListService;
 require dirname(__DIR__) . '/config/environment.php';
 require __DIR__ . '/support/database.php';
 require __DIR__ . '/support/open_library_pdo.php';
+require __DIR__ . '/support/tier_list_covers.php';
 
 $config = Config::database();
 assertSafeTestDatabase($config, $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV'));
@@ -77,6 +78,24 @@ if (($argv[1] ?? null) === '--race-save') {
     try {
         $board = $service->save(new AuthenticatedUser($userId), $id, static fn (): array => draft(1, title: $title));
         echo 'saved:', $board['title'];
+    } catch (ApiException $exception) {
+        echo $exception->errorCode;
+    }
+    exit;
+}
+
+if (($argv[1] ?? null) === '--race-cover') {
+    [$script, $mode, $userId, $id, $barrier, $side] = $argv;
+    awaitRelease($barrier, $side);
+    $user = new AuthenticatedUser($userId);
+    try {
+        if ($side === 'Left') {
+            $service->save($user, $id, static fn (): array => draft(1, title: 'Reordered'));
+            echo 'saved';
+        } else {
+            $service->saveCover($user, $id, 1, coverPng());
+            echo 'uploaded';
+        }
     } catch (ApiException $exception) {
         echo $exception->errorCode;
     }
@@ -149,6 +168,7 @@ $mediaIds = [];
 $processes = [];
 $barrier = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mfl-tier-list-race-' . $suffix;
 $prepareBarrier = $barrier . '-prepare';
+$coverBarrier = $barrier . '-cover';
 $raceSourceId = 'Preparation-' . $suffix;
 $badSourceId = 'Invalid-' . $suffix;
 $editionId = 'OL' . random_int(100000000, 999999999) . 'M';
@@ -227,6 +247,12 @@ try {
     $winner = $service->get($owner, $raceId);
     verify($outcomes === ['revision_conflict', 'saved:' . $winner['title']] && $winner['revision'] === 2,
         'Exactly one concurrent save may write the aggregate at the same revision.');
+    $coverRaceId = $service->create($owner, ['title' => 'Cover race'], null)['board']['id'];
+    [$saveResult, $uploadResult] = race('--race-cover', $owner->id, $coverRaceId, $coverBarrier);
+    $current = $service->get($owner, $coverRaceId);
+    verify($saveResult === 'saved' && in_array($uploadResult, ['uploaded', 'revision_conflict'], true)
+        && $current['revision'] === 2 && $current['coverId'] === null,
+        'An overlapping upload of the older ranking must not survive the newer save.');
     $baseChecks = $checks;
 
     $entry->execute([$other->id, $mediaIds[0]]);
@@ -372,7 +398,7 @@ try {
         fclose($pipes[2]);
         proc_close($proc);
     }
-    foreach ([$barrier, $prepareBarrier] as $root) {
+    foreach ([$barrier, $prepareBarrier, $coverBarrier] as $root) {
         foreach ([$root, $root . '-Left', $root . '-Right'] as $path) {
             if (is_file($path)) unlink($path);
         }

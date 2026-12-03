@@ -10,6 +10,7 @@ const rankedKey = /^[a-z][a-z0-9_-]{0,39}$(?![\s\S])/
 export const isBoardId = id => typeof id === 'string' && /^[1-9][0-9]{0,19}$(?![\s\S])/.test(id)
   && (id.length < 20 || id <= MAX_ID)
 export const isRevision = revision => Number.isInteger(revision) && revision >= 1 && revision <= 4294967295
+export const isTierListCoverId = id => typeof id === 'string' && id.length === 32 && /^[a-f0-9]{32}$/.test(id)
 export const isIdempotencyKey = key => typeof key === 'string' && /^[A-Za-z0-9_-]{1,128}$(?![\s\S])/.test(key)
 export const compareIds = (a, b) => a.length - b.length || (a > b ? 1 : a < b ? -1 : 0)
 const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -73,7 +74,9 @@ export function boardSummary(value) {
     || !utc(value.createdAt) || !utc(value.updatedAt) || !Array.isArray(value.allowedTypes)
     || (value.description !== null && typeof value.description !== 'string')) return null
   try {
-    return { id: value.id, revision: value.revision, ...boardSettings(value), createdAt: value.createdAt, updatedAt: value.updatedAt }
+    if (value.coverId != null && !isTierListCoverId(value.coverId)) return null
+    const cover = value.coverId === undefined ? {} : { coverId: value.coverId, coverSources: value.coverSources }
+    return { id: value.id, revision: value.revision, ...boardSettings(value), createdAt: value.createdAt, updatedAt: value.updatedAt, ...cover }
   } catch { return null }
 }
 

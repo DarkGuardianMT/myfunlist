@@ -27,7 +27,9 @@ const name = computed(() => profile.value?.displayName || profile.value?.usernam
 const tabName = computed(() => tabs.value.find(tab => tab.key === kind.value)?.label ?? 'Custom Lists')
 const items = computed(() => state.value === 'ready' ? result.value.items : [])
 const empty = computed(() => tabs.value.every(tab => result.value.counts[tab.key] === 0))
-const sources = computed(() => new Set(items.value.flatMap(item => item.artwork.map(image => image.source))))
+const sources = computed(() => new Set(items.value.flatMap(item => [
+  ...item.artwork.map(image => image.source), ...(item.coverSources ?? []),
+])))
 
 async function load({ focus = false } = {}) {
   const sequence = ++requestId

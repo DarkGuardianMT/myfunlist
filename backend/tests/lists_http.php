@@ -15,10 +15,13 @@ final class ListsHttpClient
     {
     }
 
-    public function request(string $method, string $path, ?array $body = null, ?string $token = null, ?string $shareToken = null): array
+    public function request(string $method, string $path, array|string|null $body = null, ?string $token = null,
+        ?string $shareToken = null, ?int $coverRevision = null, string $imageType = 'image/png'): array
     {
         $headers = ['Accept: application/json'];
-        if ($body !== null) {
+        if (is_string($body)) {
+            $headers[] = 'Content-Type: ' . $imageType;
+        } elseif ($body !== null) {
             $headers[] = 'Content-Type: application/json';
         }
         if ($token !== null) {
@@ -26,6 +29,9 @@ final class ListsHttpClient
         }
         if ($shareToken !== null) {
             $headers[] = 'X-List-Share-Token: ' . $shareToken;
+        }
+        if ($coverRevision !== null) {
+            $headers[] = 'X-Tier-List-Revision: ' . $coverRevision;
         }
         if ($this->cookies !== []) {
             $pairs = [];
@@ -37,7 +43,7 @@ final class ListsHttpClient
         $context = stream_context_create(['http' => [
             'method' => $method,
             'header' => implode("\r\n", $headers),
-            'content' => $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR),
+            'content' => is_array($body) ? json_encode($body, JSON_THROW_ON_ERROR) : ($body ?? ''),
             'ignore_errors' => true,
             'timeout' => 5,
         ]]);
@@ -62,7 +68,8 @@ final class ListsHttpClient
         return [
             'status' => $status,
             'body' => $response,
-            'json' => $response === '' ? null : json_decode($response, true, 512, JSON_THROW_ON_ERROR),
+            'json' => $response === '' || in_array('Content-Type: image/png', $http_response_header, true)
+                ? null : json_decode($response, true, 512, JSON_THROW_ON_ERROR),
             'headers' => $http_response_header,
         ];
     }
@@ -87,6 +94,7 @@ function token(ListsHttpClient $client): string
 require __DIR__ . '/support/database.php';
 require __DIR__ . '/support/public_profiles.php';
 require __DIR__ . '/support/community.php';
+require __DIR__ . '/support/tier_list_covers.php';
 $config = Config::database();
 assertSafeTestDatabase($config, $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV'));
 verifyLists($config['database'] === 'myfunlist_test'
@@ -366,7 +374,7 @@ try {
         $shared = $read($unlistedToken);
         $data = $shared['json']['data'] ?? [];
         $expectedKeys = $kind === 'lists' ? ['visibility', 'title', 'description', 'items']
-            : ['visibility', 'title', 'description', 'tiers', 'unranked'];
+            : ['visibility', 'title', 'description', 'coverId', 'tiers', 'unranked'];
         verifyLists($shared['status'] === 200 && array_keys($data) === $expectedKeys && $data['visibility'] === 'unlisted'
             && in_array('Cache-Control: private, no-store', $shared['headers'], true)
             && in_array('X-Robots-Tag: noindex', $shared['headers'], true)
@@ -536,7 +544,8 @@ try {
         && $b->request('GET', '/api/v1/profile')['json']['data']['user']['displayName'] === 'Private B',
         'Profile, Library status, and rating must persist across logout and login.');
 
-    echo "Custom Lists HTTP checks passed.\n";
+    checkTierListCovers($database, $a, $b, $anonymous, $aToken, token($b), $emails[0], $passwords[0], $suffix, $baseUrl);
+    echo "Lists and Tier List cover HTTP checks passed.\n";
 } finally {
     if ($emails !== []) {
         $placeholders = implode(', ', array_fill(0, count($emails), '?'));

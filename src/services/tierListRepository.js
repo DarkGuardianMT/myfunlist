@@ -1,5 +1,5 @@
 import { getMediaKey } from '../domain/mediaIdentity.js'
-import { boardSummary, catalogueCard, compareIds, decodeBoard, isBoardId, isIdempotencyKey, isRevision, mediaIdentity } from '../domain/tierLists.js'
+import { boardSummary, catalogueCard, compareIds, decodeBoard, isBoardId, isIdempotencyKey, isRevision, isTierListCoverId, mediaIdentity } from '../domain/tierLists.js'
 import { ApiError, request } from './apiClient.js'
 
 const root = '/api/v1/tier-lists'
@@ -44,6 +44,15 @@ export function tierListRepository(requestImpl = request) {
       if (!isRevision(body.revision)) throw new Error('Invalid board revision.')
       return board(path(id), { method: 'PUT', body, isCurrent }, id)
     },
+    async saveCover(id, revision, png, isCurrent) {
+      if (!isRevision(revision)) throw new Error('Invalid board revision.')
+      const result = await send(`${path(id)}/cover`, {
+        method: 'PUT', rawBody: png, isCurrent,
+        headers: { 'Content-Type': 'image/png', 'X-Tier-List-Revision': String(revision) },
+      })
+      if (!isTierListCoverId(result?.coverId)) throw invalid()
+      return result.coverId
+    },
     async remove(id, revision, isCurrent) {
       if (!isRevision(revision)) throw new Error('Invalid board revision.')
       if (await send(path(id), { method: 'DELETE', body: { revision }, isCurrent }) !== null) throw invalid()
@@ -58,3 +67,7 @@ export function tierListRepository(requestImpl = request) {
 }
 
 export const tierListApi = tierListRepository()
+
+export function ownerTierListCoverUrl(id, coverId) {
+  return isBoardId(id) && isTierListCoverId(coverId) ? `${path(id)}/cover/${coverId}` : null
+}

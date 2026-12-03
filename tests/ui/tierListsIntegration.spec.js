@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { test, expect, capture, checkLayout } from './fixtures.js'
 import { fullApp, pilotCatalogue } from './fullAppFixture.js'
 
@@ -115,6 +115,220 @@ test('normal shell leaves Tier Lists navigation and requests disabled', async ({
 
 test.describe('isolated Tier Lists integration', () => {
   test.skip(!enabled, 'Opt in to the browser-only Tier Lists integration flag.')
+
+  test('generates covers from confirmed saves, retries separately, and uses the cover on all preview cards', async ({ page, context, sandbox }, info) => {
+    const state = mockBoards(sandbox)
+    const board = state.boards.get(boardId)
+    const providerUrl = 'https://image.tmdb.org/t/p/w342/synthetic.jpg'
+    const customUrl = 'https://ui-fixtures.invalid/cover-custom.svg'
+    const blockedUrl = 'https://ui-fixtures.invalid/cover-unavailable.svg'
+    const solid = color => ({
+      headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120"><rect width="80" height="120" fill="${color}"/></svg>`,
+    })
+    sandbox.artwork[providerUrl] = solid('#10d556')
+    sandbox.artwork[providerUrl.replace('w342', 'w185')] = solid('#10d556')
+    sandbox.artwork[customUrl] = solid('#f00688')
+    sandbox.artwork[blockedUrl] = { ...solid('#083c67'), contentType: 'text/plain', body: 'Unavailable' }
+    const provider = { source: 'tmdb', mediaType: 'movie', sourceId: '44', title: 'Synthetic Film', artworkImage: providerUrl }
+    const custom = { source: 'custom', mediaType: 'book', sourceId: '57e31a84-5088-4fb4-b87d-20d811ddc45d',
+      title: 'Manual Novel', year: 2024, artworkImage: customUrl }
+    const failed = { ...provider, title: 'Failed Film', sourceId: '45', artworkImage: blockedUrl }
+    const missing = { ...provider, title: 'Missing Film', sourceId: '46', artworkImage: null }
+    board.tiers.forEach(tier => { tier.items = [] })
+    Object.assign(board.tiers[0], { name: 'Favourites', color: 'Teal', items: [provider, custom, failed, missing] })
+    Object.assign(board, { coverId: null, coverSources: [], unranked: [] })
+    state.catalogue.push(provider, failed, missing)
+    state.onSave = (_, next) => {
+      state.boards.set(boardId, { ...next, coverId: null })
+      return ok(state.boards.get(boardId))
+    }
+
+    const uploads = []
+    const path = root + '/' + boardId
+    const coverId = revision => revision.toString().repeat(32)
+    sandbox.apiResponses['PUT ' + path + '/cover'] = request => {
+      const { 'x-tier-list-revision': rawRevision, 'content-type': type, 'x-csrf-token': token } = request.headers()
+      expect(type).toBe('image/png')
+      expect(token).toBe('synthetic-complete-token')
+      const revision = Number(rawRevision)
+      const current = state.boards.get(boardId)
+      const png = request.postDataBuffer()
+      expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([960, 540])
+      expect(revision).toBe(current.revision)
+      uploads.push({ revision, png })
+      if (uploads.length === 1) return failure(503, 'service_unavailable')
+      current.coverId = coverId(revision)
+      current.coverSources = ['tmdb']
+      sandbox.apiResponses['GET ' + path + '/cover/' + current.coverId] = { contentType: 'image/png', body: png }
+      return ok({ coverId: current.coverId })
+    }
+
+    await context.addCookies([{ name: 'synthetic-cover-cookie', value: 'ignored', url: 'http://127.0.0.1:4179' }])
+    await page.addInitScript(() => {
+      const encode = HTMLCanvasElement.prototype.toBlob
+      let failed = false
+      HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+        if (!failed && this.width === 960 && this.height === 540) {
+          failed = true
+          return callback(null)
+        }
+        return encode.call(this, callback, ...args)
+      }
+    })
+    await page.goto('/tier-lists')
+    const card = page.getByRole('link', { name: 'Open After Hours' })
+    await expect(card).toContainText('4 items')
+    expect(uploads).toHaveLength(0)
+    await card.locator('.tier-board-art').click()
+    await expect(button(page, 'Retry cover')).toBeVisible()
+    expect(uploads).toHaveLength(0)
+    await button(page, 'Retry cover').click()
+    await expect.poll(() => uploads.length).toBe(1)
+    await expect(button(page, 'Retry cover')).toBeVisible()
+    await lane(page, 'Favourites').getByRole('button', { name: 'Move or remove Synthetic Film' }).click()
+    await page.getByLabel('Destination tier').selectOption('a')
+    await button(page, 'Move item').click()
+    await expect(page.locator('.tier-save-row')).toContainText('Unsaved changes')
+    expect(uploads.map(upload => upload.revision)).toEqual([1])
+    await theme(page, 'dark')
+    await button(page, 'Retry cover').click()
+    await expect.poll(() => uploads.length).toBe(2)
+    expect(uploads[1].png.equals(uploads[0].png)).toBe(true)
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    await expect.poll(() => uploads.map(upload => upload.revision)).toEqual([1, 1, 2])
+    expect(uploads[2].png.equals(uploads[0].png)).toBe(false)
+    const pixels = await page.evaluate(async data => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + data
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      context.drawImage(image, 0, 0)
+      return [[35, 40], [226, 68], [286, 68], [350, 78], [411, 78]].map(([x, y]) =>
+        [...context.getImageData(x, y, 1, 1).data].slice(0, 3))
+    }, uploads[0].png.toString('base64'))
+    expect(pixels).toEqual([[129, 201, 185], [16, 213, 86], [240, 6, 136], [53, 62, 75], [53, 62, 75]])
+    await writeFile(info.outputPath('compact-saved-cover.png'), uploads[2].png)
+
+    await page.getByRole('link', { name: /Back to Tier Lists/ }).click()
+    await expect(card.locator('.tier-list-cover')).toHaveJSProperty('naturalWidth', 960)
+    await checkLayout(page)
+    await capture(page, info, 'owner-cover-dark', card)
+    await theme(page, 'light')
+    await page.reload()
+    await expect(card.locator('.tier-list-cover')).toHaveJSProperty('naturalWidth', 960)
+    await checkLayout(page)
+    await capture(page, info, 'owner-cover-light', card)
+    expect(uploads).toHaveLength(3)
+
+    const owner = { username: 'synthetic_reader', displayName: 'Synthetic Reader' }
+    const shareToken = 'a'.repeat(64)
+    const cover = { ...owner, title: 'Cover verification board', description: 'A preview of the saved rankings.',
+      owner, shareToken, itemCount: 4, tierColors: [], artwork: [], coverId: coverId(2), coverSources: ['tmdb'] }
+    const collage = { ...cover, title: 'Custom List collage', shareToken: 'b'.repeat(64), artwork: [custom] }
+    sandbox.apiResponses['GET /api/v1/community'] = request => ok({
+      items: [new URL(request.url()).searchParams.get('kind') === 'tier-lists' ? cover : collage],
+      nextPage: null, tierListsEnabled: true,
+    })
+    sandbox.apiResponses['GET /api/v1/public-profiles/synthetic_reader'] = request => ok({
+      profile: { ...owner, biography: null, avatarUrl: null },
+      counts: { lists: 1, 'tier-lists': 1 },
+      items: [new URL(request.url()).searchParams.get('kind') === 'tier-lists' ? cover : collage],
+      nextCursor: null, tierListsEnabled: true,
+    })
+    sandbox.apiResponses['GET /api/v1/shared/tier-lists/cover/' + cover.coverId] = request => {
+      expect(request.headers()['x-list-share-token']).toBe(shareToken)
+      expect(request.headers().cookie).toBeUndefined()
+      return { contentType: 'image/png', body: uploads[2].png }
+    }
+    sandbox.apiResponses['GET /api/v1/shared/tier-lists'] = request => {
+      expect(request.headers()['x-list-share-token']).toBe(shareToken)
+      const { tiers, unranked } = state.boards.get(boardId)
+      return ok({ ...cover, tiers, unranked, visibility: 'public' })
+    }
+
+    await page.goto('/community')
+    await expect(page.getByRole('link', { name: /Custom List collage/ }).locator('.media-artwork')).toHaveCount(1)
+    await expect(page.locator('.tier-list-cover')).toHaveCount(0)
+    await page.getByRole('tab', { name: 'Tier Lists' }).click()
+    const sharedCard = page.getByRole('link', { name: /Cover verification board/ })
+    await expect(sharedCard.locator('.tier-list-cover')).toHaveJSProperty('naturalWidth', 960)
+    await expect(page.getByRole('link', { name: 'Synthetic Reader' })).toBeVisible()
+    await checkLayout(page)
+    await capture(page, info, 'community-cover-light', sharedCard)
+    await page.getByRole('link', { name: 'Synthetic Reader' }).click()
+    await page.getByRole('tab', { name: 'Tier Lists' }).click()
+    await expect(sharedCard.locator('.tier-list-cover')).toHaveJSProperty('naturalWidth', 960)
+    await theme(page, 'dark')
+    await checkLayout(page)
+    await capture(page, info, 'profile-cover-dark', sharedCard)
+    await sharedCard.locator('.tier-list-cover').click()
+    await expect(page).toHaveURL('/shared/tier-lists#' + shareToken)
+    await expect(lane(page, 'A')).toContainText('Synthetic Film')
+    expect(uploads).toHaveLength(3)
+  })
+
+  test('an encoded cover is discarded when the account changes before upload', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    const board = state.boards.get(boardId)
+    board.coverId = null
+    board.tiers.forEach(tier => { tier.items = [] })
+    board.unranked = []
+    await page.addInitScript(() => {
+      const encode = HTMLCanvasElement.prototype.toBlob
+      HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+        if (this.width === 960 && this.height === 540) {
+          window.releaseCover = () => new Promise(resolve => encode.call(this, png => {
+            callback(png)
+            resolve()
+          }, ...args))
+        } else encode.call(this, callback, ...args)
+      }
+    })
+    await page.goto('/tier-lists/' + boardId)
+    await expect.poll(() => page.evaluate(() => typeof window.releaseCover)).toBe('function')
+    state.missing.add(boardId)
+    await page.evaluate(async () => {
+      const { currentUser } = await import('/src/composables/authState.js')
+      currentUser.value = { ...currentUser.value, id: '98' }
+    })
+    await expect(page.getByText('This tier list is unavailable or was deleted.', { exact: true })).toBeVisible()
+    await page.evaluate(() => window.releaseCover())
+    expect(sandbox.apiCalls).not.toContain('PUT ' + root + '/' + boardId + '/cover')
+  })
+
+  test('renders compact empty and 100-item rankings with bounded overflow', async ({ page }) => {
+    await page.goto('/')
+    const result = await page.evaluate(async () => {
+      const { renderTierListCover } = await import('/src/services/tierListPng.js')
+      const original = CanvasRenderingContext2D.prototype.fillText
+      let drawn = []
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+        drawn.push(text)
+        return original.call(this, text, ...args)
+      }
+      const tiers = Array.from({ length: 12 }, (_, index) => ({ id: 'rank-' + index, name: 'Rank ' + index, color: 'Coral', items: [] }))
+      const empty = await renderTierListCover({ tiers: [tiers[0]], unranked: [] }, new AbortController().signal)
+      const emptyLabels = drawn
+      drawn = []
+      const movies = Array.from({ length: 100 }, (_, index) => ({ title: 'Title ' + index, artworkImage: null }))
+      tiers[0].items = movies.slice(0, 60)
+      tiers[10].items = movies.slice(60, 90)
+      const large = await renderTierListCover({ tiers, unranked: movies.slice(90) }, new AbortController().signal)
+      const sizes = await Promise.all([empty, large].map(async png => {
+        const view = new DataView(await png.arrayBuffer())
+        return [view.getUint32(16), view.getUint32(20)]
+      }))
+      return { sizes, emptyLabels, labels: drawn.filter(text => text !== 'TI'), tiles: drawn.filter(text => text === 'TI').length }
+    })
+    expect(result).toEqual({ sizes: [[960, 540], [960, 540]], emptyLabels: ['Rank 0'],
+      labels: ['Rank 0', '+50', 'Rank 1', 'Rank 2', 'Rank 3', 'Rank 4', 'Rank 10', '+20', '+6 more tiers · 10 unranked'], tiles: 20 })
+  })
 
   test.describe('PNG export', () => {
     test.use({ acceptDownloads: true })

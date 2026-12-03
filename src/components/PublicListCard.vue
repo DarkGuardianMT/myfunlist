@@ -1,6 +1,7 @@
 <script setup>
 import MediaArtwork from './MediaArtwork.vue'
 import MediaTypeIcon from './MediaTypeIcon.vue'
+import TierListCover from './TierListCover.vue'
 import '../../prototypes/tier-lists/tier-lists.css'
 
 defineProps({
@@ -14,15 +15,17 @@ defineProps({
   <li class="list-summary-card public-list-summary">
     <RouterLink class="public-list-card"
       :to="{ name: 'shared-list', params: { kind }, hash: '#' + item.shareToken }">
-      <div class="list-art" aria-hidden="true">
-        <MediaArtwork v-for="(image, index) in item.artwork" :key="index" :media="image" :linked="false" no-referrer />
-        <span v-if="!item.artwork.length" class="list-art__empty">
-          <MediaTypeIcon :type="kind === 'tier-lists' ? 'game' : 'book'" />No artwork
-        </span>
-        <div v-if="item.tierColors.length" class="public-list-tiers">
-          <span v-for="(color, index) in item.tierColors" :key="index" :data-color="color" />
+      <TierListCover :cover-id="kind === 'tier-lists' ? item.coverId : null" :share-token="item.shareToken">
+        <div class="list-art" aria-hidden="true">
+          <MediaArtwork v-for="(image, index) in item.artwork" :key="index" :media="image" :linked="false" no-referrer />
+          <span v-if="!item.artwork.length" class="list-art__empty">
+            <MediaTypeIcon :type="kind === 'tier-lists' ? 'game' : 'book'" />No artwork
+          </span>
+          <div v-if="item.tierColors.length" class="public-list-tiers">
+            <span v-for="(color, index) in item.tierColors" :key="index" :data-color="color" />
+          </div>
         </div>
-      </div>
+      </TierListCover>
       <div class="list-summary-card__body">
         <p class="list-meta">{{ kind === 'tier-lists' ? 'Tier List' : 'Custom List' }} · {{ item.itemCount }} {{ item.itemCount === 1 ? 'item' : 'items' }}</p>
         <component :is="heading" class="public-list-title">{{ item.title }}</component>
