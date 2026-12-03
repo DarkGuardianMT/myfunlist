@@ -36,8 +36,10 @@ function client() {
       cookie = /Max-Age=0/i.test(header) ? '' : header.split(';', 1)[0]
     }
     const type = response.headers.get('content-type')
-    const payload = response.status === 204 ? {} : type === 'image/png'
-      ? { png: Buffer.from(await response.arrayBuffer()) } : await response.json()
+    let payload = {}
+    if (type === 'image/png') payload = { png: Buffer.from(await response.arrayBuffer()) }
+    else if (type?.includes('application/json')) payload = await response.json()
+    else await response.body?.cancel()
     return { ...payload, status: response.status, headers: response.headers }
   }
   async function readCsrf() {
@@ -187,20 +189,30 @@ try {
   step = 'shared download rate budget and board deletion'
   const finalToken = await setVisibility('unlisted')
   let limited = false
-  for (let attempt = 0; attempt < 91; attempt++) {
-    const replies = await Promise.all([
-      owner.send(ownedCover(cover), [200, 429]),
-      ...Array.from({ length: 3 }, () => guest.send(sharedCover(cover), [200, 429], { token: finalToken })),
-    ])
-    for (const reply of replies) {
-      if (reply.status === 200) verifiedPng(reply, nextPng)
-      else {
-        noStore(reply)
-        check(reply.error?.code === 'rate_limited' && /^[1-9][0-9]*$/.test(reply.headers.get('retry-after') ?? ''),
-          'Cover throttling did not return the application retry response.')
-      }
+  let temporaryFailures = 0
+  const checkRateError = reply => {
+    noStore(reply)
+    check(reply.error?.code === 'rate_limited' && /^[1-9][0-9]*$/.test(reply.headers.get('retry-after') ?? ''),
+      'Cover throttling did not return the application retry response.')
+  }
+  // Eén aanvraag tegelijk vermijdt gelijktijdige belasting van de gedeelde PHP-workers.
+  for (let attempt = 0; attempt < 365; attempt++) {
+    const reply = await guest.send(sharedCover(cover), [200, 429, 503], { token: finalToken })
+    if (reply.status === 200) {
+      verifiedPng(reply, nextPng, true)
+    } else if (reply.status === 429) {
+      checkRateError(reply)
+      const signedIn = await owner.send(ownedCover(cover), [200, 429])
+      if (signedIn.status === 429) { checkRateError(signedIn); limited = true; break }
+      verifiedPng(signedIn, nextPng)
+    } else {
+      temporaryFailures++
+      const source = reply.error?.code === 'service_unavailable' ? 'application' : 'hosting layer'
+      console.log('Transient cover download HTTP 503 from ' + source + '.')
+      check(temporaryFailures <= 3, 'Staging returned repeated 503 responses during the paced rate check.')
+      await new Promise(resolve => setTimeout(resolve, 750))
     }
-    if (replies[0].status === 429 && replies.slice(1).some(reply => reply.status === 429)) { limited = true; break }
+    await new Promise(resolve => setTimeout(resolve, 120))
   }
   check(limited, 'The shared cover download budget did not exhaust on both routes.')
   await owner.send(path, 204, { method: 'DELETE', body: { revision: changed.revision } })
