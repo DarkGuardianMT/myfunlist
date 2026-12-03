@@ -82,12 +82,14 @@ jobs:
           set -euo pipefail
           ssh_config="$RUNNER_TEMP/staging-preflight/config"
           release_run="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          [[ "$release_run" =~ ^[0-9]+-[0-9]+$ ]]
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$release_run" =~ ^[0-9]+-[0-9]+$ ]]
+          [[ "$OPEN_LIBRARY_EXPECTED_ACCESS_MODE" =~ ^(public|tester-only|disabled)$ ]]
           incoming="/home/u403470553/myfunlist-incoming-$release_run"
           ssh -F "$ssh_config" staging "mkdir -m 700 -- '$incoming'"
-          rsync -rtz -e "ssh -F $ssh_config" dist scripts/deploy/verify-https.php "staging:$incoming/"
-          ssh -F "$ssh_config" staging bash -s -- "$GITHUB_SHA" "$OPEN_LIBRARY_EXPECTED_ACCESS_MODE" "$release_run" \
-            < scripts/deploy/staging-release.sh
+          rsync -rtz -e "ssh -F $ssh_config" dist scripts/deploy/verify-https.php \
+            scripts/deploy/staging-release.sh "staging:$incoming/"
+          ssh -F "$ssh_config" staging "chmod 600 -- '$incoming/staging-release.sh' &&
+            exec bash '$incoming/staging-release.sh' '$GITHUB_SHA' '$OPEN_LIBRARY_EXPECTED_ACCESS_MODE' '$release_run'"
 
       - name: Remove SSH credentials
         if: always()

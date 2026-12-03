@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +8,7 @@ import test from 'node:test'
 
 const releaseScript = fileURLToPath(new URL('../scripts/deploy/staging-release.sh', import.meta.url))
 const verifier = fileURLToPath(new URL('../scripts/deploy/verify-https.php', import.meta.url))
+const workflow = fileURLToPath(new URL('../.github/workflows/deploy-staging.yml', import.meta.url))
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
 
 function fixture(context, { migrationChange = false } = {}) {
@@ -113,6 +114,49 @@ fi`)
         FIXTURE_HOME: home, FIXTURE_CHECKOUT: checkout, FIXTURE_WEB: web, FAIL_ACTIVATION: fail },
     })
   }
+  function deployThroughWorkflow() {
+    const runner = join(home, 'runner')
+    renameSync(input, runner)
+    const runnerScripts = join(runner, 'scripts/deploy')
+    mkdirSync(runnerScripts, { recursive: true })
+    renameSync(join(runner, 'verify-https.php'), join(runnerScripts, 'verify-https.php'))
+    // Alleen de locaties veranderen. Het echte Bash-ingangspunt en de uitrol blijven intact.
+    const script = readFileSync(releaseScript, 'utf8')
+      .replace('home=/home/u403470553', 'home="$FIXTURE_HOME"')
+      .replace('checkout=$home/myfunlist-stage', 'checkout=$home/checkout')
+      .replace(/^  web=.*$/m, '  web=$home/web')
+      .replace(/^  origin=.*$/m, '  origin=https://fixture.invalid')
+    writeFileSync(join(runnerScripts, 'staging-release.sh'), script)
+    shellProgram('ssh', `
+[[ "$1" == -F && "$2" == "$RUNNER_TEMP/staging-preflight/config" && "$3" == staging ]]
+shift 3
+command="$*"
+exec bash -c "\${command//"$REMOTE_INPUT"/"$FIXTURE_INPUT"}"`)
+    shellProgram('rsync', `
+[[ "$1" == -rtz && "$2" == -e && "$3" == "ssh -F $RUNNER_TEMP/staging-preflight/config" ]]
+shift 3
+[[ "\${!#}" == "staging:$REMOTE_INPUT/" ]]
+cp -R -- "\${@:1:$#-1}" "$FIXTURE_INPUT/"`)
+    shellProgram('flock', `
+[[ "$(stat -c %a "$FIXTURE_INPUT")" == 700 ]]
+[[ "$(stat -c %a "$FIXTURE_INPUT/staging-release.sh")" == 600 ]]
+exec /usr/bin/flock "$@"`)
+    const step = readFileSync(workflow, 'utf8').replaceAll('\r\n', '\n').match(
+      /^ {6}- name: Prepare and activate the verified release\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/m,
+    )
+    assert.ok(step, 'missing staging activation step')
+    return spawnSync('bash', ['-c', step[1].replace(/^ {10}/gm, '')], {
+      cwd: runner,
+      encoding: 'utf8',
+      timeout: 20000,
+      env: {
+        ...process.env, PATH: `${executables}:${process.env.PATH}`, RUNNER_TEMP: runner,
+        GITHUB_SHA: release, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', OPEN_LIBRARY_EXPECTED_ACCESS_MODE: 'public',
+        REMOTE_INPUT: '/home/u403470553/myfunlist-incoming-1-1', FIXTURE_INPUT: input,
+        FIXTURE_HOME: home, FIXTURE_CHECKOUT: checkout, FIXTURE_WEB: web, FAIL_ACTIVATION: 'no',
+      },
+    })
+  }
   function verifyPrivateAndPublicFiles() {
     assert.equal(read('checkout/backend/.env'), 'PRIVATE_FIXTURE')
     assert.equal(read('checkout/backend/var/session'), 'persistent session')
@@ -120,8 +164,20 @@ fi`)
     assert.equal(read('web/.htaccess'), 'original rules')
     assert.equal(read('web/assets/main-12345678.js'), 'old asset')
   }
-  return { home, put, read, git, previous, release, deploy, verifyPrivateAndPublicFiles }
+  return { home, put, read, git, previous, release, deploy, deployThroughWorkflow, verifyPrivateAndPublicFiles }
 }
+
+test('the Actions activation step runs the uploaded release script in the private incoming directory', linuxOnly, context => {
+  const f = fixture(context)
+  const result = f.deployThroughWorkflow()
+  assert.ifError(result.error)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.release)
+  assert.equal(f.read('myfunlist-previous-release/run'), '1-1\n')
+  assert.equal(f.read('myfunlist-previous-release/previous'), `${f.previous}\n`)
+  assert.ok(!existsSync(join(f.home, 'myfunlist-incoming-1-1')))
+  f.verifyPrivateAndPublicFiles()
+})
 
 test('staging activates a candidate and retains the prior release, bridge, private files and hashed assets', linuxOnly, context => {
   const f = fixture(context)

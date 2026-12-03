@@ -1,5 +1,9 @@
 # MyFunList project history
 
+## Staging deployment invocation hotfix — 3 December 2026
+
+The hotfix runs the uploaded release script by filename so Bash supplies `BASH_SOURCE[0]` to the existing entry point. The script runs from the private incoming directory with mode 600. A synthetic regression executes the actual Actions activation step through upload and SSH stand-ins, then checks the activated commit, retained release and incoming-directory cleanup. Live automated activation awaits an approved merge. [First rollout and manual recovery](#ci-and-deployment-reliability-staging-release--3-december-2026)
+
 ## CI and deployment reliability staging release — 3 December 2026
 
 The owner approved PR #30 at `74538ec07c91e74fff00cc462794396cd8115db5` against main `b2c2c2aa3cdcb7af8f83544277484d712cd0ed78`. PR verification passed frontend and guarded database checks. Preflight confirmed the existing SSH host pin, storage, private configuration, application files and recovery prerequisites. The target matched the independently verified PR #29 backup identity. Its identity record was copied to the private deployment path with staging-account ownership and mode 600. Native and PDO checks agreed, and schema readiness and the migration ledger passed through 012. This release required no migration. [PR #30](https://github.com/DarkGuardianMT/myfunlist/pull/30) · [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47200724516) · [PR #29 staging release](#account-and-library-reliability-staging-release--3-december-2026)
