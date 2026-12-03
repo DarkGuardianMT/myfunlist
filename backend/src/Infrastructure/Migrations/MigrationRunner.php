@@ -106,7 +106,7 @@ SQL);
         return $files;
     }
 
-    private function appliedVersions(): array
+    public function appliedVersions(): array
     {
         $tableExists = $this->connection->query(<<<'SQL'
 SELECT COUNT(*) FROM information_schema.tables

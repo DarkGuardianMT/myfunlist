@@ -7,6 +7,7 @@ use MyFunList\Domain\MediaRules;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\MediaRepository;
 use MyFunList\Infrastructure\Migrations\MigrationRunner;
+use MyFunList\Infrastructure\Migrations\SchemaReadiness;
 
 require dirname(__DIR__) . '/config/environment.php';
 
@@ -202,6 +203,23 @@ verify((int) $connection->query("SELECT COUNT(*) FROM lists WHERE visibility <> 
 $coverVersions = [...$communityVersions, '011_add_tier_list_covers'];
 verify(migrateFixtureThrough($connection, $config['database'], $coverVersions) === array_fill_keys($communityVersions, 'already applied')
     + ['011_add_tier_list_covers' => 'applied'], 'Migration 011 must upgrade a 010 database.');
+$requirements = require dirname(__DIR__) . '/database/readiness.php';
+$verifyReadiness = static fn () => SchemaReadiness::verify(
+    $connection,
+    $config['database'],
+    dirname(__DIR__) . '/database/migrations',
+    $requirements,
+);
+$expectUnready = static function (string $message) use ($verifyReadiness): void {
+    try {
+        $verifyReadiness();
+    } catch (RuntimeException $error) {
+        verify(str_contains($error->getMessage(), $message), 'Schema readiness returned the wrong diagnostic.');
+        return;
+    }
+    throw new RuntimeException('An incompatible schema was accepted.');
+};
+$expectUnready('Pending migrations: 012_add_user_session_version');
 $placement->execute([$previousBoard]);
 verify((int) $placement->fetch()['revision'] === 2
     && (int) $connection->query('SELECT COUNT(*) FROM tier_list_covers')->fetchColumn() === 0,
@@ -211,6 +229,20 @@ verify($runner->migrate() === array_fill_keys($coverVersions, 'already applied')
 verify((int) $connection->query('SELECT MIN(session_version) FROM users')->fetchColumn() === 1
     && (int) $connection->query('SELECT MAX(session_version) FROM users')->fetchColumn() === 1,
     'Migration 012 must initialize existing accounts to version 1.');
+$verifyReadiness();
+$connection->exec("INSERT INTO schema_migrations (version) VALUES ('999_fixture_unknown')");
+try {
+    $expectUnready('contains versions this release does not recognize');
+} finally {
+    $connection->exec("DELETE FROM schema_migrations WHERE version = '999_fixture_unknown'");
+}
+$connection->exec('ALTER TABLE users ALTER COLUMN session_version SET DEFAULT 2');
+try {
+    $expectUnready('users.session_version (definition)');
+} finally {
+    $connection->exec('ALTER TABLE users ALTER COLUMN session_version SET DEFAULT 1');
+}
+$verifyReadiness();
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$privateUser]);
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$previousUser]);
 $connection->prepare('DELETE FROM media WHERE id = ?')->execute([$previousMedia]);

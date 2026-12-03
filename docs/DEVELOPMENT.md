@@ -127,6 +127,30 @@ Close that terminal before starting development servers so the test environment 
 The suite checks database safety, discovery, API foundation, schema, rate limits, authentication/Profile,
 Library, legacy import, and Custom Lists. HTTP tests use fake provider details.
 
+The PR workflow uses a fresh MariaDB 11.8.9 service with a dedicated fixture user and a runner-mapped loopback port. The application connection sets `utf8mb4_unicode_ci`, native PDO prepares and UTC explicitly. Run `php backend/tests/database_standard.php` with the guarded variables before parity testing locally. The schema suite covers fresh schema creation, incremental migrations and release readiness. The PR workflow uses only synthetic credentials.
+
+Check installed and running versions separately. `mariadb --version` or `mysql --version` reports the client. A read-only `SELECT VERSION()` on the intended local connection reports the server that actually answered. The review workstation had an installed XAMPP client and server binary at MariaDB 10.4.32. The loopback server did not respond at the time of inspection.
+
+For staging parity, leave any persistent local installation and its data alone. Start a disposable container on a different loopback port, wait until healthy, and run tests in a dedicated shell. Use only a newly created container without persistent volumes.
+
+```powershell
+docker run -d --rm --name myfunlist-parity -p 127.0.0.1:33389:3306 -e MARIADB_RANDOM_ROOT_PASSWORD=1 -e MARIADB_DATABASE=myfunlist_test -e MARIADB_USER=myfunlist_test -e MARIADB_PASSWORD=disposable-fixture mariadb:11.8.9
+docker exec myfunlist-parity healthcheck.sh --connect --innodb_initialized
+if ($LASTEXITCODE -ne 0) { throw 'Wait for the disposable database to become healthy.' }
+$env:APP_ENV = 'testing'
+$env:DB_HOST = '127.0.0.1'
+$env:DB_PORT = '33389'
+$env:DB_DATABASE = 'myfunlist_test'
+$env:DB_USERNAME = 'myfunlist_test'
+$env:DB_PASSWORD = 'disposable-fixture'
+php backend/tests/database_standard.php
+if ($LASTEXITCODE -ne 0) { throw 'The target does not meet the database testing standard.' }
+composer --working-dir=backend test
+docker stop myfunlist-parity
+```
+
+Use the database job on the review PR when local parity is unnecessary. Documentation and other low-risk PRs avoid that job. Plan any persistent server upgrade separately with a private backup, verified isolated restore and explicit cutover approval.
+
 ## API conventions
 
 The JSON API is versioned under `/api/v1`. Successful responses use a `data` envelope, except 204 responses;

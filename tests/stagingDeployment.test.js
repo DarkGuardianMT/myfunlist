@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+
+const releaseScript = fileURLToPath(new URL('../scripts/deploy/staging-release.sh', import.meta.url))
+const verifier = fileURLToPath(new URL('../scripts/deploy/verify-https.php', import.meta.url))
+const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
+
+function fixture(context, { migrationChange = false } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'myfunlist-deploy-'))
+  context.after(() => rmSync(home, { recursive: true, force: true }))
+  const checkout = join(home, 'checkout')
+  const web = join(home, 'web')
+  const input = join(home, 'myfunlist-incoming-1-1')
+  const executables = join(home, 'bin')
+  for (const dir of ['checkout/backend/bin', 'checkout/backend/database/migrations', 'web/api', 'web/assets',
+    'myfunlist-incoming-1-1/dist/assets', 'bin']) mkdirSync(join(home, dir), { recursive: true })
+  const put = (path, value) => writeFileSync(join(home, path), value)
+  const read = path => readFileSync(join(home, path), 'utf8')
+  const git = (...args) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trim()
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 'Synthetic fixture')
+  git('config', 'user.email', 'fixture@example.test')
+  put('checkout/backend/code.php', '<?php // previous code')
+  put('checkout/backend/bin/verify-schema.php', '<?php exit(0);')
+  put('checkout/backend/database/migrations/001_fixture.php', '<?php return ["fixture"];')
+  git('add', 'backend')
+  git('commit', '-qm', 'previous')
+  const previous = git('rev-parse', 'HEAD')
+  put('checkout/backend/code.php', '<?php // candidate code')
+  if (migrationChange) {
+    put('checkout/backend/database/migrations/002_fixture.php', '<?php return ["new fixture"];')
+    git('add', 'backend/database/migrations')
+  }
+  git('commit', '-qam', 'candidate')
+  const release = git('rev-parse', 'HEAD')
+  git('clone', '-q', '--bare', '.', join(home, 'origin'))
+  git('remote', 'add', 'origin', join(home, 'origin'))
+  git('reset', '--hard', previous)
+
+  mkdirSync(join(checkout, 'backend/vendor'))
+  mkdirSync(join(checkout, 'backend/var'))
+  put('checkout/backend/.env', 'PRIVATE_FIXTURE')
+  put('checkout/backend/var/session', 'persistent session')
+  put('checkout/backend/vendor/version', 'old dependencies')
+  writeFileSync(join(home, 'myfunlist-staging-database.identity'), 'synthetic identity', { mode: 0o600 })
+  put('web/api/index.php', 'existing bridge')
+  put('web/.htaccess', 'original rules')
+  put('web/index.html', 'old application')
+  put('web/assets/main-12345678.js', 'old asset')
+  put('myfunlist-incoming-1-1/dist/assets/main-87654321.js', 'new asset')
+  put('myfunlist-incoming-1-1/dist/index.html', `<meta name="myfunlist-release" content="${release}">`)
+  copyFileSync(verifier, join(input, 'verify-https.php'))
+  function shellProgram(name, body) {
+    writeFileSync(join(executables, name), `#!/bin/bash\nset -eu\n${body}\n`, { mode: 0o700 })
+  }
+  shellProgram('sleep', 'exit 0')
+  shellProgram('composer', `
+if [[ "$2" == install ]]; then
+  working=$(printf '%s' "$1" | cut -d= -f2-)
+  mkdir "$working/vendor"
+  printf 'new dependencies' > "$working/vendor/version"
+fi`)
+  shellProgram('curl', `
+out= private=no target=
+while (( $# )); do
+  case "$1" in
+    --output) out=$2; shift ;;
+    --header) [[ "$2" != @* ]] || private=yes; shift ;;
+    --connect-timeout|--max-time|--write-out) shift ;;
+    https:*) target=$1 ;;
+  esac
+  shift
+done
+if [[ "$private" == no ]] && grep -q 'staged activation' "$FIXTURE_WEB/.htaccess"; then
+  printf 503
+elif [[ "$target" == */auth/me ]]; then
+  printf 401
+elif [[ "$target" == */api/v1/health ]]; then
+  stamp="$FIXTURE_CHECKOUT/backend/.release"
+  if [[ -f "$stamp" ]]; then
+    value=$(cat "$stamp")
+    if [[ "$FAIL_ACTIVATION" == backend ]]; then value=wrong; fi
+    printf '{"data":{"status":"ok","release":"%s"}}' "$value" > "$out"
+  else
+    printf '{"data":{"status":"ok"}}' > "$out"
+  fi
+  printf 200
+elif [[ "$target" == */pilot/open-library/search ]]; then
+  printf '{"error":{"code":"validation_error"}}' > "$out"
+  printf 422
+else
+  if [[ "$FAIL_ACTIVATION" == frontend && -f "$FIXTURE_CHECKOUT/backend/.release" ]]; then
+    printf 'stale frontend' > "$out"
+  else
+    cp "$FIXTURE_WEB/index.html" "$out"
+  fi
+  printf 200
+fi`)
+  function deploy(candidate, fail = 'no') {
+    return spawnSync('bash', ['-c', `
+      source "$RELEASE_SCRIPT"
+      home="$FIXTURE_HOME" checkout="$FIXTURE_CHECKOUT" web="$FIXTURE_WEB" origin=https://fixture.invalid
+      deploy "$1" public 1-1
+    `, 'fixture', candidate], {
+      encoding: 'utf8',
+      timeout: 20000,
+      env: { ...process.env, PATH: `${executables}:${process.env.PATH}`, RELEASE_SCRIPT: releaseScript,
+        FIXTURE_HOME: home, FIXTURE_CHECKOUT: checkout, FIXTURE_WEB: web, FAIL_ACTIVATION: fail },
+    })
+  }
+  function verifyPrivateAndPublicFiles() {
+    assert.equal(read('checkout/backend/.env'), 'PRIVATE_FIXTURE')
+    assert.equal(read('checkout/backend/var/session'), 'persistent session')
+    assert.equal(read('web/api/index.php'), 'existing bridge')
+    assert.equal(read('web/.htaccess'), 'original rules')
+    assert.equal(read('web/assets/main-12345678.js'), 'old asset')
+  }
+  return { home, put, read, git, previous, release, deploy, verifyPrivateAndPublicFiles }
+}
+
+test('staging activates a candidate and retains the prior release, bridge, private files and hashed assets', linuxOnly, context => {
+  const f = fixture(context)
+  const result = f.deploy(f.release)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.release)
+  assert.equal(f.read('checkout/backend/vendor/version'), 'new dependencies')
+  assert.equal(f.read('web/assets/main-87654321.js'), 'new asset')
+  assert.match(f.read('web/index.html'), new RegExp(f.release))
+  assert.equal(f.read('myfunlist-previous-release/index.previous'), 'old application')
+  assert.equal(f.read('myfunlist-previous-release/vendor.previous/version'), 'old dependencies')
+  f.verifyPrivateAndPublicFiles()
+})
+
+test('obsolete staging candidates are rejected before writes to the live application', linuxOnly, context => {
+  const f = fixture(context)
+  const result = f.deploy(f.previous)
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /no longer origin\/main/)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
+  assert.equal(f.read('web/index.html'), 'old application')
+  assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active')))
+  f.verifyPrivateAndPublicFiles()
+})
+
+for (const component of ['frontend', 'backend']) {
+  test(`a mismatched ${component} identity restores compatible application files under maintenance`, linuxOnly, context => {
+    const f = fixture(context)
+    const result = f.deploy(f.release, component)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, new RegExp(`${component} release identity`))
+    assert.match(result.stdout, /Previous application files were restored and verified/)
+    assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
+    assert.ok(!existsSync(join(f.home, 'checkout/backend/.release')))
+    assert.equal(f.read('web/index.html'), 'old application')
+    assert.equal(f.read('checkout/backend/vendor/version'), 'old dependencies')
+    f.verifyPrivateAndPublicFiles()
+  })
+}
+
+test('a failure after a migration change keeps maintenance and the previous application files for review', linuxOnly, context => {
+  const f = fixture(context, { migrationChange: true })
+  const result = f.deploy(f.release, 'backend')
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Migration requirements changed/)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.release)
+  assert.equal(f.read('myfunlist-deployment-active/vendor.previous/version'), 'old dependencies')
+  assert.match(f.read('web/.htaccess'), /staged activation/)
+})
