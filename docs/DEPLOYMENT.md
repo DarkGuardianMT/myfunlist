@@ -16,6 +16,8 @@ The Hostinger checkout and web root must remain on the same filesystem under the
 
 This is a maintenance-gated cutover on shared hosting. Apache/LiteSpeed rule propagation, PHP worker and OPcache behavior, in-flight requests and caches remain hosting dependencies. Validate those conditions on the first approved rollout and coordinate a worker refresh if old PHP code remains visible. The current bundle layout is `index.html` and flat, content-hashed `assets/`. Introducing other deployable public files requires an explicit handling decision.
 
+The first rollout for PR #30 exposed a remote invocation failure before maintenance. The workflow uploaded the reviewed build, then `bash -s` left `BASH_SOURCE[0]` unset under `set -u`. Running the exact reviewed script by filename from a private directory completed the cutover with the existing upload. The invocation hotfix uploads the script with the bundle to the mode-700 incoming directory, sets the script to mode 600 and runs it by filename over pinned SSH. The regression test executes the activation step with synthetic transfer and server fixtures. Confirm the first successful automated activation on staging after an approved merge. On Hostinger, Composer used the PHP ZIP fallback because `proc_open` was disabled. Direct access to effective web-worker OPcache settings was limited. [First rollout record](PROJECT_HISTORY.md#ci-and-deployment-reliability-staging-release--3-december-2026)
+
 Deployment verification distinguishes four outcomes:
 
 - **Availability** uses `/api/v1/health` and the public index. The endpoint remains a connectivity check.
