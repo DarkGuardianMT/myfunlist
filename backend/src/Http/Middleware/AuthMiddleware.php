@@ -34,7 +34,8 @@ final class AuthMiddleware
     {
         return function (...$arguments) use ($next): JsonResponse|PngResponse {
             $identity = $this->currentUsers->currentUser();
-            if ($identity === null) {
+            $expectedAccount = $_SERVER['HTTP_X_ACCOUNT_ID'] ?? null;
+            if ($identity === null || ($expectedAccount !== null && $expectedAccount !== $identity->id)) {
                 return JsonResponse::error(401, 'unauthenticated', 'Authentication required.');
             }
 

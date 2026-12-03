@@ -54,7 +54,7 @@ final class ProfileService
         }
     }
 
-    public function changePassword(AuthenticatedUser $identity, array $input): void
+    public function changePassword(AuthenticatedUser $identity, array $input): int
     {
         if (array_diff(array_keys($input), ['currentPassword', 'newPassword']) !== []) {
             throw new ApiException(422, 'validation_error', 'Check the supplied fields.', [
@@ -74,7 +74,8 @@ final class ProfileService
             throw new ApiException(422, 'validation_error', 'Check the supplied fields.', $fields);
         }
 
-        $hash = $this->users->passwordHashForId($identity->id);
+        $version = $identity->sessionVersion;
+        $hash = $version === null ? null : $this->users->passwordHashForSession($identity->id, $version);
         if ($hash === null) {
             throw new ApiException(401, 'unauthenticated', 'Authentication required.');
         }
@@ -84,6 +85,9 @@ final class ProfileService
             ]);
         }
 
-        $this->users->updatePasswordHash($identity->id, $this->passwords->hash($new));
+        if (!$this->users->replacePassword($identity->id, $version, $this->passwords->hash($new))) {
+            throw new ApiException(401, 'unauthenticated', 'Authentication required.');
+        }
+        return $version + 1;
     }
 }

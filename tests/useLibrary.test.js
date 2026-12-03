@@ -53,16 +53,38 @@ test('a late User A response cannot overwrite User B', async () => {
   globalThis.fetch = async () => new Promise((resolve) => { finishA = resolve })
   const library = useLibrary()
   const pendingA = library.loadLibrary()
+  const staleA = assert.rejects(pendingA, { code: 'stale_request' })
   currentUser.value = null
   resetLibrary()
   currentUser.value = { id: 'B' }
   globalThis.fetch = async () => json([makeItem('User B game', '2')])
   await library.loadLibrary()
   finishA(json([makeItem('User A game', '1')]))
-  await pendingA
+  await staleA
   assert.equal(library.libraryItems.value[0].media.title, 'User B game')
   currentUser.value = null
   resetLibrary()
+})
+
+test('a stalled Library load times out and an explicit retry can load saved items', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  currentUser.value = { id: 'timeout-load' }
+  const library = useLibrary()
+  globalThis.fetch = async (_path, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+  })
+  const pending = library.loadLibrary()
+  assert.equal(library.isLibraryLoading.value, true)
+  context.mock.timers.tick(11000)
+  await assert.rejects(pending, { code: 'request_timeout' })
+  assert.equal(library.isLibraryLoading.value, false)
+  assert.equal(library.isLibraryLoaded.value, false)
+  assert.match(library.libraryError.value, /timed out/)
+  assert.equal(currentUser.value.id, 'timeout-load')
+  globalThis.fetch = async () => json([makeItem('Saved after retry', '8')])
+  await library.loadLibrary()
+  assert.equal(library.libraryItems.value[0].media.title, 'Saved after retry')
+  currentUser.value = null
 })
 
 test('a failed load is not an empty Library and can be retried', async () => {

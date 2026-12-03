@@ -27,6 +27,7 @@ test('startup accepts anonymous 401 and authenticated account', async () => {
   account = { id: '1', email: 'one@example.com' }
   await auth.refreshCurrentUser()
   assert.equal(auth.currentUser.value.email, account.email)
+  await useLibrary().loadLibrary()
   assert.equal(useLibrary().isLibraryLoaded.value, true)
 })
 
@@ -56,8 +57,9 @@ test('register/login errors stay on form; successful auth rotates CSRF and logou
   assert.equal(auth.currentUser.value.id, '2')
   await useLists().loadLists()
   assert.equal(useLists().lists.value.length, 1)
-  assert.ok(calls.filter((call) => call.path.endsWith('/csrf')).length >= 2)
   await auth.logout()
+  assert.notEqual(calls.find((call) => call.path.endsWith('/register')).options.headers['X-CSRF-Token'],
+    calls.find((call) => call.path.endsWith('/logout')).options.headers['X-CSRF-Token'])
   assert.equal(auth.currentUser.value, null)
   assert.deepEqual(useLibrary().libraryItems.value, [])
   assert.deepEqual(useLists().lists.value, [])
@@ -88,6 +90,7 @@ test('unexpected mutation 401 clears a loaded account without retrying', async (
   const auth = useAuth()
   const library = useLibrary()
   await auth.login('seven@example.com', 'long-password')
+  await library.loadLibrary()
   assert.equal(library.libraryItems.value.length, 1)
   await assert.rejects(library.updateLibraryRating('rawg:game:77', 8), { status: 401 })
   assert.equal(auth.currentUser.value, null)
@@ -96,16 +99,57 @@ test('unexpected mutation 401 clears a loaded account without retrying', async (
   assert.equal(unauthorizedCalls, 1)
 })
 
-test('login does not report success when its initial Library request expires the session', async () => {
+test('a later Library 401 expires the authenticated session', async () => {
   clearCsrfToken()
+  const pending = Promise.withResolvers()
   globalThis.fetch = async (path) => {
     if (path.endsWith('/csrf')) return data({ csrfToken: 'csrf' })
     if (path.endsWith('/login')) return data({ user: { id: '8', email: 'eight@example.com' } })
-    return error('unauthenticated', 401)
+    return pending.promise
   }
   const auth = useAuth()
-  await assert.rejects(auth.login('eight@example.com', 'long-password'),
-    /Your session ended/)
+  await auth.login('eight@example.com', 'long-password')
+  assert.equal(auth.currentUser.value.id, '8')
+  const load = useLibrary().loadLibrary()
+  pending.resolve(error('unauthenticated', 401))
+  await assert.rejects(load, { status: 401 })
   assert.equal(auth.currentUser.value, null)
+  assert.match(auth.authError.value, /Your session ended/)
   assert.deepEqual(useLibrary().libraryItems.value, [])
 })
+
+for (const flow of ['login', 'restore']) {
+  test(`${flow} completes before a shared Library load and preserves the account on failure`, { timeout: 5000 }, async () => {
+    clearCsrfToken()
+    const pending = Promise.withResolvers()
+    const user = { id: flow }
+    let reads = 0
+    globalThis.fetch = async (path, { headers }) => {
+      if (path.endsWith('/csrf')) return data({ csrfToken: 'csrf' })
+      if (path.endsWith('/login') || path.endsWith('/me')) return data({ user })
+      if (path.endsWith('/logout')) return { status: 204, ok: true }
+      assert.equal(headers['X-Account-Id'], flow)
+      return ++reads === 1 ? pending.promise : data([])
+    }
+    const auth = useAuth()
+    const library = useLibrary()
+    if (flow === 'login') await auth.login('member@example.test', 'long-password')
+    else await auth.refreshCurrentUser()
+    assert.equal(auth.currentUser.value.id, flow)
+    assert.equal(auth.isAuthLoading.value, false)
+    assert.equal(library.isLibraryLoading.value, true)
+    const first = library.loadLibrary()
+    const second = library.loadLibrary()
+    pending.resolve(error('unavailable', 503))
+    for (const load of [first, second]) await assert.rejects(load, { status: 503 })
+    assert.equal(reads, 1)
+    assert.equal(library.isLibraryLoaded.value, false)
+    assert.equal(library.libraryError.value, 'unavailable')
+    assert.equal(auth.currentUser.value.id, flow)
+    await library.loadLibrary()
+    assert.equal(reads, 2)
+    assert.equal(library.isLibraryLoaded.value, true)
+    assert.deepEqual(library.libraryItems.value, [])
+    await auth.logout()
+  })
+}

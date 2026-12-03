@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace {
     require dirname(__DIR__) . '/vendor/autoload.php';
+    require __DIR__ . '/support/session_users.php';
 }
 
 namespace MyFunList\Infrastructure {
@@ -108,6 +109,7 @@ namespace {
         $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer fixture-token';
         verifyMembership($app->handle('GET', $path)->status === 401, 'Bearer headers must not replace session authentication.');
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         $response = $app->handle('GET', $path);
         verifyMembership($response->status === 200 && json_decode($response->body(), true)['data']
             === ['memberships' => [], 'nextCursor' => null], 'An empty account must return confirmed empty membership.');
@@ -132,11 +134,13 @@ namespace {
             ['listId' => '1', 'userMediaId' => '501'], ['listId' => '2', 'userMediaId' => '1'],
         ], 'nextCursor' => null], 'Cursor must advance within a list and across lists without exposing foreign entries.');
         $_SESSION['user_id'] = '20';
+        $_SESSION['user_session_version'] = 1;
         $_GET = [];
         verifyMembership(json_decode($app->handle('GET', $path)->body(), true)['data'] === [
             'memberships' => [['listId' => '3', 'userMediaId' => '900']], 'nextCursor' => null,
         ], 'Switching the authenticated account must isolate both list and Library ownership.');
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         foreach ([['afterListId' => '1'], ['afterEntryId' => '1'], ['userId' => '20'],
             ['afterListId' => ['1'], 'afterEntryId' => '1'], ['afterListId' => '01', 'afterEntryId' => '1'],
             ['afterListId' => '1', 'afterEntryId' => '0'], ['afterListId' => str_repeat('1', 21), 'afterEntryId' => '1'],

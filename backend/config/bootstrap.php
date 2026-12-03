@@ -57,7 +57,7 @@ $auth = new AuthController(
     $session,
 );
 $profile = new ProfileController(new ProfileService($users, $passwords), $session);
-$middleware = new AuthMiddleware($session, new SessionCurrentUserProvider($session));
+$middleware = new AuthMiddleware($session, new SessionCurrentUserProvider($session, $users));
 $limits = new RateLimitMiddleware(new RateLimiter($database, require __DIR__ . '/rate_limits.php'));
 $pilot = OpenLibraryPilot::fromEnvironment(new CurlProviderHttpClient());
 $providers = new ProviderMediaResolver(new CurlProviderHttpClient(), new OpenLibraryMediaResolver($pilot,

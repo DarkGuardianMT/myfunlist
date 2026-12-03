@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace {
     require dirname(__DIR__) . '/vendor/autoload.php';
+    require __DIR__ . '/support/session_users.php';
 }
 
 namespace MyFunList\Http {
@@ -330,6 +331,7 @@ namespace {
             request($app, $method, $path, '{broken', 401);
         }
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         foreach (array_filter($routes, static fn (array $route): bool => $route[0] !== 'GET') as [$method, $path]) {
             $error = request($app, $method, $path, '{broken', 403);
             check($error['error']['code'] === 'invalid_csrf', 'Writes must require CSRF before parsing or storage.');
@@ -357,9 +359,11 @@ namespace {
         check(request($app, 'POST', $base, ['title' => 'Different'], 409)['error']['code'] === 'idempotency_conflict',
             'The same key must reject different creation settings.');
         $_SESSION['user_id'] = '20';
+        $_SESSION['user_session_version'] = 1;
         $foreign = request($app, 'POST', $base, ['title' => 'Other'], 201)['data'];
         check($foreign['id'] !== $created['id'], 'Creation keys must be scoped to the session owner.');
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         $path = "$base/{$created['id']}";
         foreach (['GET', 'PUT', 'DELETE'] as $method) {
             check(request($app, $method, "$base/{$foreign['id']}", '{broken', 404)
@@ -522,8 +526,10 @@ namespace {
         check(request($app, 'POST', $prepare, $media91, 429, true)['error']['code'] === 'rate_limited'
             && CurlProviderHttpClient::$calls === $calls, 'The twentieth request is admitted and the next is blocked before resolution.');
         $_SESSION['user_id'] = '20';
+        $_SESSION['user_session_version'] = 1;
         request($app, 'POST', "$base/{$foreign['id']}/media/prepare", $movie90, 200);
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         check(request($app, 'GET', "$base/$preparedBoardId", null, 200)['data'] === $owned,
             'Preparation must leave all board fields, lanes, memberships and revision untouched.');
         $preparationChecks = $checks - $initialChecks;
@@ -560,10 +566,12 @@ namespace {
         $customDraft['tiers'][0]['items'] = [$movie, $edited];
         $customDraft['unranked'] = [$book, $tv];
         $_SESSION['user_id'] = '20';
+        $_SESSION['user_session_version'] = 1;
         request($app, 'GET', $customPath, null, 404);
         request($app, 'PUT', $customPath, array_replace($customDraft, ['revision' => 2]), 404);
         check(request($app, 'GET', "$base/{$foreign['id']}", null, 200)['data']['unranked'] === [], 'Foreign board contains no private media.');
         $_SESSION['user_id'] = '10';
+        $_SESSION['user_session_version'] = 1;
         check(request($app, 'PUT', $customPath, $customDraft, 409)['error']['code'] === 'revision_conflict',
             'Custom edits must use the current board revision.');
         $customDraft['revision'] = 2;

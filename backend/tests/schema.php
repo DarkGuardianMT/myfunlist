@@ -93,6 +93,7 @@ $versions = [
     '009_add_public_profiles' => 'pending',
     '010_add_community_discovery' => 'pending',
     '011_add_tier_list_covers' => 'pending',
+    '012_add_user_session_version' => 'pending',
 ];
 verify($runner->status() === $versions, 'Fresh migrations must be pending.');
 function migrateFixtureThrough(PDO $connection, string $database, array $versions): array
@@ -198,12 +199,18 @@ foreach (['lists' => 'a', 'tier_lists' => 'b'] as $table => $letter) {
 }
 verify((int) $connection->query("SELECT COUNT(*) FROM lists WHERE visibility <> 'public' AND published_at IS NOT NULL")->fetchColumn() === 0,
     'Migration 010 must leave Private and Unlisted lists unpublished.');
-verify($runner->migrate() === array_fill_keys($communityVersions, 'already applied')
+$coverVersions = [...$communityVersions, '011_add_tier_list_covers'];
+verify(migrateFixtureThrough($connection, $config['database'], $coverVersions) === array_fill_keys($communityVersions, 'already applied')
     + ['011_add_tier_list_covers' => 'applied'], 'Migration 011 must upgrade a 010 database.');
 $placement->execute([$previousBoard]);
 verify((int) $placement->fetch()['revision'] === 2
     && (int) $connection->query('SELECT COUNT(*) FROM tier_list_covers')->fetchColumn() === 0,
     'Migration 011 must preserve existing saved boards and leave generation to owners.');
+verify($runner->migrate() === array_fill_keys($coverVersions, 'already applied')
+    + ['012_add_user_session_version' => 'applied'], 'Migration 012 must upgrade an existing 011 database.');
+verify((int) $connection->query('SELECT MIN(session_version) FROM users')->fetchColumn() === 1
+    && (int) $connection->query('SELECT MAX(session_version) FROM users')->fetchColumn() === 1,
+    'Migration 012 must initialize existing accounts to version 1.');
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$privateUser]);
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$previousUser]);
 $connection->prepare('DELETE FROM media WHERE id = ?')->execute([$previousMedia]);

@@ -60,7 +60,7 @@ test('Library removal invalidates list summaries/counts/timestamps and detail me
   assert.equal(await library.removeLibraryItem(item.userMedia.mediaKey), true)
   assert.equal(lists.isListsLoaded.value, false)
   assert.equal(lists.isDetailLoaded.value, false)
-  assert.deepEqual(lists.lists.value, [])
+  assert.deepEqual(lists.lists.value, [summary])
   assert.equal(lists.selectedList.value, null)
   assert.deepEqual(lists.selectedItems.value, [])
   assert.equal(state.calls.filter((call) => call.path.startsWith('/api/v1/lists')).length, before)
@@ -114,7 +114,7 @@ test('list reads already in flight cannot restore stale membership after Library
   assert.equal(lists.isDetailLoaded.value, false)
   assert.equal(lists.isListsLoading.value, false)
   assert.equal(lists.isDetailLoading.value, false)
-  assert.deepEqual(lists.lists.value, [])
+  assert.deepEqual(lists.lists.value, [summary])
   assert.deepEqual(lists.selectedItems.value, [])
 })
 
@@ -136,4 +136,56 @@ test('a removal finishing after account switch does not invalidate the new accou
   assert.equal(lists.isDetailLoaded.value, true)
   assert.equal(lists.selectedList.value.title, 'Account B favorites')
   assert.equal(library.libraryItems.value.length, 1)
+})
+
+test('a late detail reconciliation cannot replace another route or account', async () => {
+  const state = backend()
+  await loadCaches()
+  const pending = Promise.withResolvers()
+  state.handlers.set('GET /api/v1/lists/1', () => pending.promise)
+  const otherList = { ...summary, id: '2', title: 'Different list' }
+  state.handlers.set('GET /api/v1/lists/2', () => ok({ list: otherList, items: [] }))
+  await library.removeLibraryItem(item.userMedia.mediaKey)
+  const reconcile = lists.loadList('1', true)
+  lists.cancelListDetail('1')
+  await lists.loadList('2', true)
+  pending.resolve(ok({ list: summary, items: [item] }))
+  await reconcile
+  assert.equal(lists.selectedList.value.title, 'Different list')
+
+  const previousAccount = Promise.withResolvers()
+  state.handlers.set('GET /api/v1/lists/1', () => previousAccount.promise)
+  const abandoned = lists.loadList('1', true)
+  currentUser.value = { id: 'B' }
+  resetLists()
+  await lists.loadList('2', true)
+  previousAccount.resolve(ok({ list: summary, items: [item] }))
+  await abandoned
+  assert.equal(lists.selectedList.value.title, 'Different list')
+  assert.deepEqual(lists.selectedItems.value, [])
+})
+
+test('a late Library refresh cannot restore a committed removal', async () => {
+  const state = backend()
+  await loadCaches()
+  const deletion = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  state.handlers.set('DELETE /api/v1/library/100', () => {
+    started.resolve()
+    return deletion.promise
+  })
+  const removing = library.removeLibraryItem(item.userMedia.mediaKey)
+  await started.promise
+  const oldSnapshot = Promise.withResolvers()
+  state.handlers.set('GET /api/v1/library', () => oldSnapshot.promise)
+  const loading = library.loadLibrary(true)
+  const rejected = assert.rejects(loading, /Library changed while loading/)
+  deletion.resolve({ ok: true, status: 204 })
+  await removing
+  oldSnapshot.resolve(ok([item]))
+  await rejected
+  assert.deepEqual(library.libraryItems.value, [])
+  assert.equal(lists.isListMember('1', '100'), false)
+  state.handlers.set('GET /api/v1/library', () => ok([]))
+  assert.deepEqual(await library.loadLibrary(), [])
 })

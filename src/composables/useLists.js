@@ -13,6 +13,7 @@ const selectedItems = ref([])
 const isDetailLoaded = ref(false)
 const isDetailLoading = ref(false)
 const detailError = ref('')
+const libraryRemovalRevision = ref(0)
 const memberships = ref(new Map())
 const isMembershipsLoaded = ref(false)
 let membershipsPromise = null
@@ -46,9 +47,13 @@ export function resetLists() {
   summariesPromise = null
 }
 
-export function invalidateListMemberships() {
-  // Library-verwijdering wijzigt aantallen en lidmaatschappen; oude requests mogen die cache niet herstellen.
-  resetLists()
+export function invalidateListMemberships(entryId) {
+  const detailAffected = isDetailLoading.value || selectedItems.value.some((item) => item.userMedia.id === entryId)
+  membershipRevision++
+  for (const entries of memberships.value.values()) entries.delete(entryId)
+  isMembershipsLoaded.value = false
+  invalidateListCache(detailAffected ? loadedId : undefined)
+  libraryRemovalRevision.value++
 }
 
 function invalidateListCache(id) {
@@ -67,6 +72,13 @@ function invalidateListCache(id) {
     isDetailLoading.value = false
     detailError.value = ''
   }
+}
+
+function cancelListDetail(id) {
+  if (loadedId !== id || !isDetailLoading.value) return
+  detailRequest++
+  loadedId = null
+  isDetailLoading.value = false
 }
 
 function guardAccount() {
@@ -265,8 +277,8 @@ export function useLists() {
     isListsLoading: readonly(isListsLoading), listsError: readonly(listsError),
     selectedList: readonly(selectedList), selectedItems: readonly(selectedItems),
     isDetailLoaded: readonly(isDetailLoaded), isDetailLoading: readonly(isDetailLoading),
-    detailError: readonly(detailError),
-    loadLists, loadList, createCustomList, updateCustomList, deleteCustomList,
+    detailError: readonly(detailError), libraryRemovalRevision: readonly(libraryRemovalRevision),
+    loadLists, loadList, cancelListDetail, createCustomList, updateCustomList, deleteCustomList,
     addToList, removeFromList, isListMember, loadMemberships, isMembershipsLoaded: readonly(isMembershipsLoaded),
   }
 }

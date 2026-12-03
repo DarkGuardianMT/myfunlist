@@ -5,6 +5,7 @@ declare(strict_types=1);
 use MyFunList\Config;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\SessionSettings;
+use MyFunList\Infrastructure\UserRepository;
 use MyFunList\RateLimit\RateLimiter;
 
 require dirname(__DIR__) . '/config/environment.php';
@@ -22,7 +23,7 @@ final class ApiClient
         return $this->cookies[$name] ?? null;
     }
 
-    public function request(string $method, string $path, ?string $body = null, ?string $csrf = null): array
+    public function request(string $method, string $path, ?string $body = null, ?string $csrf = null, ?string $accountId = null): array
     {
         $headers = ['Accept: application/json'];
         if ($body !== null) {
@@ -30,6 +31,9 @@ final class ApiClient
         }
         if ($csrf !== null) {
             $headers[] = 'X-CSRF-Token: ' . $csrf;
+        }
+        if ($accountId !== null) {
+            $headers[] = 'X-Account-Id: ' . $accountId;
         }
         if ($this->cookies !== []) {
             $pairs = [];
@@ -124,9 +128,12 @@ $serverLog = dirname(__DIR__) . '/var/auth-test-server.log';
 if (!is_dir(dirname($serverLog))) {
     mkdir(dirname($serverLog), 0700, true);
 }
+$sessionPath = dirname($serverLog) . '/auth-test-sessions-' . bin2hex(random_bytes(8));
+check(mkdir($sessionPath, 0700), 'Could not create isolated test sessions.');
 $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
     'APP_ENV' => 'testing',
     'DB_DATABASE' => 'myfunlist_test',
+    'SESSION_SAVE_PATH' => $sessionPath,
 ]);
 $process = proc_open(
     [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', 'public', 'public/index.php'],
@@ -268,6 +275,10 @@ try {
     ]), $otherToken);
     $otherId = $otherRegistration['json']['data']['user']['id'] ?? null;
     check($otherRegistration['status'] === 201 && is_string($otherId), 'Second account must register.');
+    check($other->request('GET', '/api/v1/library', accountId: $user['id'])['status'] === 401
+        && $other->request('POST', '/api/v1/library/import', '{', csrf($other), $user['id'])['status'] === 401
+        && $other->request('GET', '/api/v1/library', accountId: $otherId)['status'] === 200,
+        'The expected account must match before reading Library or handling imports, even with valid CSRF.');
     check($client->request('PATCH', '/api/v1/profile', jsonBody([
         'displayName' => 'Intruder', 'userId' => $otherId,
     ]), $authenticatedToken)['status'] === 422
@@ -309,6 +320,23 @@ try {
         '/me must recognize the logged-in session.');
 
     $passwordToken = csrf($client);
+    $peer = new ApiClient($baseUrl);
+    check($peer->request('POST', '/api/v1/auth/login', jsonBody([
+        'email' => $email, 'password' => $password,
+    ]), csrf($peer))['status'] === 200, 'A second device must authenticate independently.');
+    $peerToken = csrf($peer);
+    check($peer->cookie('myfunlist_session') !== $client->cookie('myfunlist_session'), 'Devices must have independent sessions.');
+
+    $legacy = new ApiClient($baseUrl);
+    $legacyToken = csrf($legacy);
+    $legacyId = $legacy->cookie('myfunlist_session');
+    check(is_string($legacyId) && preg_match('/^[a-zA-Z0-9,-]+$/D', $legacyId) === 1,
+        'Expected an isolated PHP session ID.');
+    $legacyPayload = 'user_id|' . serialize($user['id']) . 'csrf_token|' . serialize($legacyToken);
+    check(file_put_contents($sessionPath . '/sess_' . $legacyId, $legacyPayload) !== false, 'Could not simulate a pre-012 session.');
+    check($legacy->request('GET', '/api/v1/auth/me')['status'] === 401
+        && csrf($legacy) !== $legacyToken, 'Pre-012 sessions must expire and discard the old CSRF token.');
+
     $changeBody = jsonBody(['currentPassword' => $password, 'newPassword' => $changedPassword]);
     check($client->request('POST', '/api/v1/account/password', $changeBody)['status'] === 403,
         'Password change must require CSRF.');
@@ -323,6 +351,11 @@ try {
     check($client->request('POST', '/api/v1/account/password', jsonBody([
         'currentPassword' => $password, 'newPassword' => $changedPassword, 'userId' => '1',
     ]), $passwordToken)['status'] === 422, 'Password change must reject unexpected fields.');
+    $concurrentUsers = new UserRepository(new Database());
+    $priorVersion = $concurrentUsers->sessionVersionForId($user['id']);
+    check($peer->request('GET', '/api/v1/library')['status'] === 200 && $priorVersion === 1,
+        'An invalid password change must preserve other authenticated sessions and the generation.');
+    $obsolete = clone $client;
     $beforeChangeSession = $client->cookie('myfunlist_session');
     $change = $client->request('POST', '/api/v1/account/password', $changeBody, $passwordToken);
     check($change['status'] === 204 && $change['body'] === ''
@@ -336,6 +369,20 @@ try {
         'Password change must rotate CSRF token.');
     $newToken = csrf($client);
     check($newToken !== $passwordToken, 'New CSRF token must differ.');
+    check($peer->request('PATCH', '/api/v1/profile', jsonBody(['displayName' => 'Revoked']), $peerToken)['status'] === 401
+        && $peer->request('GET', '/api/v1/library')['status'] === 401,
+        'Password change must revoke both reads and mutations from another device.');
+    check($obsolete->request('PATCH', '/api/v1/profile', jsonBody(['displayName' => 'Obsolete']), $passwordToken)['status'] === 401,
+        'The old initiating cookie and token must not authorize a mutation.');
+    check($other->request('GET', '/api/v1/profile')['status'] === 200,
+        'Changing a password must preserve unrelated sessions.');
+    check($client->request('PATCH', '/api/v1/profile', jsonBody(['displayName' => null]), $newToken)['status'] === 200,
+        'Rotated credentials must authorize mutations immediately.');
+    check(!$concurrentUsers->replacePassword($user['id'], $priorVersion, $hash),
+        'A concurrent password change using the original version must lose the compare-and-swap.');
+    $concurrentUsers->rehashPassword($user['id'], $priorVersion, $hash, $hash);
+    check($concurrentUsers->sessionVersionForId($user['id']) === $priorVersion + 1,
+        'A stale login rehash or password change must not advance the generation again.');
     $stored->execute([$email]);
     $changedHash = $stored->fetchColumn();
     check(is_string($changedHash) && $changedHash !== $changedPassword
@@ -422,4 +469,6 @@ try {
     proc_terminate($process);
     proc_close($process);
     @unlink($serverLog);
+    foreach (glob($sessionPath . '/sess_*') ?: [] as $sessionFile) unlink($sessionFile);
+    rmdir($sessionPath);
 }

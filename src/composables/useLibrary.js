@@ -10,7 +10,7 @@ const libraryItems = ref([])
 const isLibraryLoaded = ref(false)
 const isLibraryLoading = ref(false)
 const libraryError = ref('')
-let loadingPromise = null
+let activeLoad = null
 let generation = 0
 export const LIBRARY_UNDO_MS = 8000
 const removalNotices = ref([])
@@ -39,6 +39,8 @@ export function cancelUnsentLibraryRemovals() {
 
 export function resetLibrary() {
   generation++
+  activeLoad?.controller.abort()
+  activeLoad = null
   for (const job of removalJobs.values()) clearTimeout(job.timer)
   removalJobs.clear()
   removalNotices.value = []
@@ -47,40 +49,44 @@ export function resetLibrary() {
   isLibraryLoaded.value = false
   isLibraryLoading.value = false
   libraryError.value = ''
-  loadingPromise = null
 }
 
 watch(() => currentUser.value?.id, resetLibrary, { flush: 'sync' })
 
 async function loadLibrary(force = false) {
   if (!currentUser.value) return []
-  if (force) resetLibrary()
-  if (isLibraryLoaded.value) return libraryItems.value
-  if (!loadingPromise) {
-    const requestGeneration = generation
-    isLibraryLoading.value = true
-    libraryError.value = ''
-    const pending = getLibrary()
-      .then((items) => {
-        if (requestGeneration === generation) {
-          libraryItems.value = items
-          isLibraryLoaded.value = true
-        }
-        return items
-      })
-      .catch((error) => {
-        if (requestGeneration === generation) libraryError.value = error.message
-        throw error
-      })
-      .finally(() => {
-        if (requestGeneration === generation) {
-          isLibraryLoading.value = false
-          loadingPromise = null
-        }
-      })
-    loadingPromise = pending
+  if (activeLoad && (!force || activeLoad.force)) return activeLoad.promise
+  if (isLibraryLoaded.value && !force) return libraryItems.value
+  activeLoad?.controller.abort()
+  if (force) {
+    cancelUnsentLibraryRemovals()
+    removalNotices.value = removalNotices.value.filter((notice) => notice.state !== 'cancelled')
   }
-  return loadingPromise
+  const accountId = currentUser.value.id
+  const load = { controller: new AbortController(), force }
+  activeLoad = load
+  isLibraryLoading.value = true
+  isLibraryLoaded.value = false
+  libraryError.value = ''
+  load.promise = getLibrary({ signal: load.controller.signal, accountId })
+    .then((items) => {
+      if (activeLoad === load) {
+        libraryItems.value = items
+        isLibraryLoaded.value = true
+      }
+      return items
+    })
+    .catch((error) => {
+      if (activeLoad === load) libraryError.value = error.message
+      throw error
+    })
+    .finally(() => {
+      if (activeLoad === load) {
+        activeLoad = null
+        isLibraryLoading.value = false
+      }
+    })
+  return load.promise
 }
 
 function guardAccount() {
@@ -133,13 +139,14 @@ export function useLibrary() {
   async function removeLibraryItem(mediaKey, { isCurrent = () => true, expectedId } = {}) {
     const requestGeneration = guardAccount()
     const accountId = currentUser.value.id
+    const entryId = libraryItems.value.find((item) => item.userMedia.mediaKey === mediaKey)?.userMedia.id
     const removed = await removeItem(mediaKey, {
       expectedId,
       isCurrent: () => requestGeneration === generation && currentUser.value?.id === accountId && isCurrent(),
     })
     if (requestGeneration === generation && removed) {
       libraryItems.value = libraryItems.value.filter((item) => item.userMedia.mediaKey !== mediaKey)
-      invalidateListMemberships()
+      invalidateListMemberships(entryId)
     }
     return removed
   }
