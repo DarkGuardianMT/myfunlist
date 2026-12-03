@@ -1,15 +1,16 @@
 import { deflateSync } from 'node:zlib'
+import { pathToFileURL } from 'node:url'
 
-const origin = 'https://lightcyan-snake-955164.hostingersite.com'
+export const origin = 'https://lightcyan-snake-955164.hostingersite.com'
 const github = 'https://api.github.com/repos/DarkGuardianMT/myfunlist'
 const baseline = '131ee6bfe993a85e138b8abaf11c5472425f52f8'
 const reviewed = 'ec0109f52c3bb42c93da62f1d748fefb8b41d684'
 
-function check(valid, message) {
+export function check(valid, message) {
   if (!valid) throw new Error(message)
 }
 
-function request(url, options = {}) {
+export function request(url, options = {}) {
   return fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15000), ...options })
 }
 
@@ -27,7 +28,7 @@ function chunk(type, data) {
   return Buffer.concat([length, contents, checksum])
 }
 
-function fixturePng(color, full = false) {
+export function fixturePng(color, full = false) {
   const signature = Buffer.from('89504e470d0a1a0a', 'hex')
   const header = Buffer.alloc(13)
   header.writeUInt32BE(960, 0)
@@ -106,12 +107,14 @@ async function paused() {
   console.log('HTTPS verified the temporary write pause and healthy reads.')
 }
 
-try {
-  const mode = process.argv[2]
-  if (mode === 'preflight') await preflight()
-  else if (mode === 'paused') await paused()
-  else throw new Error('Invalid release operation.')
-} catch (error) {
-  console.error(error.message)
-  process.exitCode = 1
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const mode = process.argv[2]
+    if (mode === 'preflight') await preflight()
+    else if (mode === 'paused') await paused()
+    else throw new Error('Invalid release operation.')
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
 }
