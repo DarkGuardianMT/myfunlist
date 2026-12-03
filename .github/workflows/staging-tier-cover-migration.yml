@@ -37,6 +37,7 @@ jobs:
         run: bash scripts/operations/run-staging-tier-cover-migration.sh gate
       - name: Verify the pause and drain prior requests
         run: |
+          sleep 5
           node scripts/operations/staging-tier-cover-http.mjs paused
           sleep 30
       - name: Back up, apply and verify migration 011

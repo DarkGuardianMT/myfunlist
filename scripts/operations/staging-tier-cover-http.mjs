@@ -89,11 +89,18 @@ async function preflight() {
 }
 
 async function paused() {
-  for (const [method, path] of [['PATCH', '/api/v1/profile'], ['PUT', '/api/v1/tier-lists/1']]) {
-    const response = await request(origin + path, { method })
-    check(response.status === 503, 'Staging API write pause was not effective.')
-    await response.body?.cancel()
+  const routes = [['PATCH', '/api/v1/profile'], ['PUT', '/api/v1/tier-lists/1'], ['DELETE', '/api/v1/lists/1']]
+  let statuses
+  for (let attempt = 0; attempt < 6; attempt++) {
+    statuses = await Promise.all(routes.map(async ([method, path]) => {
+      const response = await request(origin + path, { method })
+      await response.body?.cancel()
+      return response.status
+    }))
+    if (statuses.every(status => status === 503)) break
+    await new Promise(resolve => setTimeout(resolve, 3000))
   }
+  check(statuses.every(status => status === 503), 'Staging write pause returned unexpected HTTP statuses ' + statuses.join(', ') + '.')
   const response = await request(origin + '/api/v1/health')
   check(response.ok && (await response.json()).data?.status === 'ok', 'Staging health failed during the write pause.')
   console.log('HTTPS verified the temporary write pause and healthy reads.')
