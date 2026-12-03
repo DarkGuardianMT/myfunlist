@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 12
     env:
       RELEASE_SHA: 359c8037804a5388dd04a6f756219b676d68c796
+      VITE_OPEN_LIBRARY_DISCOVER_ENABLED: 'true'
       OPEN_LIBRARY_EXPECTED_ACCESS_MODE: ${{ vars.OPEN_LIBRARY_EXPECTED_ACCESS_MODE }}
     steps:
       - uses: actions/checkout@v7.0.1
