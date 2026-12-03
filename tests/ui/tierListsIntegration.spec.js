@@ -330,6 +330,87 @@ test.describe('isolated Tier Lists integration', () => {
       labels: ['Rank 0', '+50', 'Rank 1', 'Rank 2', 'Rank 3', 'Rank 4', 'Rank 10', '+20', '+6 more tiers · 10 unranked'], tiles: 20 })
   })
 
+  test('simplifies oversized covers once while retaining a valid PNG and crisp tier labels', async ({ page, sandbox }, info) => {
+    await page.goto('/')
+    const tiles = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 54
+      canvas.height = 78
+      const context = canvas.getContext('2d', { alpha: false })
+      const image = context.createImageData(canvas.width, canvas.height)
+      let state = 0x65fe21
+      return Array.from({ length: 50 }, () => {
+        for (let offset = 0; offset < image.data.length; offset += 4) {
+          state ^= state << 13
+          state ^= state >>> 17
+          state ^= state << 5
+          image.data.set([state & 255, (state >>> 8) & 255, (state >>> 16) & 255, 255], offset)
+        }
+        context.putImageData(image, 0, 0)
+        return canvas.toDataURL('image/png').split(',')[1]
+      })
+    })
+    const urls = tiles.map((tile, index) => {
+      const url = `https://ui-fixtures.invalid/tier-dense-cover-${index}.png`
+      sandbox.artwork[url] = { contentType: 'image/png', headers: { 'Access-Control-Allow-Origin': '*' },
+        body: Buffer.from(tile, 'base64') }
+      return url
+    })
+    const limit = 1024 * 1024
+    const result = await page.evaluate(async ({ urls, limit }) => {
+      const { renderTierListCover } = await import('/src/services/tierListPng.js')
+      const tiers = ['Lime', 'Amber', 'Coral', 'Teal', 'Violet'].map((color, lane) => ({
+        id: 'rank-' + lane, name: 'Favourites ' + lane, color,
+        items: urls.slice(lane * 10, lane * 10 + 10).map((artworkImage, index) => ({ title: 'Title ' + index, artworkImage })),
+      }))
+      const board = { tiers, unranked: [] }
+      let encodes = []
+      let forceOversize = 1
+      const encode = HTMLCanvasElement.prototype.toBlob
+      HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+        encode.call(this, png => {
+          encodes.push(png)
+          // De compacte lay-out beperkt ook bij ruis de eerste PNG. Simuleer een grotere encoderuitvoer.
+          const padding = forceOversize-- > 0 ? Math.max(0, limit + 1 - png.size) : 0
+          callback(padding ? new Blob([png, new Uint8Array(padding)], { type: 'image/png' }) : png)
+        }, ...args)
+      }
+      async function rail(png) {
+        const bitmap = await createImageBitmap(png)
+        const canvas = document.createElement('canvas')
+        canvas.width = bitmap.width
+        canvas.height = bitmap.height
+        const context = canvas.getContext('2d')
+        context.drawImage(bitmap, 0, 0)
+        bitmap.close()
+        return context.getImageData(0, 0, 188, canvas.height).data
+      }
+      try {
+        const optimized = await renderTierListCover(board, new AbortController().signal)
+        const [originalRail, optimizedRail] = await Promise.all([rail(encodes[0]), rail(optimized)])
+        const header = new DataView(await optimized.arrayBuffer())
+        const success = {
+          firstBytes: encodes[0].size, optimizedBytes: optimized.size, attempts: encodes.length,
+          width: header.getUint32(16), height: header.getUint32(20),
+          bitDepth: header.getUint8(24), colorType: header.getUint8(25), interlace: header.getUint8(28),
+          sameLabels: originalRail.every((byte, index) => byte === optimizedRail[index]),
+        }
+        encodes = []
+        forceOversize = 2
+        const failure = await renderTierListCover(board, new AbortController().signal).catch(error => error.message)
+        return { ...success, failure, failedAttempts: encodes.length }
+      } finally {
+        HTMLCanvasElement.prototype.toBlob = encode
+      }
+    }, { urls, limit })
+    await writeFile(info.outputPath('dense-cover-sizes.json'), JSON.stringify(result))
+    expect(result.firstBytes).toBeGreaterThan(limit / 2)
+    expect(result.optimizedBytes).toBeLessThan(result.firstBytes * 0.6)
+    expect(result).toMatchObject({ attempts: 2, width: 960, height: 540, bitDepth: 8, interlace: 0, sameLabels: true,
+      failure: 'Could not encode a cover within the size limit.', failedAttempts: 2 })
+    expect([2, 6]).toContain(result.colorType)
+  })
+
   test.describe('PNG export', () => {
     test.use({ acceptDownloads: true })
 

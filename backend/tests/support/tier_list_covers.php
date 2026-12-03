@@ -111,6 +111,8 @@ function checkTierListCovers(PDO $database, ListsHttpClient $a, ListsHttpClient 
     verifyLists($a->request('PATCH', '/api/v1/profile', $privateProfile, $aToken)['status'] === 200
         && $read($rotated)['body'] === $png && $guest->request('GET', $profilePath)['status'] === 404
         && !in_array($replacement, $discover($communityPath), true), 'Profile privacy must preserve current anonymous share links.');
+    checkCoverDownloadLimit($database, static fn (): array => $read($rotated),
+        static fn (): array => $a->request('GET', "$upload/$replacement"), $png);
     verifyLists($share('private') === null && $read($rotated)['status'] === 404
         && $a->request('GET', "$upload/$replacement")['body'] === $png, 'Private visibility must revoke guest access while preserving the owner cover.');
     $finalToken = $share('unlisted');
@@ -118,4 +120,29 @@ function checkTierListCovers(PDO $database, ListsHttpClient $a, ListsHttpClient 
         && $read($finalToken)['status'] === 404 && $a->request('GET', "$upload/$replacement")['status'] === 404
         && (int) $database->query('SELECT COUNT(*) FROM tier_list_covers')->fetchColumn() === 0,
         'Board deletion must cascade through metadata and PNG bytes and revoke the token.');
+}
+
+function checkCoverDownloadLimit(PDO $database, Closure $shared, Closure $owned, string $png): void
+{
+    $policy = 'tier_list_cover_download_ip';
+    $policies = require dirname(__DIR__, 2) . '/config/rate_limits.php';
+    try {
+        verifyLists($owned()['body'] === $png && $shared()['body'] === $png,
+            'Both cover routes must deliver the PNG before exhaustion.');
+        // Het dubbele vensterbudget houdt de test geldig als de minuutgrens tijdens de requests verandert.
+        for ($attempt = 0; $attempt < 2 * $policies[$policy]['limit'] + 1; $attempt++) {
+            $response = $shared();
+            if ($response['status'] === 429) break;
+            verifyLists($response['status'] === 200 && $response['body'] === $png, 'An admitted cover GET must serve the PNG.');
+        }
+        foreach ([$response, $owned()] as $blocked) {
+            verifyLists($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
+                && in_array('Cache-Control: private, no-store', $blocked['headers'], true)
+                && array_filter($blocked['headers'], static fn (string $header): bool =>
+                    preg_match('/^Retry-After: [1-9][0-9]*$/iD', $header) === 1),
+                'Shared and signed-in cover GETs must share the per-IP budget and return an uncached retry response.');
+        }
+    } finally {
+        $database->prepare('DELETE FROM rate_limit_counters WHERE policy = ?')->execute([$policy]);
+    }
 }

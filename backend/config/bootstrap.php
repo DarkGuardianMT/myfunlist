@@ -167,8 +167,11 @@ if ($tierListsEnabled) {
     $router->add('PUT', $details . '/cover', $middleware->requireUser(
         $middleware->csrf($limits->user('tier_list_cover_user', [$covers, 'upload'])),
     ), $id);
-    $router->add('GET', $details . '/cover/{coverId}', $middleware->requireUser([$covers, 'owned']), $id + $coverId);
-    $router->add('GET', '/api/v1/shared/tier-lists/cover/{coverId}', [$covers, 'shared'], $coverId);
+    $router->add('GET', $details . '/cover/{coverId}', $middleware->requireUser(
+        $limits->ip('tier_list_cover_download_ip', [$covers, 'owned']),
+    ), $id + $coverId);
+    $router->add('GET', '/api/v1/shared/tier-lists/cover/{coverId}',
+        $limits->ip('tier_list_cover_download_ip', [$covers, 'shared']), $coverId);
     $router->add('POST', $details . '/media/prepare', $middleware->requireUser(
         $middleware->csrf($limits->user('tier_list_prepare_user', [$tierLists, 'prepare'])),
     ), $id);

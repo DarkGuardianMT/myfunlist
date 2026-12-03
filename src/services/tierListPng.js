@@ -248,6 +248,7 @@ const THUMBNAIL = {
   colors: { background: '#191d24', surface: '#272d37', artwork: '#353e4b', text: '#1e252e', muted: '#c4ccd8' },
   accents: { Lime: '#bed77a', Amber: '#e9b161', Coral: '#f19a91', Teal: '#81c9b9', Violet: '#b8aceb', Slate: '#a0b2bd' },
 }
+const MAX_THUMBNAIL_BYTES = 1024 * 1024
 
 function thumbnailArtwork(item) {
   if (item.source === 'tmdb') {
@@ -270,6 +271,25 @@ function thumbnailRanks(board) {
   return board.unranked.length ? lanes(board) : ranked
 }
 
+function simplifyArtwork(context, cards, width, height) {
+  const tile = document.createElement('canvas')
+  tile.width = Math.ceil(width / 2)
+  tile.height = Math.ceil(height / 2)
+  const sample = tile.getContext('2d', { alpha: false })
+  if (!sample) return
+
+  // Verlaag alleen het detail van de al getekende afbeeldingen. De labels en bordkleuren blijven scherp.
+  for (const { x, y, radius } of cards) {
+    sample.drawImage(context.canvas, x, y, width, height, 0, 0, tile.width, tile.height)
+    context.save()
+    roundBox(context, x, y, width, height, radius)
+    context.clip()
+    context.imageSmoothingEnabled = false
+    context.drawImage(tile, x, y, width, height)
+    context.restore()
+  }
+}
+
 export async function renderTierListCover(board, signal) {
   const { width, height, margin, rail, gap, maxCards, colors, accents } = THUMBNAIL
   const canvas = document.createElement('canvas')
@@ -290,7 +310,11 @@ export async function renderTierListCover(board, signal) {
   let y = margin + Math.floor((available - rankHeight) / 2)
   const cardHeight = Math.min(94, rowHeight - 14)
   const cardWidth = Math.min(54, Math.round(cardHeight * 0.72))
-  const paint = (card, image) => paintCover(context, card, colors, image, cardWidth, cardHeight)
+  const artworkCards = []
+  const paint = (card, image) => {
+    paintCover(context, card, colors, image, cardWidth, cardHeight)
+    if (image?.naturalWidth && image.naturalHeight) artworkCards.push(card)
+  }
 
   context.textBaseline = 'top'
   context.fillStyle = colors.background
@@ -335,7 +359,14 @@ export async function renderTierListCover(board, signal) {
 
   await paintAvailableCovers({ ranks }, signal, paint)
   if (signal.aborted) return null
-  const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
-  if (!png || png.size > 1048576) throw new Error('Could not encode a cover within the size limit.')
+  const encode = () => new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+  let png = await encode()
+  if (signal.aborted) return null
+  if (png?.size > MAX_THUMBNAIL_BYTES && artworkCards.length) {
+    simplifyArtwork(context, artworkCards, cardWidth, cardHeight)
+    png = await encode()
+    if (signal.aborted) return null
+  }
+  if (!png || png.size > MAX_THUMBNAIL_BYTES) throw new Error('Could not encode a cover within the size limit.')
   return png
 }

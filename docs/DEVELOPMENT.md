@@ -138,9 +138,9 @@ All mutations listed below require the current `X-CSRF-Token`, including registr
 
 - `PUT /api/v1/tier-lists/{id}/cover` accepts a raw `image/png` body and `X-Tier-List-Revision` with the saved revision. It returns a `coverId`. Authentication, CSRF, ownership and the cover rate limit apply.
 - `GET /api/v1/tier-lists/{id}/cover/{coverId}` serves the current PNG to the owner.
-- `GET /api/v1/shared/tier-lists/cover/{coverId}` serves the current PNG with the existing `X-List-Share-Token` header for the matching board. Both PNG reads use `Cache-Control: private, no-store`.
+- `GET /api/v1/shared/tier-lists/cover/{coverId}` serves the current PNG with the existing `X-List-Share-Token` header for the matching board.
 
-The backend Tier Lists gate controls these routes. The frontend Tier Lists gate controls the owner and discovery cover UI. [Storage and lifecycle](TIER_LISTS_DESIGN.md#automatic-covers)
+Both PNG reads use `Cache-Control: private, no-store` and share a 180-request per-IP minute window. Excess requests return 429 with `Retry-After` before reading the image. The backend Tier Lists gate controls these routes. The frontend Tier Lists gate controls the owner and discovery cover UI. [Storage and lifecycle](TIER_LISTS_DESIGN.md#automatic-covers)
 
 Database-backed rate limits protect login, registration, TMDB/RAWG discovery, public Media Detail requests, Library import, and password changes.
 Blocked requests return 429 with `Retry-After`; limiter configuration or storage failures return a generic 503.
