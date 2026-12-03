@@ -43,6 +43,7 @@ use MyFunList\RateLimit\RateLimiter;
 use MyFunList\TierLists\TierListDraft;
 use MyFunList\TierLists\TierListMediaPreparation;
 use MyFunList\TierLists\TierListService;
+use MyFunList\Http\Controllers\TierListCoverController;
 
 require __DIR__ . '/environment.php';
 
@@ -152,7 +153,9 @@ $router->add('GET', '/api/v1/profile/preview', $middleware->requireUser([$public
 $router->add('GET', '/api/v1/public-profiles/{username}', $limits->ip('public_profile_ip', [$publicProfiles, 'show']),
     ['username' => static fn (string $segment): bool => $segment !== '']);
 if ($tierListsEnabled) {
-    $tierLists = new TierListController(new TierListService($database), new TierListMediaPreparation($database, $providers, $openLibraryAccess));
+    $boards = new TierListService($database);
+    $tierLists = new TierListController($boards, new TierListMediaPreparation($database, $providers, $openLibraryAccess));
+    $covers = new TierListCoverController($database, $boards);
     $details = $tierListsPath . '/{id}';
     $id = ['id' => TierListDraft::validId(...)];
     $router->add('GET', $tierListsPath, $middleware->requireUser([$tierLists, 'all']));
@@ -160,6 +163,15 @@ if ($tierListsEnabled) {
     $router->add('GET', $details, $middleware->requireUser([$tierLists, 'show']), $id);
     $router->add('PUT', $details, $middleware->requireUser($middleware->csrf([$tierLists, 'save'])), $id);
     $router->add('DELETE', $details, $middleware->requireUser($middleware->csrf([$tierLists, 'delete'])), $id);
+    $coverId = ['coverId' => TierListCoverController::validId(...)];
+    $router->add('PUT', $details . '/cover', $middleware->requireUser(
+        $middleware->csrf($limits->user('tier_list_cover_user', [$covers, 'upload'])),
+    ), $id);
+    $router->add('GET', $details . '/cover/{coverId}', $middleware->requireUser(
+        $limits->ip('tier_list_cover_download_ip', [$covers, 'owned']),
+    ), $id + $coverId);
+    $router->add('GET', '/api/v1/shared/tier-lists/cover/{coverId}',
+        $limits->ip('tier_list_cover_download_ip', [$covers, 'shared']), $coverId);
     $router->add('POST', $details . '/media/prepare', $middleware->requireUser(
         $middleware->csrf($limits->user('tier_list_prepare_user', [$tierLists, 'prepare'])),
     ), $id);

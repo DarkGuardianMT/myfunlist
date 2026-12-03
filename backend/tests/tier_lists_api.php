@@ -188,6 +188,9 @@ namespace MyFunList\Infrastructure {
                 }
             } elseif ($sql === 'DELETE FROM tier_list_tiers WHERE list_id = ?') {
                 unset($this->tiers[$params[0]], $this->items[$params[0]]);
+            } elseif (str_starts_with($sql, 'UPDATE tier_list_covers SET revision')
+                || str_starts_with($sql, 'DELETE FROM tier_list_covers WHERE')) {
+                return [];
             } elseif ($sql === 'UPDATE tier_lists SET title = ?, description = ?, allowed_types = ?, revision = revision + 1 WHERE user_id = ? AND id = ?') {
                 [$title, $description, $types, $owner, $id] = $params;
                 if ($this->boards[$id]['user_id'] === $owner) {
@@ -260,6 +263,11 @@ namespace MyFunList\Infrastructure {
         {
             return array_values($this->rows[0] ?? [])[$column] ?? false;
         }
+
+        public function rowCount(): int
+        {
+            return count($this->rows);
+        }
     }
 }
 
@@ -299,8 +307,9 @@ namespace {
     unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_CSRF_TOKEN'], $_SERVER['HTTP_IDEMPOTENCY_KEY'], $_SERVER['HTTP_COOKIE']);
     $_GET = [];
     $base = '/api/v1/tier-lists';
+    $coverId = str_repeat('a', 32);
     $routes = [['GET', $base], ['POST', $base], ['GET', "$base/1"], ['PUT', "$base/1"], ['DELETE', "$base/1"],
-        ['POST', "$base/1/media/prepare"]];
+        ['POST', "$base/1/media/prepare"], ['PUT', "$base/1/cover"], ['GET', "$base/1/cover/$coverId"]];
     try {
         putenv('TIER_LISTS_ENABLED');
         unset($_ENV['TIER_LISTS_ENABLED'], $_SERVER['TIER_LISTS_ENABLED']);
@@ -310,6 +319,7 @@ namespace {
             foreach ($routes as [$method, $path]) {
                 request($app, $method, $path, '{broken', 404);
             }
+            request($app, 'GET', "/api/v1/shared/tier-lists/cover/$coverId", null, 404);
             check(Database::$connection === null && session_status() === PHP_SESSION_NONE, 'Disabled routes must never open storage or a session.');
         }
 

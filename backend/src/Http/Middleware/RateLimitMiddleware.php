@@ -9,6 +9,7 @@ use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Auth\AuthService;
 use MyFunList\Http\JsonRequest;
 use MyFunList\Http\JsonResponse;
+use MyFunList\Http\PngResponse;
 use MyFunList\RateLimit\RateLimiter;
 
 final class RateLimitMiddleware
@@ -19,7 +20,7 @@ final class RateLimitMiddleware
 
     public function ip(string $policy, callable $next): Closure
     {
-        return function (...$arguments) use ($policy, $next): JsonResponse {
+        return function (...$arguments) use ($policy, $next): JsonResponse|PngResponse {
             $address = $_SERVER['REMOTE_ADDR'] ?? '';
             $blocked = $this->limiter->check($policy, is_string($address) ? $address : '');
 

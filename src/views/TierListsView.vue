@@ -11,13 +11,17 @@ import MediaTypeIcon from '../components/MediaTypeIcon.vue'
 import ListSharingControls from '../components/ListSharingControls.vue'
 import TierListCustomMediaForm from '../components/TierListCustomMediaForm.vue'
 import TierListPicker from '../components/TierListPicker.vue'
+import TierListCover from '../components/TierListCover.vue'
+import RawgAttribution from '../components/RawgAttribution.vue'
+import TmdbAttribution from '../components/TmdbAttribution.vue'
 import { useAuth } from '../composables/useAuth.js'
 import { useTierLists } from '../composables/useTierLists.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
 import { MEDIA_CATEGORIES } from '../domain/mediaPresentation.js'
 import { CUSTOM_MEDIA_SOURCE, tierMediaKey } from '../domain/tierListCustomMedia.js'
 import { MAX_BOARD_ITEMS, TIER_LIST_TYPES } from '../domain/tierLists.js'
-import { downloadTierListPng } from '../services/tierListPng.js'
+import { downloadTierListPng, renderTierListCover } from '../services/tierListPng.js'
+import { tierListApi } from '../services/tierListRepository.js'
 
 defineProps({ openLibraryEnabled: { type: Boolean, default: openLibraryDiscoverEnabled } })
 const route = useRoute()
@@ -42,6 +46,8 @@ const insertion = ref(null)
 const announcement = ref('')
 const exportingPng = ref(false)
 const pngError = ref('')
+const coverError = ref('')
+const coverRetry = ref(0)
 const root = ref(null)
 let departure
 let trigger
@@ -55,6 +61,30 @@ const boardLanes = computed(() => draft.value ? lanes(draft.value) : [])
 const savedKeys = computed(() => new Set(saved.value?.tiers.map(tier => tier.id)))
 const discoverTypes = computed(() => draft.value?.allowedTypes.filter(type => saved.value?.allowedTypes.includes(type)) ?? [])
 const labels = Object.fromEntries(MEDIA_CATEGORIES.map(({ id, label }) => [id, label]))
+const coverSources = computed(() => new Set(boards.value.flatMap(board => board.coverSources ?? [])))
+
+watch([account, () => route.name, () => route.params.id, () => saved.value?.revision, () => saved.value?.coverId,
+  unavailable, coverRetry], ([owner, section, id, revision, coverId, missing], _, cleanup) => {
+  coverError.value = ''
+  if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing) return
+  const snapshot = saved.value
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  const isCurrent = () => !request.signal.aborted && account.value === owner && route.name === section
+    && route.params.id === id && saved.value?.revision === revision
+
+  async function generate() {
+    try {
+      const png = await renderTierListCover(snapshot, request.signal)
+      if (png && isCurrent()) await tierListApi.saveCover(id, revision, png, isCurrent)
+    } catch (error) {
+      if (isCurrent()) {
+        coverError.value = error.code === 'revision_conflict' ? 'conflict' : 'failed'
+      }
+    }
+  }
+  void generate()
+})
 
 function focusPage() {
   nextTick(() => root.value?.querySelector('h1')?.focus({ preventScroll: true }))
@@ -243,16 +273,20 @@ function drop(event) {
         <RouterLink class="tl-button tl-primary" :to="creation"><span aria-hidden="true">+</span> Create Tier List</RouterLink>
       </header>
       <div v-if="boards.length" class="tier-board-grid">
-        <article v-for="board in boards" :key="board.id" class="tier-board-card">
-          <div class="tier-board-art tier-board-art-empty tier-summary-types">
-            <span v-for="type in board.allowedTypes" :key="type"><MediaTypeIcon :type="type" /> {{ labels[type] }}</span>
-          </div>
+        <RouterLink v-for="board in boards" :key="board.id" class="tier-board-card tier-summary-link"
+          :to="boardRoute(board.id)" :aria-label="'Open ' + board.title">
+          <TierListCover :board-id="board.id" :cover-id="board.coverId">
+            <div class="tier-board-art tier-board-art-empty tier-summary-types">
+              <span v-for="type in board.allowedTypes" :key="type"><MediaTypeIcon :type="type" /> {{ labels[type] }}</span>
+            </div>
+          </TierListCover>
           <div class="tier-board-summary">
             <h2>{{ board.title }}</h2>
             <p>{{ board.itemCount }} {{ board.itemCount === 1 ? 'item' : 'items' }}</p>
-            <RouterLink class="tl-button" :to="boardRoute(board.id)" :aria-label="'Open ' + board.title">Open tier list <span aria-hidden="true">→</span></RouterLink>
+            <p v-if="board.description" class="tier-summary-description">{{ board.description }}</p>
+            <span class="tl-button" aria-hidden="true">Open tier list →</span>
           </div>
-        </article>
+        </RouterLink>
       </div>
       <section v-if="loading && !boards.length" class="tier-state" role="status">
         <h2>Loading tier lists…</h2><div class="tier-skeleton" aria-hidden="true"></div>
@@ -268,6 +302,8 @@ function drop(event) {
       <button v-if="cursor && !loadError" class="tl-button tier-load-more" type="button" :disabled="loading" @click="load(true)">
         {{ loading ? 'Loading…' : 'Load more tier lists' }}
       </button>
+      <TmdbAttribution v-if="coverSources.has('tmdb')" />
+      <RawgAttribution v-if="coverSources.has('rawg')" />
     </template>
 
     <template v-else-if="route.name === 'tier-lists-create'">
@@ -302,6 +338,11 @@ function drop(event) {
         </button>
       </div>
       <p v-if="pngError" class="tier-error" role="alert">{{ pngError }}</p>
+      <div v-if="coverError" class="tier-cover-status">
+        <p v-if="coverError === 'conflict'" role="status">The saved board changed. Reopen it to update its cover.</p>
+        <p v-else role="status">The tier list cover could not be updated.</p>
+        <button v-if="coverError === 'failed'" class="text-button" type="button" @click="coverRetry++">Retry cover</button>
+      </div>
       <header class="tier-heading tier-editor-heading">
         <div><h1 tabindex="-1">{{ draft.title || 'Untitled tier list' }}</h1><p v-if="draft.description">{{ draft.description }}</p></div>
         <button class="tl-button" type="button" :aria-expanded="detailsOpen" aria-controls="tier-board-details" :disabled="editingLocked"
@@ -434,6 +475,11 @@ function drop(event) {
 .tier-summary-types { display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 0.65rem 0.85rem; padding: 1rem; }
 .tier-summary-types span { display: inline-flex; align-items: center; gap: 0.32rem; font-size: var(--text-sm); }
 .tier-summary-types :deep(svg) { width: 1rem; height: 1rem; }
+.tier-summary-link { color: var(--color-text); text-decoration: none; }
+.tier-summary-link:focus-visible { outline: 2px solid var(--color-primary-ink); outline-offset: -3px; }
+.tier-summary-link:hover h2 { color: var(--color-primary-ink); }
+.tier-summary-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.tier-cover-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.6rem; color: var(--color-text-muted); }
 .tier-load-more { margin-top: 1rem; }
 .tier-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; overflow-wrap: anywhere; }
 .tier-comparison dt { font-weight: 700; }

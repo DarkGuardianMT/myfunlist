@@ -24,6 +24,8 @@ Public profiles require migration 009 before deploying the profile API and UI. A
 
 Community discovery requires migration 010. The migration establishes a shared publication baseline for existing Public profiles and lists. Verify that visibility and current share tokens are preserved, direct `/community` URLs load through the SPA fallback, and discovery responses use `Cache-Control: private, no-store`. [Community contract](DEVELOPMENT.md#community-discovery)
 
+Automatic Tier List covers require migration 011 before deploying with Tier Lists enabled. Include the InnoDB cover table in the private database backup. Ensure PHP zlib is available, the host accepts 1 MiB raw PNG request bodies, and the database packet limit leaves room for a 1 MiB BLOB plus statement overhead. Preserve the same-origin API headers and exclude cover responses from CDN caching. An enforced image CSP needs `blob:` for token-authenticated previews. [Cover limits and privacy](TIER_LISTS_DESIGN.md#automatic-covers)
+
 ## Layout and prerequisites
 
 - Serve the output of `npm run build` at the root of one HTTPS origin, planned as `https://myfunlist.app`. Route `/api/*` on that same origin to `backend/public/index.php`; the current API lives under `/api/v1/*`. No separate API host or CORS configuration is needed.

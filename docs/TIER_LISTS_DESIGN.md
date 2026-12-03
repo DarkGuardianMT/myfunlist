@@ -166,6 +166,16 @@ Use **Download PNG** in the editor to export the current draft in the active Lig
 
 The browser draws and downloads a single PNG. Covers that are absent, fail to load, time out or cannot be drawn because the image host restricts cross-origin access appear as placeholders with the card name still visible. Very tall boards scale down to fit the browser image allocation. Taking a PNG requires no API mutation, backend rendering or database change.
 
+## Automatic covers
+
+The owner editor renders a theme-neutral 960 × 540 PNG from the last confirmed saved ranking. It uses up to six lanes and ten artwork tiles per lane, prioritizes populated ranked lanes, and indicates overflow. Artwork uses credential-free cross-origin loading with no referrer, up to eight concurrent loads and a 6.5-second deadline. Missing or blocked images use title initials. TMDb thumbnails use the smaller image variant. The full-size download still uses the current draft and active theme.
+
+A missing cover gets one automatic attempt when the owner opens the board or saves a new revision. A failed attempt leaves the saved board available and offers a manual retry. A saved revision with identical ranked and Unranked lane data retains its existing cover. A changed ranking removes the old cover in the Save transaction. Upload happens separately and checks the owner and revision under the board lock. A second upload for a revision that already has a cover returns the existing reference. Navigation and session changes cancel pending artwork work and prevent stale uploads. Existing boards get covers lazily during owner visits. Cards use their existing collage or placeholder while a cover is unavailable.
+
+Migration 011 stores one cover record per board in InnoDB, with a server-generated opaque ID, mode, board revision, content hash, artwork credit sources and PNG bytes. The cap is 1 MiB per board and 250 covers per account. If the first PNG exceeds 1 MiB, the browser reduces the detail of the rendered artwork and encodes the same 960 × 540 canvas once more. Boards without an accepted image use the card fallback. The upload budget is 30 attempts per account per minute. PHP validates dimensions, the supported static 8-bit RGB/RGBA format, chunk checksums and pixel stream, then stores only the required image chunks. Board and account deletion cascade to the cover.
+
+Owner and discovery responses include lightweight cover references. The owner endpoint requires their session. The shared endpoint checks the current valid token and the board's current Unlisted or Public visibility. Public profile and Community discovery retain their existing Public profile and list eligibility checks. Sharing links work independently of profile visibility. Both download routes share a dedicated allowance of 180 requests per IP per minute before reading the image bytes. Cover downloads and rate-limit errors use `Cache-Control: private, no-store`. [API routes](DEVELOPMENT.md#tier-list-covers) · [Hosting requirements](DEPLOYMENT.md)
+
 ## Retained QA
 
 These results come from the implementation and review at the approved commit. The documentation and evidence cleanup did not rerun them.

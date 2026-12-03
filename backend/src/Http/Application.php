@@ -14,7 +14,7 @@ final class Application
     {
     }
 
-    public function handle(string $method, string $path): JsonResponse
+    public function handle(string $method, string $path): JsonResponse|PngResponse
     {
         $response = $this->dispatch($method, $path);
         $normalized = '/' . trim($path, '/');
@@ -26,7 +26,7 @@ final class Application
         return $response;
     }
 
-    private function dispatch(string $method, string $path): JsonResponse
+    private function dispatch(string $method, string $path): JsonResponse|PngResponse
     {
         try {
             return $this->router->dispatch($method, $path);

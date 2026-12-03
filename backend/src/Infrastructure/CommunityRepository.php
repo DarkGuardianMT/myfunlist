@@ -38,8 +38,9 @@ final class CommunityRepository
         $table = $custom ? 'lists' : 'tier_lists';
         $username = self::USERNAME;
         $published = 'GREATEST(l.published_at, u.profile_published_at)';
+        $cover = $custom ? '' : ', ' . TierListCoverRepository::referenceSql('l');
         $candidates = "SELECT l.id, l.user_id, l.title, l.description, l.share_token, u.username, u.display_name,
-            l.title AS sort_name, $published AS published_at, GREATEST(l.updated_at, $published) AS recent_at";
+            l.title AS sort_name, $published AS published_at, GREATEST(l.updated_at, $published) AS recent_at$cover";
         $where = self::PUBLIC_PROFILE . ' AND ' . self::PUBLIC_LIST;
         $values = [];
         if ($media !== '') {

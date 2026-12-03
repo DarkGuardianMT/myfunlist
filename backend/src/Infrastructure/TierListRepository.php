@@ -24,7 +24,8 @@ final class TierListRepository
 
     public function listForUser(string $userId, ?string $beforeId): array
     {
-        $sql = 'SELECT ' . self::BOARD . ', (SELECT COUNT(*) FROM tier_list_items WHERE list_id = tier_lists.id) AS item_count'
+        $sql = 'SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists')
+            . ', (SELECT COUNT(*) FROM tier_list_items WHERE list_id = tier_lists.id) AS item_count'
             . ' FROM tier_lists WHERE user_id = ?';
         $values = [$userId];
         if ($beforeId !== null) {
@@ -41,7 +42,8 @@ final class TierListRepository
     public function findForUser(string $userId, string $id, bool $write = false): ?array
     {
         // Zoek onder de eigenaar, zodat een vreemde bord-ID geen rij van die eigenaar vergrendelt.
-        $row = $this->run('SELECT ' . self::BOARD . ' FROM tier_lists FORCE INDEX (uq_tier_lists_user_id)'
+        $row = $this->run('SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists')
+            . ' FROM tier_lists FORCE INDEX (uq_tier_lists_user_id)'
             . ' WHERE user_id = ? AND id = ?' . ($write ? ' FOR UPDATE' : ' LOCK IN SHARE MODE'), [$userId, $id])->fetch();
         return $row === false ? null : self::board($row);
     }
@@ -71,7 +73,7 @@ final class TierListRepository
 
     public function findCreation(string $userId, string $key): ?array
     {
-        $row = $this->run('SELECT ' . self::BOARD . ', creation_hash FROM tier_lists'
+        $row = $this->run('SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists') . ', creation_hash FROM tier_lists'
             . ' WHERE user_id = ? AND creation_key = ? LOCK IN SHARE MODE', [$userId, $key])->fetch();
         return $row === false ? null : ['board' => self::board($row), 'hash' => $row['creation_hash']];
     }
@@ -157,7 +159,7 @@ SQL, [$id])->fetchAll();
             'id' => (string) $row['id'], 'title' => $row['title'], 'description' => $row['description'],
             'allowedTypes' => explode(',', $row['allowed_types']), 'revision' => (int) $row['revision'],
             'createdAt' => self::date($row['created_at']), 'updatedAt' => self::date($row['updated_at']),
-        ];
+        ] + TierListCoverRepository::reference($row);
     }
 
     private static function date(string $value): string

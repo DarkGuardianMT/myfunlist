@@ -9,6 +9,7 @@ use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\MediaRepository;
+use MyFunList\Infrastructure\TierListCoverRepository;
 use MyFunList\Infrastructure\TierListRepository;
 use PDO;
 use RuntimeException;
@@ -82,7 +83,35 @@ final class TierListService
 
             $this->boards()->writeLanes($id, $draft['tiers'], $draft['unranked'], $ids, replace: true);
             $this->boards()->update($user->id, $id, $draft);
-            return $this->snapshot($this->owned($user, $id));
+            $lanes = $this->boards()->lanes($id);
+            (new TierListCoverRepository($this->connection()))->synchronize($id, $board['revision'] + 1, self::coverHash($lanes));
+            return $this->snapshot($this->owned($user, $id), $lanes);
+        });
+    }
+
+    public function saveCover(AuthenticatedUser $user, string $id, int $revision, string $png): array
+    {
+        return $this->transaction(function () use ($user, $id, $revision, $png): array {
+            $covers = new TierListCoverRepository($this->connection());
+            $covers->lockOwner($user->id);
+            $board = $this->owned($user, $id, true);
+            self::requireRevision($board, $revision);
+            if ($board['coverId'] !== null) {
+                return ['coverId' => $board['coverId']];
+            }
+            if (!$covers->hasCapacity($user->id)) {
+                throw new ApiException(409, 'cover_limit', 'This account has reached its tier list cover limit.');
+            }
+            $lanes = $this->boards()->lanes($id);
+            $sources = [];
+            foreach ($lanes as $lane) {
+                foreach ($lane['items'] as $item) {
+                    if ($item['artworkImage'] !== null && in_array($item['source'], ['tmdb', 'rawg'], true)) {
+                        $sources[$item['source']] = true;
+                    }
+                }
+            }
+            return ['coverId' => $covers->insert($id, $revision, self::coverHash($lanes), array_keys($sources), $png)];
         });
     }
 
@@ -137,9 +166,14 @@ final class TierListService
         }
     }
 
-    private function snapshot(array $board): array
+    private static function coverHash(array $lanes): string
     {
-        $lanes = $this->boards()->lanes($board['id']);
+        return hash('sha256', json_encode($lanes, JSON_THROW_ON_ERROR), true);
+    }
+
+    private function snapshot(array $board, ?array $lanes = null): array
+    {
+        $lanes ??= $this->boards()->lanes($board['id']);
         if (!isset($lanes[TierListDraft::UNRANKED]) || count($lanes) < 2) {
             throw new RuntimeException('Tier List lanes are incomplete.');
         }

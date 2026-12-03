@@ -55,7 +55,7 @@ final class ListSharingService
 
     public function shared(string $kind, mixed $token): array
     {
-        if (!is_string($token) || preg_match('/^[a-f0-9]{64}$/D', $token) !== 1) {
+        if (!self::validToken($token)) {
             throw self::missing();
         }
         return $this->transaction(function (PDO $connection) use ($kind, $token): array {
@@ -73,8 +73,13 @@ final class ListSharingService
             $tiers = array_map(static fn (array $lane): array => [
                 'name' => $lane['name'], 'color' => $lane['color'], 'items' => array_map(self::card(...), $lane['items']),
             ], array_values($lanes));
-            return $list + ['tiers' => $tiers, 'unranked' => array_map(self::card(...), $unranked)];
+            return $list + ['coverId' => $row['cover_id'], 'tiers' => $tiers, 'unranked' => array_map(self::card(...), $unranked)];
         });
+    }
+
+    public static function validToken(mixed $token): bool
+    {
+        return is_string($token) && preg_match('/^[a-f0-9]{64}$/D', $token) === 1;
     }
 
     private static function card(array $media): array

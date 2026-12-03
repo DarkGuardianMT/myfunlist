@@ -13,7 +13,7 @@ final class Router
         $this->routes[$method][$path] = ['handler' => $handler, 'constraints' => $constraints];
     }
 
-    public function dispatch(string $method, string $path): JsonResponse
+    public function dispatch(string $method, string $path): JsonResponse|PngResponse
     {
         if (isset($this->routes[$method][$path]) && !str_contains($path, '{')) {
             return ($this->routes[$method][$path]['handler'])();

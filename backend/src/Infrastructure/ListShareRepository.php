@@ -23,8 +23,9 @@ final class ListShareRepository
     public function byToken(string $kind, string $token): array|false
     {
         $table = self::table($kind);
+        $cover = $kind === 'tier-lists' ? ', ' . TierListCoverRepository::referenceSql($table, withSources: false) : '';
         // De leesvergrendeling houdt de token geldig totdat de momentopname is opgehaald.
-        return $this->run("SELECT id, user_id, title, description, visibility FROM $table"
+        return $this->run("SELECT id, user_id, title, description, visibility$cover FROM $table"
             . " WHERE share_token = ? AND visibility IN ('unlisted', 'public') LOCK IN SHARE MODE", [$token])->fetch();
     }
 
@@ -51,8 +52,9 @@ final class ListShareRepository
         $table = self::table($kind);
         $count = self::itemCountSql($kind, 'l');
         $cursor = $after === null ? '' : ' AND l.id < CAST(? AS UNSIGNED)';
+        $cover = $kind === 'tier-lists' ? ', ' . TierListCoverRepository::referenceSql('l') : '';
         $values = $after === null ? [$userId] : [$userId, $after];
-        return $this->run("SELECT l.id, l.share_token, l.title, l.description, ($count) AS item_count
+        return $this->run("SELECT l.id, l.share_token, l.title, l.description, ($count) AS item_count$cover
             FROM $table l WHERE l.user_id = ? AND l.visibility = 'public' AND l.share_token IS NOT NULL$cursor
             ORDER BY l.id DESC LIMIT $pageSize", $values)->fetchAll();
     }

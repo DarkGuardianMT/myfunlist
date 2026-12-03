@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MyFunList\Lists;
 
 use MyFunList\Infrastructure\ListShareRepository;
+use MyFunList\Infrastructure\TierListCoverRepository;
 use MyFunList\TierLists\TierListMedia;
 
 final class PublicListPreview
@@ -44,7 +45,7 @@ final class PublicListPreview
             'shareToken' => $row['share_token'],
             'artwork' => $artwork[$row['id']] ?? [],
             'tierColors' => $colors[$row['id']] ?? [],
-        ], $rows);
+        ] + ($kind === 'tier-lists' ? TierListCoverRepository::reference($row) : []), $rows);
     }
 
     public static function excerpt(?string $text): ?string

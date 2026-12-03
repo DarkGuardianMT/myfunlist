@@ -60,9 +60,10 @@ $existing = $connection->query(<<<'SQL'
 SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()
 SQL)->fetchAll(PDO::FETCH_COLUMN);
 verify(array_diff($existing, ['schema_migrations', 'users', 'media', 'user_media', 'lists', 'list_items',
-    'rate_limit_counters', 'open_library_state', 'tier_lists', 'tier_list_tiers', 'tier_list_items']) === [],
+    'rate_limit_counters', 'open_library_state', 'tier_lists', 'tier_list_tiers', 'tier_list_items', 'tier_list_covers']) === [],
     'The test database contains unexpected tables; refusing to reset it.');
 
+$connection->exec('DROP TABLE IF EXISTS tier_list_covers');
 $connection->exec('DROP TABLE IF EXISTS tier_list_items');
 $connection->exec('DROP TABLE IF EXISTS tier_list_tiers');
 $connection->exec('DROP TABLE IF EXISTS tier_lists');
@@ -91,6 +92,7 @@ $versions = [
     '008_add_list_sharing' => 'pending',
     '009_add_public_profiles' => 'pending',
     '010_add_community_discovery' => 'pending',
+    '011_add_tier_list_covers' => 'pending',
 ];
 verify($runner->status() === $versions, 'Fresh migrations must be pending.');
 function migrateFixtureThrough(PDO $connection, string $database, array $versions): array
@@ -180,7 +182,8 @@ $connection->prepare("INSERT INTO lists (user_id, title, visibility, share_token
 $connection->exec("INSERT INTO users (email, password_hash) VALUES ('migration-private@example.test', 'fixture')");
 $privateUser = $connection->lastInsertId();
 
-verify($runner->migrate() === array_fill_keys($profileVersions, 'already applied')
+$communityVersions = array_slice(array_keys($versions), 0, 10);
+verify(migrateFixtureThrough($connection, $config['database'], $communityVersions) === array_fill_keys($profileVersions, 'already applied')
     + ['010_add_community_discovery' => 'applied'], 'Migration 010 must upgrade a 009 database.');
 $baseline = $connection->query("SELECT profile_published_at FROM users WHERE username = 'migration_reader'")->fetchColumn();
 verify(is_string($baseline) && $baseline > '2020-01-02'
@@ -195,6 +198,12 @@ foreach (['lists' => 'a', 'tier_lists' => 'b'] as $table => $letter) {
 }
 verify((int) $connection->query("SELECT COUNT(*) FROM lists WHERE visibility <> 'public' AND published_at IS NOT NULL")->fetchColumn() === 0,
     'Migration 010 must leave Private and Unlisted lists unpublished.');
+verify($runner->migrate() === array_fill_keys($communityVersions, 'already applied')
+    + ['011_add_tier_list_covers' => 'applied'], 'Migration 011 must upgrade a 010 database.');
+$placement->execute([$previousBoard]);
+verify((int) $placement->fetch()['revision'] === 2
+    && (int) $connection->query('SELECT COUNT(*) FROM tier_list_covers')->fetchColumn() === 0,
+    'Migration 011 must preserve existing saved boards and leave generation to owners.');
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$privateUser]);
 $connection->prepare('DELETE FROM users WHERE id = ?')->execute([$previousUser]);
 $connection->prepare('DELETE FROM media WHERE id = ?')->execute([$previousMedia]);
@@ -217,7 +226,7 @@ SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()
 SQL)->fetchAll(PDO::FETCH_COLUMN);
 sort($tables);
 verify($tables === ['list_items', 'lists', 'media', 'open_library_state', 'rate_limit_counters', 'schema_migrations',
-    'tier_list_items', 'tier_list_tiers', 'tier_lists', 'user_media', 'users'],
+    'tier_list_covers', 'tier_list_items', 'tier_list_tiers', 'tier_lists', 'user_media', 'users'],
     'The migration must create only the expected tables.');
 
 $indexes = $connection->query(<<<'SQL'
