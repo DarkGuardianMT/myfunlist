@@ -1,0 +1,51 @@
+name: Staging Tier List covers migration 011
+
+on:
+  push:
+    branches: [ops/staging-tier-covers-20261203]
+    paths: ['.github/workflows/staging-tier-cover-migration.yml']
+
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.repository == 'DarkGuardianMT/myfunlist' && github.ref == 'refs/heads/ops/staging-tier-covers-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm approved GitHub refs and HTTPS transport
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/operations/staging-tier-cover-http.mjs preflight
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: node scripts/diagnostics/configure-preflight-ssh.mjs
+      - name: Confirm staging target and pause API writes
+        run: bash scripts/operations/run-staging-tier-cover-migration.sh gate
+      - name: Verify the pause and drain prior requests
+        run: |
+          node scripts/operations/staging-tier-cover-http.mjs paused
+          sleep 30
+      - name: Back up, apply and verify migration 011
+        run: bash scripts/operations/run-staging-tier-cover-migration.sh apply
+      - name: Restore original access on pre-DDL failure
+        if: failure()
+        run: |
+          test -f "$RUNNER_TEMP/staging-preflight/config" || exit 0
+          bash scripts/operations/run-staging-tier-cover-migration.sh abort
+      - name: Remove runner SSH material
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight"
