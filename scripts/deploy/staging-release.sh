@@ -29,7 +29,7 @@ http_status() {
   local output=$1 path=$2 scope=$3
   local args=()
   if [[ "$scope" == private ]]; then args=(--header "@$state/probe-header"); fi
-  curl --silent --show-error --connect-timeout 8 --max-time 12 \
+  curl --disable --proto '=https' --silent --show-error --connect-timeout 8 --max-time 12 \
     --header 'Cache-Control: no-cache' "${args[@]}" --output "$output" --write-out '%{http_code}' "$origin$path"
 }
 

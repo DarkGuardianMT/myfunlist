@@ -95,7 +95,13 @@ function checkTierListCovers(PDO $database, ListsHttpClient $a, ListsHttpClient 
     verifyLists($a->request('PATCH', '/api/v1/profile', $profile, $aToken)['status'] === 200, 'Could not publish the cover fixture profile.');
     $profilePath = '/api/v1/public-profiles/' . $profile['username'] . '?kind=tier-lists';
     $communityPath = '/api/v1/community?kind=tier-lists&q=Cover%20verification';
-    $discover = static fn (string $path): array => array_column($guest->request('GET', $path)['json']['data']['items'], 'coverId');
+    $discover = static function (string $path) use ($guest): array {
+        $response = $guest->request('GET', $path);
+        $items = $response['json']['data']['items'] ?? null;
+        verifyLists($response['status'] === 200 && is_array($items),
+            'Cover discovery must return items, received HTTP ' . $response['status'] . '.');
+        return array_column($items, 'coverId');
+    };
     $unlisted = $share('unlisted');
     $shared = $guest->request('GET', '/api/v1/shared/tier-lists', shareToken: $unlisted);
     verifyLists($read($unlisted)['body'] === $png && $shared['json']['data']['coverId'] === $replacement

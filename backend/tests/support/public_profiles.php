@@ -187,14 +187,22 @@ function checkPublicProfiles(
     $save(['displayName' => null, 'username' => null, 'biography' => null, 'avatarUrl' => null]);
     $other->request('PATCH', $profile, ['displayName' => null] + $initial, $otherToken);
 
-    for ($attempt = 0; $attempt < 75; $attempt++) {
-        $response = $read();
-        if ($response['status'] === 429) break;
+    $policy = 'public_profile_ip';
+    $limits = require dirname(__DIR__, 2) . '/config/rate_limits.php';
+    try {
+        // Ook over een venstergrens moet deze geïsoleerde limiettest een 429 zien.
+        for ($attempt = 0; $attempt < 2 * $limits[$policy]['limit'] + 1; $attempt++) {
+            $response = $read();
+            if ($response['status'] === 429) break;
+        }
+        verifyLists($response['status'] === 429 && $response['json']['error']['code'] === 'rate_limited'
+            && in_array('Cache-Control: private, no-store', $response['headers'], true)
+            && array_filter($response['headers'], static fn (string $header): bool => str_starts_with($header, 'Retry-After: ')),
+            'Anonymous profile reads must enforce the IP limit with a retry interval and no-store.');
+    } finally {
+        // De coverfixtures draaien direct daarna op hetzelfde wegwerp-IP.
+        $database->prepare('DELETE FROM rate_limit_counters WHERE policy = ?')->execute([$policy]);
     }
-    verifyLists($response['status'] === 429 && $response['json']['error']['code'] === 'rate_limited'
-        && in_array('Cache-Control: private, no-store', $response['headers'], true)
-        && array_filter($response['headers'], static fn (string $header): bool => str_starts_with($header, 'Retry-After: ')),
-        'Anonymous profile reads must enforce the IP limit with a retry interval and no-store.');
 }
 
 function verifyConcurrentProfileClaims(array $ids, string $username): void
