@@ -1,5 +1,15 @@
 # MyFunList project history
 
+This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
+
+## Independent project reviews — 3 December 2026
+
+Claude and Codex independently reviewed main at [`359c803`](https://github.com/DarkGuardianMT/myfunlist/commit/359c8037804a5388dd04a6f756219b676d68c796). The Claude report used source inspection. The Codex report added targeted Node tests, PHP syntax checks and GitHub workflow metadata. Neither review established live feature acceptance for that baseline. The original reports and comparison remain in the local MyFunList workspace at `reports/claude/independent-project-review.md`, `reports/codex/independent-project-review.md` and `workspace/myfunlist-review-karsilastirmasi.md` (paths relative to the parent of the canonical clone).
+
+Both reviews recommended retaining the existing stack and prioritizing account isolation, bounded provider work, controlled signup and verifiable releases. The release entries in this history record the account and release work delivered afterward. The comparison identified provider-call and request-duration budgets, account and storage quotas, Open Library contention and reservation recovery as follow-up decisions. It also preserved proposals to measure large Library payloads, Custom List membership scans and Community queries, and to move production Tier List code out of `prototypes/`. Library statistics appeared as a product recommendation. The [agreed sequence](../PROJECT_CONTEXT.md#development-sequence) records the current priorities.
+
+Review recommendations for public release include controlled registration and a support/recovery route for invited beta, then verified email, password reset and an account deletion/export process before open registration. Public images and Community need an image/privacy policy, reporting and moderation, and independent disable controls. Host acceptance includes client-IP handling, tested security headers/CSP, backup and restore, and monitoring. Privacy, terms and provider rights still need owner decisions. Email changes, anime, social features, season-level tracking and provider resynchronization remain deferred. [Release checklist](DEPLOYMENT.md#public-release-checklist)
+
 ## Staging deployment invocation hotfix — 3 December 2026
 
 The hotfix runs the uploaded release script by filename so Bash supplies `BASH_SOURCE[0]` to the existing entry point. The workflow stores the script in the private incoming directory with mode 600. A synthetic regression executes the actual Actions activation step through upload and SSH stand-ins, then checks the activated commit, retained release and incoming-directory cleanup. [First rollout and manual recovery](#ci-and-deployment-reliability-staging-release--3-december-2026)
@@ -44,7 +54,7 @@ Isolated Chromium loopback checks covered delayed Library loading and retry, acc
 
 ## Account and Library reliability review — 3 December 2026
 
-The review reproduces cross-account continuation of a legacy import and fixes the account boundary, separates session readiness from Library reads, recovers open Custom Lists after deferred Library removals, and adds session revocation with migration 012. The staging release below remains the verified baseline. [Project context](../PROJECT_CONTEXT.md#account-and-library-reliability)
+The review reproduces cross-account continuation of a legacy import and fixes the account boundary, separates session readiness from Library reads, recovers open Custom Lists after deferred Library removals, and adds session revocation with migration 012. See the staging release above for the verification record. [Project context](../PROJECT_CONTEXT.md#account-and-library-reliability)
 
 ## Automatic Tier List covers staging release — 3 December 2026
 

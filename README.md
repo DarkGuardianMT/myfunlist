@@ -71,18 +71,22 @@ and MariaDB 10.4 or MySQL 8.0.16+. Make `php` and `composer` available on your t
 Keep real `.env` files and credentials out of Git. Every `VITE_` value is browser-visible;
 never use frontend variables for private credentials. Use a local database for this setup.
 
-For tests, API documentation, and troubleshooting, see [Development](docs/DEVELOPMENT.md).
-For hosting, security configuration, and release checks, see [Deployment](docs/DEPLOYMENT.md).
-
 ## Project Status
 
-MyFunList is under active development. Staging includes Tier List custom media, migration 007 and PNG export.
-Custom Lists and Tier Lists support anonymous sharing links. The public profiles review adds opt-in profiles and brings an account's Public lists together. Public launch, anime, and social features remain future work.
-See [Project context](PROJECT_CONTEXT.md) for the current baseline and [Project history](docs/PROJECT_HISTORY.md) for milestones, UI audits and verification records.
+Current staging, project priorities, and release gaps are in [Project context](PROJECT_CONTEXT.md).
+Sharing includes Private, Unlisted and Public lists, opt-in public profiles, and Community discovery.
+Password changes revoke other sessions. Public registration and account recovery remain separate work.
 
-Email verification, password reset, email changes, and account deletion are not implemented.
-Password changes renew the current session but do not invalidate other sessions.
-Private staging checks must pass before public registration opens.
+## Documentation
+
+| Need | Reference |
+| --- | --- |
+| Agent working rules | [AGENTS.md](AGENTS.md), shared with Claude Code through [CLAUDE.md](CLAUDE.md) |
+| Current baseline and agreed sequence | [Project context](PROJECT_CONTEXT.md) |
+| Local setup, tests and API contracts | [Development](docs/DEVELOPMENT.md) |
+| Hosting, release and recovery | [Deployment](docs/DEPLOYMENT.md) |
+| UI implementation and local verification | [Design system](docs/UI_DESIGN_SYSTEM.md) and [Headless UI QA](docs/HEADLESS_UI_QA.md) |
+| Earlier decisions, rollout evidence and QA reports | [Project history](docs/PROJECT_HISTORY.md) |
 
 ## Third-Party Services
 
