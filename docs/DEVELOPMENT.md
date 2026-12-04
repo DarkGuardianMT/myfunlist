@@ -76,7 +76,9 @@ If using an Apache virtual host instead, set its document root to `backend/publi
 
 ## Verification
 
-From the repository root:
+Choose checks by risk under the [working rules](../AGENTS.md#verification). For an isolated frontend change, target the relevant Node test file, for example `node --test tests/apiClient.test.js`. The [PR workflow](../.github/workflows/verify-pr.yml) chooses broader jobs from the merge diff.
+
+From the repository root, select the relevant commands:
 
 ```sh
 npm test
@@ -89,7 +91,7 @@ composer --working-dir=backend run test:api
 These commands do not modify databases or contact live providers. Provider tests cover HTTP error mapping/protections, discovery, and detail normalization. API tests cover routing, public detail responses, and the real bootstrap/middleware/limiter pipeline with provider and counter-storage doubles; the latter accepts only counter SQL and rejects application-table access. The separate guarded MySQL rate-limit suite remains necessary to verify actual database persistence and concurrent workers.
 Run `composer validate --strict` from `backend/` to check the backend package configuration.
 
-The provider suite runs Open Library adapter/cache/admission and transaction-failure tests with PDO and HTTP doubles; no running database or live provider is needed. The separate `composer --working-dir=backend run test:open-library-mysql` command requires the isolated database safeguards below and applies migrations only to `myfunlist_test`. It tests real concurrent processes, migration compatibility and crash/rollback behavior with synthetic HTTP. It is also included in guarded `composer test`. A missing database is a failure, not a simulated concurrency pass. See [the MySQL architecture and validation report](OPEN_LIBRARY_MYSQL_BUDGET.md). Keep the real pilot disabled. CI retains the database-independent provider/API suites and does not run the MySQL suite.
+The provider suite runs Open Library adapter/cache/admission and transaction-failure tests with PDO and HTTP doubles; no running database or live provider is needed. The separate `composer --working-dir=backend run test:open-library-mysql` command requires the isolated database safeguards below and applies migrations only to `myfunlist_test`. It tests real concurrent processes, migration compatibility and crash/rollback behavior with synthetic HTTP. It is also included in guarded `composer test`. A missing database is a failure, not a simulated concurrency pass. See [the MySQL architecture and validation report](OPEN_LIBRARY_MYSQL_BUDGET.md). Keep the real pilot disabled. The PHP-only PR job uses the database-independent provider/API suites. The guarded database PR job runs the full Composer suite, including the MySQL Open Library checks.
 
 The Discover view uses the existing `GET /api/v1/pilot/open-library/search` contract. `VITE_OPEN_LIBRARY_DISCOVER_ENABLED` is absent/false by default; the blocked view sends no pilot requests. Books defaults to Open Library when this flag is true and to Google Books otherwise. Explicit provider URLs take precedence; errors never switch providers. See [Discover defaults and return state](DISCOVER_PROVIDER_STATE.md). This flag is public UI configuration, not backend authorization. The backend requires private pilot/shared-budget flags, migration 005 singleton, User-Agent and stable secret. Public access additionally requires the exact private public switch; otherwise tester sessions/allowlist apply. The [Library integration](OPEN_LIBRARY_LIBRARY_INTEGRATION.md) supports exact selected-Edition saving from the trusted server cache and persisted public details, without new upstream requests or an edition-catalogue route. See the [public access rollout](OPEN_LIBRARY_PUBLIC_ACCESS.md) and [MySQL requirements](OPEN_LIBRARY_MYSQL_BUDGET.md#migration-and-activation-requirements); historical file-lock diagnostics are not active setup prerequisites. Anonymous queryless deployment verification requires exactly 404/401/422 for configured `disabled`/`tester-only`/`public` modes respectively; public validation consumes IP admission without upstream I/O.
 
@@ -196,10 +198,12 @@ Authentication is not stored in browser localStorage. Production session storage
   The name is optional, non-unique, and at most 80 Unicode characters after trimming. Email is read-only.
 - `POST /api/v1/account/password` accepts `{"currentPassword":"...","newPassword":"..."}` and returns 204 on success.
   It keeps the current session authenticated while rotating its ID and CSRF token; fetch a new token before another mutation.
-  Other sessions are not invalidated.
+  Other sessions are revoked through the account session version.
 
 Registration and password changes require 12–128 characters. With PHP's `PASSWORD_DEFAULT` fallback,
 passwords are also limited to 72 bytes. Argon2id is used when available.
+
+The protected API checks the durable session version on every authenticated request. Password change updates the hash and increments the version atomically before rotating the current session ID and CSRF token. Older sessions receive 401 on their next protected request. Login uses the version of the credential snapshot it verified and a conditional rehash to protect against concurrent password changes. Requests authorized before a password change may finish under their original identity. Migration 012 initializes existing accounts at version 1. Pre-upgrade sessions must sign in again. Follow the [deployment procedure](DEPLOYMENT.md#database-backup-and-rollback) for the authentication cutover.
 
 #### Public profiles
 
@@ -234,6 +238,12 @@ List search matches title, description, owner username and owner display name. P
 The response contains `{items, nextPage, tierListsEnabled}`. A list card reuses the public-profile list projection and adds `owner: {username, displayName}`. Only Public lists with a current valid share token and a Public owner with a valid username qualify. People cards contain username, display name, biography excerpt, avatar URL and counts of the same eligible lists. When Tier Lists are disabled, the Tier List count is omitted. People can appear with zero Public lists. Ineligible lists and profiles do not contribute to page availability, results or counts. Share links remain valid under their existing list-level settings when a profile becomes Private.
 
 Migration 010 assigns one UTC migration-time baseline to existing Public profiles and Public lists because their historical publication dates are unavailable. A profile starts a new publication period each time it becomes Public. A list starts a new publication period each time it becomes Public from Private or Unlisted. Leaving Public clears that record’s publication date. A list’s discovery date is the later of its own publication and its owner’s profile publication. Link replacement and username changes preserve the current publication period. Recently updated uses the later of discovery and saved list changes for lists, and the most recent saved public profile field change or publication for People.
+
+### Account and Library reliability
+
+- Sign-in, registration and session restoration finish once the identity is known. A shared account-scoped Library request runs separately, with an 11-second deadline and retry. The Library distinguishes loading, empty, loaded and failed outcomes. Tracking availability remains unknown after a failed read until a read succeeds. A protected request returning 401 still expires the session.
+- Legacy import captures the account and authentication generation. It checks them before each continuation and write, and stops on logout, expiry or account change. The Library read and import API compare the expected account with the authenticated session. Already-dispatched work can finish for its original account. Saved batches and the browser copy support an explicit duplicate-safe retry. Interruption feedback is scoped to the matching account and browser-copy fingerprint during the current app instance.
+- Remove/Undo defers deletion for eight seconds and preserves the original entry and memberships on Undo. Open Custom Lists reconcile after committed deletion. Stale reads cannot repopulate invalidated details, and failed reconciliation offers a retry. [Remove/Undo behavior](LIBRARY_REMOVE_UNDO.md)
 
 ### Library
 
@@ -321,7 +331,7 @@ Changing visibility or choosing **Replace link** revokes the old link. Private c
 
 ## Headless browser QA and review workflow
 
-Select local checks by risk. Playwright runs separately from Node unit tests and the build. Start with the affected spec or scenario, using Chromium headless, synthetic responses and the dedicated loopback Vite server. Generate detailed evidence when the review needs it. [Working rules](../AGENTS.md) · [Headless UI QA](HEADLESS_UI_QA.md)
+Playwright runs separately from Node unit tests and the build. Use [Headless UI QA](HEADLESS_UI_QA.md) for the local harness and evidence procedure, and [Independent PR review](../AGENTS.md#independent-pr-review) for the reviewer handoff.
 
 ## Third-party attribution
 

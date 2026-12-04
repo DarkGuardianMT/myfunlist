@@ -1,8 +1,26 @@
 # MyFunList project history
 
+This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
+
+## Independent project reviews — 3 December 2026
+
+Claude and Codex independently reviewed main at [`359c803`](https://github.com/DarkGuardianMT/myfunlist/commit/359c8037804a5388dd04a6f756219b676d68c796). The Claude report used source inspection. The Codex report added targeted Node tests, PHP syntax checks and GitHub workflow metadata. Neither review established live feature acceptance for that baseline. The original reports and comparison remain in the local MyFunList workspace at `reports/claude/independent-project-review.md`, `reports/codex/independent-project-review.md` and `workspace/myfunlist-review-karsilastirmasi.md` (paths relative to the parent of the canonical clone).
+
+Both reviews recommended retaining the existing stack and prioritizing account isolation, bounded provider work, controlled signup and verifiable releases. The release entries in this history record the account and release work delivered afterward. The comparison identified provider-call and request-duration budgets, account and storage quotas, Open Library contention and reservation recovery as follow-up decisions. It also preserved proposals to measure large Library payloads, Custom List membership scans and Community queries, and to move production Tier List code out of `prototypes/`. Library statistics appeared as a product recommendation. The [agreed sequence](../PROJECT_CONTEXT.md#development-sequence) records the current priorities.
+
+Review recommendations for public release include controlled registration and a support/recovery route for invited beta, then verified email, password reset and an account deletion/export process before open registration. Public images and Community need an image/privacy policy, reporting and moderation, and independent disable controls. Host acceptance includes client-IP handling, tested security headers/CSP, backup and restore, and monitoring. Privacy, terms and provider rights still need owner decisions. Email changes, anime, social features, season-level tracking and provider resynchronization remain deferred. [Release checklist](DEPLOYMENT.md#public-release-checklist)
+
 ## Staging deployment invocation hotfix — 3 December 2026
 
-The hotfix runs the uploaded release script by filename so Bash supplies `BASH_SOURCE[0]` to the existing entry point. The script runs from the private incoming directory with mode 600. A synthetic regression executes the actual Actions activation step through upload and SSH stand-ins, then checks the activated commit, retained release and incoming-directory cleanup. Live automated activation awaits an approved merge. [First rollout and manual recovery](#ci-and-deployment-reliability-staging-release--3-december-2026)
+The hotfix runs the uploaded release script by filename so Bash supplies `BASH_SOURCE[0]` to the existing entry point. The workflow stores the script in the private incoming directory with mode 600. A synthetic regression executes the actual Actions activation step through upload and SSH stand-ins, then checks the activated commit, retained release and incoming-directory cleanup. [First rollout and manual recovery](#ci-and-deployment-reliability-staging-release--3-december-2026)
+
+The owner approved PR #31 at `2de40fc68268ec8790485969a16919e78cfb6663` against main `5dcf0d27a96ee23259b43d574aa0a1d5e7ef7244`. Required PR verification passed. Preflight verified the pinned host, normal HTTPS access, the live checkout, private configuration, recovery files, database identity and ledger through 012. The recent backup passed checksum, gzip, native completion and 12-table coverage checks. Its isolated restore record was present. This invocation-only change used the existing verified backup and required no migration. The squash commit `ec29f829d596dc88c9bf7c891edb2a31d4d9e6f6` matched the reviewed tree. [PR #31](https://github.com/DarkGuardianMT/myfunlist/pull/31) · [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47209683507)
+
+The first deployment attempt passed the named-file invocation, candidate Composer preparation and database checks. It stopped during maintenance verification, before activating any files. The saved state and timing point to the public SPA maintenance probe. The response status was unavailable. The script restored the original access rules, and independent HTTPS and host checks confirmed the previous release still served traffic. [First deployment attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47213390917/attempts/1)
+
+The second Actions attempt completed the cutover without changing staging files by hand. The job took 106 seconds, with 45.5 seconds in the upload and activation step. It prepared candidate dependencies, verified database readiness, enforced the HTTPS gate and 30-second request drain, activated the release, checked both release IDs and restored normal access. Independent HTTPS probes saw maintenance 503 responses from the SPA and API, then normal access with the new PHP release at 23:08 CET. Actions cleaned up its SSH credentials after activation. [Successful deployment attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47213390917/attempts/2)
+
+Post-deployment HTTPS checks confirmed matching release IDs, health and `Cache-Control: no-store` on separate connections, normal anonymous access, and the queryless public Open Library 422 `validation_error` response. All 20 linked frontend assets matched their on-host SHA-256 digests. Pinned SSH verified the live checkout, original private configuration and API routing, cleanup of the successful attempt's incoming directory, and the prior application snapshot with its original index, vendor files and access rules. These were HTTP and host checks, with limited direct access to effective web-worker OPcache settings.
 
 ## CI and deployment reliability staging release — 3 December 2026
 
@@ -36,7 +54,7 @@ Isolated Chromium loopback checks covered delayed Library loading and retry, acc
 
 ## Account and Library reliability review — 3 December 2026
 
-The review reproduces cross-account continuation of a legacy import and fixes the account boundary, separates session readiness from Library reads, recovers open Custom Lists after deferred Library removals, and adds session revocation with migration 012. The staging release below remains the verified baseline. [Project context](../PROJECT_CONTEXT.md#account-and-library-reliability)
+The review reproduces cross-account continuation of a legacy import and fixes the account boundary, separates session readiness from Library reads, recovers open Custom Lists after deferred Library removals, and adds session revocation with migration 012. See the staging release above for the verification record. [Project context](../PROJECT_CONTEXT.md#account-and-library-reliability)
 
 ## Automatic Tier List covers staging release — 3 December 2026
 

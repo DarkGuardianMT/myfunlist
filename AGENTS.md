@@ -1,30 +1,31 @@
 # Working in MyFunList
 
-Read [Project context](PROJECT_CONTEXT.md) before editing. Use current code and tests as the source of truth, and consult only the guides relevant to the change.
+## Scope and Git
 
-- Keep changes focused and preserve working behavior. Use Vue 3, JavaScript, plain CSS and the existing PHP 8.2+ REST API with PDO/MySQL/MariaDB. Backend changes must be in scope. Get approval for architecture changes, TypeScript or new frameworks. Add dependencies only when needed.
-- Write user-facing explanations, identifiers and Conventional Commits in English. Write useful code comments in Dutch.
+- Use the canonical Git clone (`repository/` in the local workspace). Verify its root, remote, branch, HEAD and working tree. Use the requested branch and PR, or start `review/<task-name>` from verified current `origin/main`.
+- Confirm scope and acceptance criteria. Inspect existing code and tests, identify regression risks, and make a focused, complete change. Read [Project context](PROJECT_CONTEXT.md) for the baseline, priorities or feature boundaries. Open only relevant references.
+- Preserve unrelated work and isolate it with a worktree if needed. After relevant local checks, commit and push scoped changes and open or update the focused PR. Never commit or push directly to `main`. Rewriting shared history requires an explicit request.
+- Keep Vue 3, JavaScript, plain CSS and the PHP 8.2+ REST API with PDO/MySQL/MariaDB. Architecture changes, TypeScript and new frameworks require approval. Add dependencies only as needed. Use English for identifiers, Conventional Commits, technical write-ups and default replies. Write useful code comments in Dutch.
 
-## Choose checks by risk
+## Verification
 
-| Change | Verification |
-| --- | --- |
-| Documentation only | Check claims, commands, Markdown, links and the docs-only diff. Skip application tests. |
-| Isolated fix | Run the smallest relevant regression checks. Lint changed PHP. Check affected visuals in headless Chromium when useful. Build if the change can affect the build or bundled behavior. |
-| Feature or shared behavior | Run affected unit, PHP/API or provider suites and targeted headless flows. Build for frontend features. Expand to full suites when the regression surface warrants it. |
-| Auth, ownership, migrations, persistence, provider budgets, concurrency or deployment | Cover relevant failure cases and broader regressions. Use guarded database tests for schema or persistence changes. Add independent review or CI when the risk warrants it or the owner requests it. |
+- Choose focused [local checks](docs/DEVELOPMENT.md#verification). Lint changed PHP. Build for frontend features and bundle-affecting changes. Expand coverage for shared behavior and failure paths involving auth, ownership, schema, persistence, provider budgets, concurrency or deployment.
+- Let GitHub Actions run routine broader checks. Verify planned jobs and `PR verification` at the current PR head and base. Repeat passing checks after material changes in code, environment, risk or evidence. For docs-only work, verify claims, commands, Markdown, links, scope and `git diff --check`. Skip application tests unless technically justified.
+- Use only a disposable isolated loopback database for database-writing tests, including `composer test`, with explicit `APP_ENV=testing` and exact `DB_DATABASE=myfunlist_test`. Never run resets or destructive tests on development, staging or production data. Prefer the guarded MariaDB CI job for broad database checks. [Database test procedure](docs/DEVELOPMENT.md#database-and-http-tests)
+- Agent UI QA uses the dedicated isolated [headless Chromium suite](docs/HEADLESS_UI_QA.md), with synthetic fixtures and unexpected traffic blocked. Keep Open Library off outside explicit synthetic harnesses. Do not use visible browsers, desktop input automation, existing sessions, real accounts, live providers or live environments for this QA. Report headless failures and distinguish local tests, CI, headless QA, staging HTTP checks and independent live QA.
 
-Avoid rerunning passing checks without a change in code, environment, risk or evidence. Existing deployment CI remains required. Report checks run, failures and material limits, distinguishing automated tests, local browser QA, staging HTTP checks and independent live-browser QA.
+## Independent PR review
 
-Use [Headless UI QA](docs/HEADLESS_UI_QA.md) for browser checks. Use only fresh, isolated headless Chromium contexts, synthetic fixtures, a dedicated loopback server and blocked unexpected external requests. Keep Open Library off outside explicit synthetic harnesses. Never use a visible browser, headed/debug/UI mode, desktop input automation, an existing session, a persistent profile, real accounts, live providers or staging/production. Report headless failures.
+- Use a separate Codex or Claude Code session. Pin base and head SHAs, compare the PR diff with acceptance criteria, inspect relevant code and tests, and check actual CI results. Recheck after a head or base change.
+- Keep review read-only. Lead with actionable regressions, security or data risks, and material coverage gaps. Report severity, file and line, trigger and impact. Distinguish blockers from optional improvements and state review limits.
 
-A short PR summary and actual check results suffice for routine work. Detailed QA reports, checked-in screenshots and extra CI are optional. Share evidence when requested or useful for a substantial review or reproducible failure. Inspect images before sharing and sanitize outputs. Preserve historical reports, measurements, screenshots and archives. Archive and remove only new temporary evidence before an approved merge unless the owner approves retention.
+## Security and releases
 
-Update [Project context](PROJECT_CONTEXT.md) for meaningful current-state or architectural changes. Record milestones in [Project history](docs/PROJECT_HISTORY.md).
+- Preserve auth, session/CSRF checks, account isolation, API contracts and provider trust and rate limits. Keep secrets, private data, backups and real environment files out of agent context, Git and logs. Every `VITE_` value is browser-visible.
+- Merge and deployment require explicit owner approval. Merging to `main` triggers staging deployment. Branch deletion requires a verified merge and separate owner approval.
+- Keep staging and production separate. Follow [Deployment](docs/DEPLOYMENT.md) for pinned SSH, independently verified database identity, private backup and restore checks, migration readiness, the HTTPS maintenance gate and request drain, and recovery. Stop on unexpected migration state or failure. Verify the actual workflow and deployed release before reporting success.
 
-## Security, data and releases
+## Project records and handoff
 
-- Preserve authentication, sessions, CSRF, account ownership, API contracts and provider trust/rate-limit boundaries. Keep secrets, real environment files, private data and backups out of Git and logs. Every `VITE_` value is browser-visible.
-- Never run destructive migrations, resets, schema rebuilds or database integration tests on development, staging or production data. Database-writing tests, including `composer test`, require explicit `APP_ENV=testing`, exact `DB_DATABASE=myfunlist_test`, a loopback host and an isolated disposable database. Standard verification uses MariaDB 11.8.9, `utf8mb4_unicode_ci`, native PDO and UTC. Prefer the guarded PR CI job for broad database verification. [Development](docs/DEVELOPMENT.md#database-and-http-tests)
-- Fetch `origin/main` and use the requested review branch, or start `review/<task-name>` from current `origin/main`. Preserve unrelated work using a separate worktree when needed. After relevant checks pass, commit and push the scoped changes to the review branch and open a PR. Never commit or push directly to `main`. Force-push or rewrite history only if explicitly requested.
-- Merge and deployment require explicit owner approval. Merging to `main` triggers staging deployment. Follow [Deployment](docs/DEPLOYMENT.md) for target, private backup and migration checks. Stop on unexpected migration state or failure. Verify the deployed workflow result separately. Branch deletion requires a verified merge and separate approval.
+- Update [Project context](PROJECT_CONTEXT.md) for meaningful current-state or roadmap changes and [Project history](docs/PROJECT_HISTORY.md) for milestones and decisions. Keep detailed release evidence in history. Fold routine deployment records into the next meaningful implementation PR. A routine rollout alone does not warrant a new docs PR.
+- Summarize changes, PR and commit, verification results, and material failures, blockers, limits or assumptions. Follow [QA evidence handling](docs/HEADLESS_UI_QA.md#optional-evidence) for reports and screenshots, and preserve historical reports, images, measurements and archives.
