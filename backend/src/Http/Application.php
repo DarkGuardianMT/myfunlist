@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MyFunList\Http;
 
 use MyFunList\Infrastructure\DatabaseUnavailable;
+use MyFunList\RateLimit\RateLimitExceeded;
 use MyFunList\RateLimit\RateLimitUnavailable;
 use Throwable;
 
@@ -40,6 +41,9 @@ final class Application
         } catch (DatabaseUnavailable) {
             error_log('API database check failed');
             return JsonResponse::error(503, 'service_unavailable', 'Service unavailable.');
+        } catch (RateLimitExceeded $exception) {
+            return JsonResponse::error(429, 'rate_limited', $exception->getMessage(),
+                ['Retry-After' => (string) $exception->retryAfter, 'Cache-Control' => 'no-store']);
         } catch (RateLimitUnavailable) {
             error_log('API rate limit storage failed');
             return JsonResponse::error(503, 'service_unavailable', 'Service unavailable.');

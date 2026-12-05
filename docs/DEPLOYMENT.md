@@ -121,6 +121,14 @@ Run `npm run build`, then `npm run preview -- --host 127.0.0.1 --port 4173 --str
 - [ ] **Application:** register, login, logout, Profile edit, password change; Book, Movie, TV, and Game searches; Library add/update/remove; Lists create/edit/membership/delete; F5 persistence; second account cannot read or mutate the first account's data.
 - [ ] **Operations:** private server logs capture safe 500/503 and provider failure categories; test provider unavailability; verify backup location, access, and restore record.
 
+## Resource protection release verification
+
+Before approving activation, review sanitized aggregate account sizes and counts against the [limits](../backend/config/resource_limits.php). Include Library entries, lists, memberships, boards, cover counts and PNG bytes. Record only threshold/distribution summaries. Confirm growth handling for accounts already above a limit. No cleanup or data changes are required.
+
+Confirm the active credential or project allowances, reset windows, and other users of each quota privately. The application defaults are short-term safeguards. TMDb describes approximate traffic limits, RAWG publishes monthly plan tiers, and Google Books identifies usage by project or key. The deployed plan and billing/reset windows were not independently verified. Check whether browser Google Books usage shares the backend project's quota. Choose any longer-window limits after that evidence is available. [TMDb](https://developer.themoviedb.org/docs/rate-limiting) · [RAWG](https://rawg.io/apidocs) · [Google Books](https://developers.google.com/books/docs/v1/using)
+
+With separate approval, verify PHP-observed client IP from two known egress networks through the normal staging path, including forwarding-header stability, and check worker limits, session handling and Open Library contention. Keep forwarded headers untrusted in the application and resolve proxy address restoration with the host if needed. Record sanitized findings and keep the existing Open Library recovery procedure. [Client-IP check](OPEN_LIBRARY_PUBLIC_ACCESS.md#required-private-release-record) · [Reservation recovery](OPEN_LIBRARY_MYSQL_BUDGET.md#failure-and-recovery-behavior)
+
 ## Public release checklist
 
 - [ ] All private staging checks pass on the exact intended commit and configuration; complete the local visual checklist.

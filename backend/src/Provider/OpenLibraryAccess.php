@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MyFunList\Provider;
 
+use MyFunList\Http\ApiException;
+
 final class OpenLibraryAccess
 {
     private function __construct(
@@ -17,6 +19,14 @@ final class OpenLibraryAccess
         $value = static fn (string $key): mixed => $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
         return new self($value('OPEN_LIBRARY_PILOT_ENABLED') === 'true',
             $value('OPEN_LIBRARY_PUBLIC_ACCESS_ENABLED') === 'true');
+    }
+
+    public function requireResolution(string $userId): void
+    {
+        if (!$this->enabled) throw new ApiException(404, 'not_found', 'Route not found.');
+        if (!$this->public && !$this->isTester($userId)) {
+            throw new ApiException(403, 'forbidden', 'Open Library pilot access is restricted.');
+        }
     }
 
     public function isTester(string $userId): bool

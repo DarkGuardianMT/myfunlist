@@ -2,7 +2,7 @@ import { ApiError, request } from './apiClient.js'
 import { readLegacyLibrary } from './legacyLibrary.js'
 
 const COMPLETED_PREFIX = 'myfunlist_import_completed_'
-const MAX_ITEMS = 200
+const MAX_ITEMS = 50
 const MAX_BYTES = 120 * 1024
 const encoder = new TextEncoder()
 
@@ -69,24 +69,51 @@ export function importChunks(items) {
   return chunks
 }
 
-export async function importLegacyItems(items, { accountId, isCurrent = () => true, signal } = {}) {
+export async function importLegacyItems(items, { accountId, isCurrent = () => true, signal, progress } = {}) {
   const timestamp = new Date().toISOString()
-  const chunks = importChunks(items.map((item) => toImportItem(item, timestamp)))
-  const summary = { total: items.length, imported: 0, existing: 0, duplicate: 0, failed: 0, pending: items.length }
-  for (const chunk of chunks) {
+  const chunks = progress ? [...progress.chunks] : importChunks(items.map((item) => toImportItem(item, timestamp)))
+  const summary = progress ? { ...progress.summary }
+    : { total: items.length, imported: 0, existing: 0, duplicate: 0, failed: 0, pending: items.length }
+  const interrupted = () => new ApiError('Import interrupted.', 0, 'stale_request')
+  const invalid = () => new ApiError('The import returned an invalid response.', 0, 'invalid_response')
+
+  while (chunks.length > 0) {
+    const chunk = chunks[0]
     try {
-      if (!isCurrent()) throw new ApiError('Import interrupted.', 0, 'stale_request')
+      if (!isCurrent()) throw interrupted()
       const result = await request('/api/v1/library/import', {
-        method: 'POST', body: { items: chunk }, isCurrent, signal,
+        method: 'POST', body: { items: chunk }, isCurrent, signal, timeoutMs: 12000,
         headers: accountId === undefined ? undefined : { 'X-Account-Id': accountId },
       })
-      if (!isCurrent()) throw new ApiError('Import interrupted.', 0, 'stale_request')
-      for (const status of ['imported', 'existing', 'duplicate', 'failed']) {
-        summary[status] += Number(result.summary?.[status] ?? 0)
+      if (!isCurrent()) throw interrupted()
+      const statuses = ['imported', 'existing', 'duplicate', 'failed']
+      const counts = statuses.map((status) => result.summary?.[status])
+      const indices = result.continuation ? result.continuation.indices : []
+      if (counts.some((count) => !Number.isInteger(count) || count < 0)
+        || counts.reduce((total, count) => total + count, 0) !== chunk.length
+        || !Array.isArray(indices) || new Set(indices).size !== indices.length || indices.length > counts[3]
+        || indices.some((index) => !Number.isInteger(index) || index < 0 || index >= chunk.length
+          || result.results?.[index]?.status !== 'failed')) throw invalid()
+
+      for (const [index, status] of statuses.entries()) summary[status] += counts[index]
+      summary.failed -= indices.length
+      summary.pending -= chunk.length - indices.length
+
+      if (indices.length === 0) {
+        chunks.shift()
+        continue
       }
-      summary.pending -= chunk.length
+
+      chunks[0] = indices.map((index) => chunk[index])
+      const { reason, retryAfter } = result.continuation
+      // Ga alleen verder bij aantoonbare voortgang en zonder serverpauze.
+      if (reason || indices.length === chunk.length) {
+        const error = new ApiError('Import paused.', 0, reason || 'import_deferred')
+        if (Number.isInteger(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter
+        return { summary, error, progress: { chunks, summary } }
+      }
     } catch (error) {
-      return { summary, error }
+      return { summary, error, progress: { chunks, summary } }
     }
   }
   return { summary, error: null }

@@ -30,6 +30,7 @@ use MyFunList\Library\LibraryImportService;
 use MyFunList\Lists\ListService;
 use MyFunList\Lists\ListSharingService;
 use MyFunList\Provider\CurlProviderHttpClient;
+use MyFunList\Provider\ProviderAdmission;
 use MyFunList\Provider\ProviderMediaResolver;
 use MyFunList\Provider\OpenLibraryPilot;
 use MyFunList\Provider\OpenLibraryAccess;
@@ -58,13 +59,15 @@ $auth = new AuthController(
 );
 $profile = new ProfileController(new ProfileService($users, $passwords), $session);
 $middleware = new AuthMiddleware($session, new SessionCurrentUserProvider($session, $users));
-$limits = new RateLimitMiddleware(new RateLimiter($database, require __DIR__ . '/rate_limits.php'));
+$limiter = new RateLimiter($database, require __DIR__ . '/rate_limits.php');
+$limits = new RateLimitMiddleware($limiter);
+$providerAdmission = new ProviderAdmission($limiter);
 $pilot = OpenLibraryPilot::fromEnvironment(new CurlProviderHttpClient());
-$providers = new ProviderMediaResolver(new CurlProviderHttpClient(), new OpenLibraryMediaResolver($pilot,
+$providers = new ProviderMediaResolver(new CurlProviderHttpClient($providerAdmission), new OpenLibraryMediaResolver($pilot,
     static fn (string $id): ?array => (new MediaRepository($database->connect()))->findByIdentity('open-library', 'book', $id)));
-$libraryService = new LibraryService($database, $providers);
-$library = new LibraryController($libraryService, new LibraryImportService($libraryService));
-$lists = new ListController(new ListService($database));
+$libraryService = new LibraryService($database, $providers, $limiter);
+$library = new LibraryController($libraryService, new LibraryImportService($libraryService, $providerAdmission));
+$lists = new ListController(new ListService($database, $limiter));
 $discover = new DiscoverController($providers);
 $media = new MediaController($providers);
 $openLibrary = new OpenLibraryController($pilot);
@@ -113,10 +116,12 @@ $router->add('POST', '/api/v1/account/password', $middleware->requireUser(
 ));
 $router->add('GET', '/api/v1/library', $middleware->requireUser([$library, 'list']));
 $router->add('POST', '/api/v1/library', $middleware->requireUser(
-    $middleware->csrf([$library, 'add']),
+    $middleware->csrf($middleware->releaseSession(
+        static fn (AuthenticatedUser $user): JsonResponse => $providerAdmission->forAccount($user->id, fn () => $library->add($user)),
+    )),
 ));
 $router->add('POST', '/api/v1/library/import', $middleware->requireUser(
-    $middleware->csrf($limits->user('import_user', [$library, 'import'])),
+    $middleware->csrf($middleware->releaseSession($limits->user('import_user', [$library, 'import']))),
 ));
 $router->add('PATCH', '/api/v1/library/{entryId}', $middleware->requireUser(
     $middleware->csrf([$library, 'update']),
@@ -153,7 +158,7 @@ $router->add('GET', '/api/v1/profile/preview', $middleware->requireUser([$public
 $router->add('GET', '/api/v1/public-profiles/{username}', $limits->ip('public_profile_ip', [$publicProfiles, 'show']),
     ['username' => static fn (string $segment): bool => $segment !== '']);
 if ($tierListsEnabled) {
-    $boards = new TierListService($database);
+    $boards = new TierListService($database, $limiter);
     $tierLists = new TierListController($boards, new TierListMediaPreparation($database, $providers, $openLibraryAccess));
     $covers = new TierListCoverController($database, $boards);
     $details = $tierListsPath . '/{id}';
@@ -165,7 +170,7 @@ if ($tierListsEnabled) {
     $router->add('DELETE', $details, $middleware->requireUser($middleware->csrf([$tierLists, 'delete'])), $id);
     $coverId = ['coverId' => TierListCoverController::validId(...)];
     $router->add('PUT', $details . '/cover', $middleware->requireUser(
-        $middleware->csrf($limits->user('tier_list_cover_user', [$covers, 'upload'])),
+        $middleware->csrf($middleware->releaseSession($limits->user('tier_list_cover_user', [$covers, 'upload']))),
     ), $id);
     $router->add('GET', $details . '/cover/{coverId}', $middleware->requireUser(
         $limits->ip('tier_list_cover_download_ip', [$covers, 'owned']),
@@ -173,7 +178,11 @@ if ($tierListsEnabled) {
     $router->add('GET', '/api/v1/shared/tier-lists/cover/{coverId}',
         $limits->ip('tier_list_cover_download_ip', [$covers, 'shared']), $coverId);
     $router->add('POST', $details . '/media/prepare', $middleware->requireUser(
-        $middleware->csrf($limits->user('tier_list_prepare_user', [$tierLists, 'prepare'])),
+        $middleware->csrf($middleware->releaseSession($limits->user('tier_list_prepare_user',
+            static fn (AuthenticatedUser $user, string $id): JsonResponse => $providerAdmission->forAccount(
+                $user->id, fn () => $tierLists->prepare($user, $id),
+            ),
+        ))),
     ), $id);
 }
 

@@ -1,4 +1,5 @@
 <script setup>
+import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { lanes, moveMedia, removeMedia, UNRANKED } from '../../prototypes/tier-lists/board.js'
@@ -47,6 +48,7 @@ const announcement = ref('')
 const exportingPng = ref(false)
 const pngError = ref('')
 const coverError = ref('')
+const coverMessage = ref('')
 const coverRetry = ref(0)
 const root = ref(null)
 let departure
@@ -66,6 +68,7 @@ const coverSources = computed(() => new Set(boards.value.flatMap(board => board.
 watch([account, () => route.name, () => route.params.id, () => saved.value?.revision, () => saved.value?.coverId,
   unavailable, coverRetry], ([owner, section, id, revision, coverId, missing], _, cleanup) => {
   coverError.value = ''
+  coverMessage.value = ''
   if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing) return
   const snapshot = saved.value
   const request = new AbortController()
@@ -79,7 +82,9 @@ watch([account, () => route.name, () => route.params.id, () => saved.value?.revi
       if (png && isCurrent()) await tierListApi.saveCover(id, revision, png, isCurrent)
     } catch (error) {
       if (isCurrent()) {
-        coverError.value = error.code === 'revision_conflict' ? 'conflict' : 'failed'
+        coverError.value = error.code === 'revision_conflict' ? 'conflict'
+          : error.code === 'cover_limit' ? 'capacity' : 'failed'
+        coverMessage.value = resourceErrorMessage(error, 'The tier list cover could not be updated.')
       }
     }
   }
@@ -340,7 +345,7 @@ function drop(event) {
       <p v-if="pngError" class="tier-error" role="alert">{{ pngError }}</p>
       <div v-if="coverError" class="tier-cover-status">
         <p v-if="coverError === 'conflict'" role="status">The saved board changed. Reopen it to update its cover.</p>
-        <p v-else role="status">The tier list cover could not be updated.</p>
+        <p v-else role="status">{{ coverMessage }}</p>
         <button v-if="coverError === 'failed'" class="text-button" type="button" @click="coverRetry++">Retry cover</button>
       </div>
       <header class="tier-heading tier-editor-heading">

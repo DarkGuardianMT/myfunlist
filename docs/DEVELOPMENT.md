@@ -153,6 +153,14 @@ docker stop myfunlist-parity
 
 Use the database job on the review PR when local parity is unnecessary. Documentation and other low-risk PRs avoid that job. Plan any persistent server upgrade separately with a private backup, verified isolated restore and explicit cutover approval.
 
+## Resource protection
+
+[Resource limits](../backend/config/resource_limits.php) defines the application defaults. Catalogue-backed saves and existing entries need no provider HTTP. TMDb, RAWG and server-side Google Books share one allowance for each provider across Discover, Detail, Library and Tier List Prepare. Admission runs just before the outbound transfer and commits all counters together. Public reads and imports share a lower ceiling, with an additional limit on import. Two staggered 10-second windows prevent an immediate double burst at a single boundary. These are admission ceilings, while concurrent worker capacity depends on host latency and process limits. Browser Google Books requests stay outside the server limiter and may share the same Google project quota.
+
+Library Add limits new-entry attempts to 60/minute per account. The same account can hold 5,000 Library entries, 100 Custom Lists, 20,000 Custom List memberships, 50 Tier List boards and 50 automatic covers of up to 1 MiB each. Custom List and board creation share a 20/hour account limit. Checks serialize growth under the owner row. Existing over-limit content remains readable, editable, and removable. Duplicate-safe operations do not require new capacity. Cover capacity does not block board saves or local PNG export. Releases of these limits use the existing schema.
+
+For selected authenticated slow writes, the session lock is released after identity, session version, expected account and CSRF checks. An already authorized request can finish under its original account. First-time Open Library Edition resolution through Library or Tier Lists requires the applicable pilot access. Saved Library metadata and persisted Detail remain readable without new provider work. Open Library keeps its singleton reservation, pacing and manual recovery procedure. [Open Library budget](OPEN_LIBRARY_MYSQL_BUDGET.md) · [Release verification](DEPLOYMENT.md#resource-protection-release-verification)
+
 ## API conventions
 
 The JSON API is versioned under `/api/v1`. Successful responses use a `data` envelope, except 204 responses;
@@ -277,7 +285,9 @@ Import accepts identity and personal state, for example:
 }
 ```
 
-The API accepts up to 200 items and a 128 KiB body per batch; the frontend stays below 120 KiB.
+The API accepts the legacy envelope of up to 200 items and 128 KiB. The frontend targets 50 items and stays below 120 KiB. A batch processes at most 50 distinct items, starts at most four upstream transfers, and stops starting work at its eight-second application deadline. The server clamps each transfer to the remaining time. Import allows 40 batches/hour per account. Database and host timings can extend the overall HTTP response beyond the application deadline.
+
+Deferred entries retain `status: "failed"` and count in `summary.failed` for older clients. An additive `continuation` lists those request indices, an optional pause reason and retry delay. Current clients show the pending count and can resume in the same account session. They advance automatically only when a local batch bound left work pending after confirmed progress, and pause on throttling, quota exhaustion or provider unavailability. Completed writes and the original browser copy are retained. Reloading can restart from that copy and safely encounter existing entries.
 Existing account state wins conflicts. The frontend offers an explicit import, preserves the browser copy
 for recovery, and leaves partial failures retryable.
 

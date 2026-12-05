@@ -82,6 +82,10 @@ try {
     }
     [$userA, $userB] = array_map(static fn (string $id): AuthenticatedUser => new AuthenticatedUser($id), $users);
     $identity = ['source' => 'open-library', 'mediaType' => 'book', 'sourceId' => 'OL202M'];
+    $_ENV['OPEN_LIBRARY_PILOT_ENABLED'] = 'true';
+    $_ENV['OPEN_LIBRARY_PUBLIC_ACCESS_ENABLED'] = 'false';
+    $_ENV['OPEN_LIBRARY_TESTER_USER_IDS'] = $userA->id;
+    rejectSavedEdition(static fn () => $library->add($userB, ['media' => (object) $identity]), 403);
     $added = $library->add($userA, ['media' => (object) $identity]);
     $mediaIds[] = (new MediaRepository($db))->findByIdentity('open-library', 'book', 'OL202M')['id'];
     $entry = $added['item']; $entryId = $entry['userMedia']['id'];

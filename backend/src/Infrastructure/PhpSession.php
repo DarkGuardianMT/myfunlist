@@ -49,6 +49,13 @@ final class PhpSession
         }
     }
 
+    public function close(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE && !session_write_close()) {
+            throw new RuntimeException('Session could not be closed.');
+        }
+    }
+
     public function csrfToken(): string
     {
         $this->start();

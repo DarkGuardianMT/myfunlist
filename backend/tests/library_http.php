@@ -336,7 +336,8 @@ try {
     $baseUrl = 'http://127.0.0.1:' . $port;
     $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
         'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test',
-        'TMDB_API_TOKEN' => '', 'RAWG_API_KEY' => '',
+        // PHP op Windows kan lege procesvariabelen verliezen. De resolvers trimmen spaties.
+        'TMDB_API_TOKEN' => ' ', 'RAWG_API_KEY' => ' ', 'GOOGLE_BOOKS_API_KEY' => ' ',
     ]);
     $process = proc_open(
         [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', 'public', 'public/index.php'],

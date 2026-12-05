@@ -9,6 +9,10 @@ use JsonException;
 
 final class CurlProviderHttpClient implements ProviderHttpClient
 {
+    public function __construct(private readonly ?ProviderAdmission $admission = null)
+    {
+    }
+
     public function get(string $url, array $headers = []): array
     {
         $handle = curl_init($url);
@@ -36,6 +40,13 @@ final class CurlProviderHttpClient implements ProviderHttpClient
         ]);
 
         try {
+            if ($this->admission !== null) {
+                $remaining = $this->admission->admit((string) parse_url($url, PHP_URL_HOST));
+                curl_setopt_array($handle, [
+                    CURLOPT_CONNECTTIMEOUT_MS => min(3000, $remaining),
+                    CURLOPT_TIMEOUT_MS => $remaining,
+                ]);
+            }
             if (!curl_exec($handle)) {
                 throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
             }

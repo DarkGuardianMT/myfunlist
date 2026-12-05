@@ -4,17 +4,17 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging runs [PR #31](https://github.com/DarkGuardianMT/myfunlist/pull/31) at `ec29f829d596dc88c9bf7c891edb2a31d4d9e6f6`, with migration 012 and both Tier Lists gates enabled. The first automated attempt stopped at maintenance verification and restored access to PR #30. The retry completed entirely in Actions. Independent HTTPS and host checks verified the release and its assets. The verified private backup and previous application snapshot are retained. Public launch at `myfunlist.app` remains a separate decision. [Release evidence and limits](docs/PROJECT_HISTORY.md#staging-deployment-invocation-hotfix--3-december-2026)
+Hostinger staging runs [PR #32](https://github.com/DarkGuardianMT/myfunlist/pull/32) at `c154bb81f7a130997be3cf6f7c7312bd67858fca`, with migration 012 and both Tier Lists gates enabled. The staging workflow passed and independent HTTPS checks confirmed matching release IDs. Public launch at `myfunlist.app` remains a separate decision. [Release evidence](docs/PROJECT_HISTORY.md#context-and-agent-workflows-staging-release--4-december-2026)
 
 ## Development sequence
 
 | State | Work |
 | --- | --- |
-| Completed | Account & Library Reliability ([PR #29](https://github.com/DarkGuardianMT/myfunlist/pull/29)), CI & Deployment Reliability ([PR #30](https://github.com/DarkGuardianMT/myfunlist/pull/30)), Deployment Hotfix ([PR #31](https://github.com/DarkGuardianMT/myfunlist/pull/31)) |
-| Current | Context Engineering & Documentation Improvement ([PR #32](https://github.com/DarkGuardianMT/myfunlist/pull/32)) |
-| Next, in order | Provider & Resource Protection → Custom Tier List Covers → Library Statistics → Performance & Code Quality |
+| Completed | Account & Library Reliability ([PR #29](https://github.com/DarkGuardianMT/myfunlist/pull/29)), CI & Deployment Reliability ([PR #30](https://github.com/DarkGuardianMT/myfunlist/pull/30)), Deployment Hotfix ([PR #31](https://github.com/DarkGuardianMT/myfunlist/pull/31)), Context Engineering & Documentation Improvement ([PR #32](https://github.com/DarkGuardianMT/myfunlist/pull/32)) |
+| Current | Provider & Resource Protection |
+| Next, in order | Custom Tier List Covers → Library Statistics → Performance & Code Quality |
 
-This is the agreed sequence. Review recommendations inform each task. Budget thresholds, quota policy, cover behavior, statistics definitions and performance targets still need task-level decisions. [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
+This is the agreed sequence. Review recommendations inform each task. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
 
 ## Architecture and data boundaries
 

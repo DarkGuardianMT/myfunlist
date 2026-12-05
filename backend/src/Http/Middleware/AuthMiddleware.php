@@ -30,6 +30,15 @@ final class AuthMiddleware
         };
     }
 
+    public function releaseSession(callable $next): Closure
+    {
+        return function (...$arguments) use ($next): JsonResponse|PngResponse {
+            $this->session->close();
+
+            return $next(...$arguments);
+        };
+    }
+
     public function requireUser(callable $next): Closure
     {
         return function (...$arguments) use ($next): JsonResponse|PngResponse {

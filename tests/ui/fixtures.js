@@ -32,6 +32,8 @@ export const test = base.extend({
     const state = { offline: false, expectedFailures: 0, authChecks: 0, googleRequests: 0, pilotRequests: 0,
       openLibraryHarness: false, pilotRespond: null, pilotSearches: [], googleItems: null, artwork: {}, apiResponses: {}, apiCalls: [] }
     const expectedNetworkFailures = new Set()
+    const expectedAborts = new WeakSet()
+    state.expectAbort = request => expectedAborts.add(request)
     const expectedHttpFailures = new Set()
     const expectedStatuses = new Set()
     // Bestaande regressies kiezen licht expliciet; Cinematic-tests controleren ook de standaard.
@@ -45,7 +47,8 @@ export const test = base.extend({
       events.consoleErrors++
     })
     page.on('requestfailed', request => {
-      if (!expectedNetworkFailures.has(request)) events.failedRequests++
+      const cancelled = expectedAborts.has(request) && request.failure()?.errorText === 'net::ERR_ABORTED'
+      if (!cancelled && !expectedNetworkFailures.has(request)) events.failedRequests++
     })
     page.on('response', response => {
       // De anonieme sessiecontrole krijgt bewust een synthetische 401.
