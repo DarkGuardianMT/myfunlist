@@ -1,4 +1,5 @@
 <script setup>
+import { resourceErrorMessage } from '../services/apiClient.js'
 import { ref, watch } from 'vue'
 import { useAuth } from '../composables/useAuth.js'
 import { useLists } from '../composables/useLists.js'
@@ -84,7 +85,7 @@ async function submitCreate() {
     }
   } catch (error) {
     if (currentUser.value?.id === accountId) {
-      formError.value = error.fields?.title || error.fields?.description || error.fields?.list || error.message
+      formError.value = error.fields?.title || error.fields?.description || error.fields?.list || resourceErrorMessage(error, error.message)
     }
   } finally {
     isCreating.value = false

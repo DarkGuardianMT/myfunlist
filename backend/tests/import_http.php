@@ -334,7 +334,8 @@ SQL);
     }
     $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
         'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test',
-        'TMDB_API_TOKEN' => '', 'RAWG_API_KEY' => '', 'GOOGLE_BOOKS_API_KEY' => '',
+        // PHP op Windows kan lege procesvariabelen verliezen. De resolvers trimmen spaties.
+        'TMDB_API_TOKEN' => ' ', 'RAWG_API_KEY' => ' ', 'GOOGLE_BOOKS_API_KEY' => ' ',
         'TMP' => $tempDir, 'TEMP' => $tempDir, 'TMPDIR' => $tempDir,
     ]);
     $process = proc_open(
@@ -389,7 +390,16 @@ SQL);
         'total' => 4, 'imported' => 0, 'existing' => 2, 'duplicate' => 1, 'failed' => 1,
     ] && $live['json']['data']['results'][2]['error']['code'] === 'provider_unavailable'
         && !str_contains($live['body'], 'TMDB_API_TOKEN'),
-        'Live import must return a safe per-item summary.');
+        'Live import must return a safe per-item summary: ' . json_encode([$live['status'],
+            $live['json']['data']['summary'] ?? null, array_column($live['json']['data']['results'] ?? [], 'error'),
+            $live['json']['data']['continuation'] ?? null, $live['json']['error']['code'] ?? null]));
+    $partialData = $live['json']['data'];
+    $oldStatuses = ['imported', 'existing', 'duplicate', 'failed'];
+    $oldClientWouldComplete = $partialData['summary']['failed'] === 0;
+    verifyImport(!$oldClientWouldComplete && $partialData['continuation']['indices'] === [2]
+        && $partialData['continuation']['reason'] === 'provider_unavailable'
+        && array_diff(array_column($partialData['results'], 'status'), $oldStatuses) === [],
+        'A deferred item must count as failed to old clients and be resumable for new clients.');
     $list = $client->request('GET', '/api/v1/library');
     verifyImport($list['status'] === 200 && count($list['json']['data']) === 4,
         'Live import must preserve existing account Library data.');
@@ -432,7 +442,8 @@ SQL);
     $lookupUser->execute([$emailC]);
     $freshUserId = (string) $lookupUser->fetchColumn();
     $limiter = new RateLimiter(new Database(), require dirname(__DIR__) . '/config/rate_limits.php');
-    for ($attempt = 0; $attempt < 120; $attempt++) {
+    $hourlyLimit = (require dirname(__DIR__) . '/config/rate_limits.php')['import_user']['limit'];
+    for ($attempt = 0; $attempt < $hourlyLimit; $attempt++) {
         $limiter->check('import_user', $freshUserId);
     }
     $beforeBlocked = (int) $connection->query('SELECT COUNT(*) FROM user_media')->fetchColumn();

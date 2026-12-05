@@ -120,9 +120,20 @@ namespace MyFunList\Infrastructure {
                 }
                 $board = $this->boards[$params[1]] ?? null;
                 return $board !== null && $board['user_id'] === $params[0] ? [['allowed_types' => $board['allowed_types']]] : [];
+            } elseif ($sql === 'SELECT id FROM users WHERE id = ? FOR UPDATE') {
+                return [['id' => $params[0]]];
+            } elseif ($sql === 'SELECT COUNT(*) FROM tier_lists WHERE user_id = ?') {
+                return [['count' => count(array_filter($this->boards, static fn (array $board): bool => $board['user_id'] === $params[0]))]];
             } elseif (str_starts_with($sql, 'INSERT INTO rate_limit_counters ')) {
-                if ($params[0] !== 'tier_list_prepare_user') throw new \RuntimeException('Wrong preparation policy.');
-                $this->preparationCounts[$params[1]] = ($this->preparationCounts[$params[1]] ?? 0) + 1;
+                if ($params[0] === 'collection_create_user') {
+                    $this->preparationCounts[$params[1]] ??= 0;
+                } elseif ($params[0] === 'tier_list_prepare_user') {
+                    $this->preparationCounts[$params[1]] = ($this->preparationCounts[$params[1]] ?? 0) + 1;
+                } else {
+                    throw new \RuntimeException('Unexpected rate policy.');
+                }
+            } elseif (str_starts_with($sql, 'UPDATE rate_limit_counters SET request_count = request_count + 1')) {
+                $this->preparationCounts[$params[1]]++;
             } elseif (str_starts_with($sql, 'SELECT request_count FROM rate_limit_counters ')) {
                 return [['request_count' => $this->preparationCounts[$params[1]]]];
             } elseif (str_starts_with($sql, 'DELETE FROM rate_limit_counters ')) {
@@ -292,6 +303,11 @@ namespace {
     {
         $GLOBALS['tierListBody'] = is_string($body) ? $body : json_encode($body, JSON_THROW_ON_ERROR);
         $response = $app->handle($method, $path);
+        if (str_ends_with($path, '/media/prepare') && $status === 200) {
+            check(session_status() === PHP_SESSION_NONE, 'Preparation must release the authenticated session.');
+        }
+        // De CLI-fixture heropent de sessie zodat de volgende stap een ander account kan instellen.
+        if (session_status() === PHP_SESSION_NONE && session_id() !== '') session_start();
         check($response->status === $status, "Unexpected status for {$method} {$path}: {$response->status} {$response->body()}");
         $headers = (new ReflectionProperty(JsonResponse::class, 'headers'))->getValue($response);
         check($headers['Cache-Control'] === 'private, no-store',

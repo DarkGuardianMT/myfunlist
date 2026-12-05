@@ -1,4 +1,5 @@
 <script setup>
+import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import LibraryAddButton from './LibraryAddButton.vue'
@@ -54,12 +55,12 @@ async function save() {
     unverifiable.value = error.code === 'edition_unavailable'
     feedback.value = error.code === 'edition_unavailable'
       ? 'This edition could not be verified. Submit the search again, then check the returned edition before saving.'
-      : error.status === 429 || error.status === 503
+      : resourceErrorMessage(error, error.status === 503
         ? 'Saving is temporarily unavailable. Please wait before trying again.'
-        : 'This edition could not be added. Please try again.'
+        : 'This edition could not be added. Please try again.')
     if ([429, 503].includes(error.status)) {
       waiting.value = true
-      timer = setTimeout(() => { waiting.value = false }, Math.max(60, error.retryAfter || 0) * 1000)
+      timer = setTimeout(() => { waiting.value = false }, (error.retryAfter || 60) * 1000)
     }
   } finally {
     if (requestVersion === version) busy.value = false

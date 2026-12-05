@@ -6,9 +6,11 @@ namespace MyFunList\Lists;
 
 use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Http\ApiException;
+use MyFunList\Infrastructure\AccountQuota;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\ListRepository;
 use MyFunList\Infrastructure\UserMediaRepository;
+use MyFunList\RateLimit\RateLimiter;
 use PDO;
 use Throwable;
 
@@ -18,7 +20,7 @@ final class ListService
     private ?ListRepository $lists = null;
     private ?UserMediaRepository $library = null;
 
-    public function __construct(private readonly Database $database)
+    public function __construct(private readonly Database $database, private readonly ?RateLimiter $limiter = null)
     {
     }
 
@@ -56,9 +58,21 @@ final class ListService
     public function create(AuthenticatedUser $user, array $input): array
     {
         $changes = self::changes($input, true);
-        $id = $this->lists()->create($user->id, $changes['title'], $changes['description'] ?? null);
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            AccountQuota::lockOwner($connection, $user->id);
+            AccountQuota::requireCapacity($connection, 'lists', $user->id);
+            $this->limiter?->admit(['collection_create_user' => $user->id], $connection);
+            $id = $this->lists()->create($user->id, $changes['title'], $changes['description'] ?? null);
+            $list = $this->lists()->findForUser($user->id, $id);
+            $connection->commit();
 
-        return $this->lists()->findForUser($user->id, $id);
+            return $list;
+        } catch (Throwable $exception) {
+            if ($connection->inTransaction()) $connection->rollBack();
+            throw $exception;
+        }
     }
 
     public function update(AuthenticatedUser $user, string $listId, array $input): array
@@ -86,6 +100,7 @@ final class ListService
         $connection = $this->connection();
         $connection->beginTransaction();
         try {
+            AccountQuota::lockOwner($connection, $user->id);
             if ($this->lists()->findForUser($user->id, $listId) === null) {
                 throw self::missingList();
             }
@@ -98,6 +113,11 @@ final class ListService
             if ($this->library()->findById($user->id, $entryId) === null) {
                 throw new ApiException(404, 'entry_not_found', 'Library entry not found.');
             }
+            if ($this->lists()->hasItem($listId, $entryId)) {
+                $connection->commit();
+                return false;
+            }
+            AccountQuota::requireCapacity($connection, 'memberships', $user->id);
             $added = $this->lists()->addItem($user->id, $listId, $entryId);
             if ($added) {
                 $this->lists()->touch($user->id, $listId);

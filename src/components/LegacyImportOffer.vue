@@ -10,7 +10,7 @@ const { offerVisible, isImporting, canStartImport, importSummary, importError, d
       <p>We found items saved in this browser. Import them into your account?</p>
       <div class="import-offer__actions">
         <button type="button" :disabled="!canStartImport" @click="startImport">
-          {{ isImporting ? 'Importing…' : 'Import' }}
+          {{ isImporting ? 'Importing…' : importSummary ? 'Resume import' : 'Import' }}
         </button>
         <button type="button" class="text-button" :disabled="isImporting" @click="dismissImport">
           Not now

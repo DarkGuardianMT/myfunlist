@@ -1,4 +1,4 @@
-import { ApiError, request } from './apiClient.js'
+import { ApiError, rateLimitMessage, request } from './apiClient.js'
 
 const SEARCH_TIMEOUT_MS = 11000
 
@@ -36,7 +36,7 @@ export function searchGames(query, options = {}) {
 function errorMessage(error, provider, noun) {
   if (error instanceof ApiError) {
     if (error.code === 'rate_limited') {
-      return error.message
+      return error.retryAfter ? rateLimitMessage(error) : error.message
     }
     if (error.code === 'provider_unavailable') {
       return `${provider} is temporarily unavailable. Please try again in a moment.`

@@ -1,4 +1,5 @@
 <script setup>
+import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import LibraryAddButton from './LibraryAddButton.vue'
@@ -47,11 +48,11 @@ async function mutate(action, failureMessage, restoreControl = () => {}) {
     if (version !== contextVersion) return
     feedbackType.value = 'status'
     feedback.value = message || ''
-  } catch {
+  } catch (error) {
     if (version !== contextVersion) return
     restoreControl()
     feedbackType.value = 'alert'
-    feedback.value = failureMessage
+    feedback.value = resourceErrorMessage(error, failureMessage)
   } finally {
     if (version === contextVersion) busy.value = false
   }

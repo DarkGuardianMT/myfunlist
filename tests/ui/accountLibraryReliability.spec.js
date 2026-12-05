@@ -59,3 +59,80 @@ test('an open list keeps Undo and recovers after a committed Library removal', a
   expect(await cards.getByRole('heading').allTextContents()).toEqual(unaffected.slice(1))
   expect(sandbox.apiCalls.filter(call => call === 'DELETE /api/v1/library/101')).toHaveLength(1)
 })
+
+async function seedImport(page) {
+  const saved = JSON.stringify({ version: 2, items: ['legacy-a', 'legacy-b'].map(sourceId => ({
+    media: { source: 'google-books', mediaType: 'book', sourceId, title: sourceId },
+    userMedia: { mediaKey: 'google-books:book:' + sourceId, status: 'reading', rating: null,
+      addedAt: '2021-01-01T00:00:00Z' },
+  })) })
+  await page.addInitScript(raw => localStorage.setItem('myfunlist_library', raw), saved)
+  return saved
+}
+
+test('a throttled partial import waits and resumes only pending items', async ({ page, sandbox }) => {
+  const { state } = fullApp(sandbox)
+  const saved = await seedImport(page)
+  const sent = []
+  sandbox.apiResponses['POST /api/v1/library/import'] = request => {
+    expect(request.headers()['x-account-id']).toBe(state.user.id)
+    sent.push(request.postDataJSON().items.map(item => item.media.sourceId))
+    return { json: { data: sent.length === 1 ? {
+      summary: { imported: 1, existing: 0, duplicate: 0, failed: 1 },
+      results: [{ status: 'imported' }, { status: 'failed' }],
+      continuation: { indices: [1], reason: 'rate_limited', retryAfter: 5 },
+    } : { summary: { imported: 1, existing: 0, duplicate: 0, failed: 0 } } } }
+  }
+  await page.clock.install()
+  await page.goto('/library')
+  const offer = page.getByRole('region', { name: 'Import saved browser items' })
+  await offer.getByRole('button', { name: 'Import', exact: true }).click()
+  const resume = offer.getByRole('button', { name: 'Resume import' })
+  await expect(resume).toBeDisabled()
+  await expect(offer.getByRole('alert')).toContainText('Try again in 5 sec')
+  await expect(offer.getByRole('status')).toContainText('1 still pending')
+  expect(sent).toEqual([['legacy-a', 'legacy-b']])
+  await page.clock.fastForward(5000)
+  await resume.click()
+  await expect(offer.getByRole('status')).toContainText('2 imported')
+  expect(sent).toEqual([['legacy-a', 'legacy-b'], ['legacy-b']])
+  expect(await page.evaluate(() => localStorage.getItem('myfunlist_library'))).toBe(saved)
+})
+
+test('an in-flight partial import cannot continue under another account', async ({ page, sandbox }) => {
+  const { state } = fullApp(sandbox)
+  const saved = await seedImport(page)
+  const previous = state.user.id
+  const started = Promise.withResolvers()
+  const delayed = Promise.withResolvers()
+  const sent = []
+  sandbox.apiResponses['POST /api/v1/library/import'] = request => {
+    sent.push(request.headers()['x-account-id'])
+    sandbox.expectAbort(request)
+    started.resolve()
+    return delayed.promise
+  }
+  sandbox.apiResponses['POST /api/v1/auth/login'] = () => {
+    state.user = { ...state.user, id: '84', email: 'second@example.test' }
+    state.authenticated = true
+    return { json: { data: { user: state.user } } }
+  }
+  await page.goto('/profile')
+  const offer = page.getByRole('region', { name: 'Import saved browser items' })
+  await offer.getByRole('button', { name: 'Import', exact: true }).click()
+  await started.promise
+  await page.locator('.profile-logout').click()
+  await expect(page).toHaveURL(/\/$/)
+  delayed.resolve({ json: { data: {
+    summary: { imported: 1, existing: 0, duplicate: 0, failed: 1 },
+    results: [{ status: 'imported' }, { status: 'failed' }],
+    continuation: { indices: [1], reason: null, retryAfter: null },
+  } } })
+  await page.getByRole('link', { name: 'Login', exact: true }).filter({ visible: true }).first().click()
+  await page.getByLabel('Email', { exact: true }).fill('second@example.test')
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only')
+  await page.getByRole('button', { name: 'Login', exact: true }).click()
+  await expect(offer.getByRole('button', { name: 'Import', exact: true })).toBeVisible()
+  expect(sent).toEqual([previous])
+  expect(await page.evaluate(() => localStorage.getItem('myfunlist_library'))).toBe(saved)
+})

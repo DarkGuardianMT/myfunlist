@@ -1,7 +1,7 @@
 import { computed, readonly, ref } from 'vue'
 import { authTransitions, currentUser } from './authState.js'
 import { useLibrary } from './useLibrary.js'
-import { getAuthEpoch } from '../services/apiClient.js'
+import { getAuthEpoch, rateLimitMessage } from '../services/apiClient.js'
 import {
   importLegacyItems, isImportCompleted, legacyCandidate, markImportCompleted,
   importFingerprint,
@@ -15,6 +15,9 @@ let candidate = []
 const dismissed = new Set()
 const interrupted = new Set()
 let activeImport = null
+let resume = null
+const retryWaiting = ref(false)
+let retryTimer
 
 export function interruptLegacyImport() {
   if (!activeImport) return false
@@ -32,6 +35,9 @@ export function resetImportPrompt() {
   importSummary.value = null
   importError.value = ''
   candidate = []
+  resume = null
+  retryWaiting.value = false
+  clearTimeout(retryTimer)
 }
 
 export function checkLegacyImport() {
@@ -58,7 +64,7 @@ export function useLegacyImport() {
   }
 
   async function startImport() {
-    if (!currentUser.value || !candidate.length || isImporting.value || authTransitions.value) return
+    if (!currentUser.value || !candidate.length || isImporting.value || retryWaiting.value || authTransitions.value) return
     const userId = currentUser.value.id
     const epoch = getAuthEpoch()
     const items = candidate
@@ -70,7 +76,10 @@ export function useLegacyImport() {
     importError.value = ''
     let result
     try {
-      result = await importLegacyItems(items, { accountId: userId, isCurrent, signal: operation.controller.signal })
+      result = await importLegacyItems(items, {
+        accountId: userId, isCurrent, signal: operation.controller.signal,
+        progress: resume?.key === operation.key ? resume.progress : null,
+      })
     } catch {
       if (isCurrent()) {
         importError.value = 'Import could not start. Your browser copy is safe.'
@@ -81,10 +90,22 @@ export function useLegacyImport() {
     }
     if (!isCurrent()) return
     importSummary.value = result.summary
-    if (result.error) importError.value = result.error.code === 'rate_limited'
-      ? 'Too many import requests. Your browser copy is safe; try again later.'
-      : 'Import paused. Your browser copy is safe; try again later.'
-    else if (result.summary.failed) importError.value = 'Some items could not be imported. Your browser copy is safe.'
+    resume = result.progress ? { key: operation.key, progress: result.progress } : null
+    if (result.error) {
+      const { code, retryAfter } = result.error
+      if (retryAfter > 0) {
+        retryWaiting.value = true
+        clearTimeout(retryTimer)
+        retryTimer = setTimeout(() => { retryWaiting.value = false }, retryAfter * 1000)
+      }
+      if (code === 'resource_limit') {
+        importError.value = 'Your Library is full. Remove an entry to make room, then resume. Your browser copy is safe.'
+      } else if (code === 'rate_limited') {
+        importError.value = rateLimitMessage(result.error, 'import requests') + ' Your browser copy is safe.'
+      } else {
+        importError.value = 'Import paused. Completed items and your browser copy are safe. Resume when ready.'
+      }
+    } else if (result.summary.failed) importError.value = 'Some items could not be imported. Your browser copy is safe.'
     else {
       try { markImportCompleted(userId, items) } catch { /* Opslag kan uitgeschakeld zijn. */ }
       interrupted.delete(operation.key)
@@ -102,7 +123,7 @@ export function useLegacyImport() {
 
   return {
     offerVisible: readonly(offerVisible), isImporting: readonly(isImporting),
-    canStartImport: computed(() => !isImporting.value && authTransitions.value === 0),
+    canStartImport: computed(() => !isImporting.value && !retryWaiting.value && authTransitions.value === 0),
     importSummary: readonly(importSummary), importError: readonly(importError),
     dismissImport, startImport,
   }
