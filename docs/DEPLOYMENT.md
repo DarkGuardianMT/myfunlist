@@ -129,6 +129,14 @@ Confirm the active credential or project allowances, reset windows, and other us
 
 With separate approval, verify PHP-observed client IP from two known egress networks through the normal staging path, including forwarding-header stability, and check worker limits, session handling and Open Library contention. Keep forwarded headers untrusted in the application and resolve proxy address restoration with the host if needed. Record sanitized findings and keep the existing Open Library recovery procedure. [Client-IP check](OPEN_LIBRARY_PUBLIC_ACCESS.md#required-private-release-record) · [Reservation recovery](OPEN_LIBRARY_MYSQL_BUDGET.md#failure-and-recovery-behavior)
 
+### Evidence and access
+
+| Preflight | Evidence to record | Access or approval |
+| --- | --- | --- |
+| Credential quotas | For each active TMDb, RAWG and Google Books credential or project, record the plan, allowance, measurement and reset window, and other consumers. Check browser/server Google Books project overlap. Size caps against the tightest applicable allowance. Keep account identifiers and keys private. | Owner access to provider account dashboards or provider support. |
+| Existing account sizes | Using the verified target or a current isolated restore, tally accounts at and above each configured limit and record maxima for Library entries, Custom Lists, total memberships, boards, cover count and stored PNG bytes. Use grouped counts by owner internally and publish only aggregate values. Check growth and retained non-growth operations for affected accounts before approval. | Separately approved read-only database access or an approved isolated restore. |
+| Hostinger network and workers | Compare PHP-observed client identities from two known independent networks through the normal staging path. Verify spoofed forwarding headers do not change those identities. Record only match/stability outcomes. Confirm PHP worker and database connection ceilings, cold request overlap, session locking and Open Library contention. A shared proxy address needs host-side resolution before wider testing. | Separate approval for live staging checks and owner or host access to private operational observations. |
+
 ## Public release checklist
 
 - [ ] All private staging checks pass on the exact intended commit and configuration; complete the local visual checklist.

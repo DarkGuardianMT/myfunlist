@@ -75,7 +75,15 @@ final class ProviderAdmission
         $prefix = $importing ? 'provider_bulk_client_' : 'provider_client_';
         $buckets[$prefix . 'burst'] = $subjects;
         $buckets[$prefix . 'offset'] = $subjects;
-        if (!$importing) $buckets[$prefix . 'minute'] = $subjects;
+        if (!$importing) {
+            $buckets[$prefix . 'minute'] = $subjects;
+            // Gasten tellen ook mee voor het netwerkvenster dat na aanmelding geldt.
+            if ($this->account === null) {
+                foreach (['burst', 'offset', 'minute'] as $window) {
+                    $buckets['provider_guest_client_' . $window] = $subjects;
+                }
+            }
+        }
 
         $refund = $this->limiter->admit($buckets, beforeCommit: function (): void {
             if ($this->importExpired()) throw self::deferred();

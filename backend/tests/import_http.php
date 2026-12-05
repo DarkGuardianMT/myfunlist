@@ -335,7 +335,7 @@ SQL);
         mkdir($tempDir, 0700, true);
     }
     $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
-        'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test',
+        'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test', 'TIER_LISTS_ENABLED' => 'true',
         // PHP op Windows kan lege procesvariabelen verliezen. De resolvers trimmen spaties.
         'TMDB_API_TOKEN' => ' ', 'RAWG_API_KEY' => ' ', 'GOOGLE_BOOKS_API_KEY' => ' ',
         'TMP' => $tempDir, 'TEMP' => $tempDir, 'TMPDIR' => $tempDir,
@@ -483,19 +483,35 @@ SQL);
     verifyImport($shared['status'] === 429 && $shared['json']['error']['code'] === 'provider_capacity'
         && !in_array('X-Fixture-Provider-Started: yes', $shared['headers'], true), 'Shared capacity must have its own HTTP error.');
 
-    $signed = $freshClient->request('GET', $detail, network: 23);
-    verifyImport($signed['status'] === 200 && in_array('X-Fixture-Session-Released: yes', $signed['headers'], true),
-        'A signed-in detail may use reserved interactive capacity after releasing its session.');
-    $next = $freshClient->request('GET', $search, network: 24);
-    verifyImport($next['status'] === 200, 'Signed-in reads share one account across networks.');
-    $personal = $freshClient->request('POST', '/api/v1/library', ['media' => [
-        'source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => (string) ((int) $numberId + 2),
-    ]], $freshCsrf, network: 25);
-    verifyImport($personal['status'] === 429 && $personal['json']['error']['code'] === 'rate_limited'
-        && in_array('X-Fixture-Session-Released: yes', $personal['headers'], true)
-        && !in_array('X-Fixture-Provider-Started: yes', $personal['headers'], true),
-        'Signed-in Discover, Detail and Add must share a per-account allowance across networks: '
-        . $personal['status'] . ' ' . ($personal['json']['error']['code'] ?? 'no API error'));
+    $movie = static fn (int $offset): array => [
+        'source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => (string) ((int) $numberId + $offset),
+    ];
+    $signedSearch = $freshClient->request('GET', $search, network: 23);
+    $signedDetail = $freshClient->request('GET', '/api/v1/media/movie/tmdb/' . $movie(2)['sourceId'], network: 23);
+    $added = $freshClient->request('POST', '/api/v1/library', ['media' => $movie(2)], $freshCsrf, network: 23);
+    verifyImport($signedSearch['status'] === 200 && $signedDetail['status'] === 200 && $added['status'] === 201
+        && in_array('X-Fixture-Session-Released: yes', $added['headers'], true)
+        && in_array('X-Fixture-Provider-Started: yes', $added['headers'], true),
+        'Signed-in Search, Detail and a cold Add must each start within one window.');
+
+    foreach ([$freshClient->request('GET', $detail, network: 24), $client->request('GET', $detail, network: 23)] as $blocked) {
+        verifyImport($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
+            && !in_array('X-Fixture-Provider-Started: yes', $blocked['headers'], true),
+            'Changing networks or using another account on a shared network must not reset interactive capacity.');
+    }
+
+    $board = $client->request('POST', '/api/v1/tier-lists', ['title' => 'Fixture board'], $csrf);
+    verifyImport($board['status'] === 201, 'Could not create fixture board.');
+    $preparePath = '/api/v1/tier-lists/' . $board['json']['data']['id'] . '/media/prepare';
+    for ($i = 3; $i <= 5; $i++) {
+        $prepared = $client->request('POST', $preparePath, $movie($i), $csrf, network: 31);
+        verifyImport($prepared['status'] === 200 && in_array('X-Fixture-Provider-Started: yes', $prepared['headers'], true),
+            'Three legitimate Tier List preparations should fit the interactive window.');
+    }
+    $blocked = $client->request('POST', $preparePath, $movie(6), $csrf, network: 31);
+    verifyImport($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
+        && !in_array('X-Fixture-Provider-Started: yes', $blocked['headers'], true)
+        && $read($detail, 32)['status'] === 200, 'A fourth Prepare must leave room for a different client.');
 
     $limit = (require dirname(__DIR__) . '/config/rate_limits.php')['library_add_user']['limit'];
     for ($i = 0; $i < $limit; $i++) $limiter->check('library_add_user', $freshUserId);
@@ -519,6 +535,7 @@ SQL);
     @rmdir($tempDir);
     $deleteUsers = $connection->prepare('DELETE FROM users WHERE email IN (?, ?, ?)');
     $deleteUsers->execute([$emailA, $emailB, $emailC]);
-    $deleteMedia = $connection->prepare('DELETE FROM media WHERE source_id IN (?, ?, ?, ?)');
-    $deleteMedia->execute([$bookId, $numberId, (string) ((int) $numberId + 1), (string) ((int) $numberId + 2)]);
+    $deleteMedia = $connection->prepare('DELETE FROM media WHERE source_id IN (?, ?, ?, ?, ?, ?, ?, ?)');
+    $deleteMedia->execute([$bookId, ...array_map(static fn (int $offset): string =>
+        (string) ((int) $numberId + $offset), range(0, 6))]);
 }

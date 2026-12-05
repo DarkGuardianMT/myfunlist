@@ -58,7 +58,7 @@ namespace {
     if (preg_match('/^[1-8][0-9]$/D', $client)) {
         $_SERVER['REMOTE_ADDR'] = '192.0.2.' . $client;
         $_ENV['TMDB_API_TOKEN'] = 'synthetic-only';
-        $GLOBALS['fixtureAdmissionTime'] = 2000000000;
+        $GLOBALS['fixtureAdmissionTime'] = (int) $client < 30 ? 2000000000 : 2000000060;
     }
     require dirname(__DIR__, 2) . '/public/index.php';
 }

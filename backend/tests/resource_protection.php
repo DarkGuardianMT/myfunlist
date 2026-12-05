@@ -140,24 +140,38 @@ try {
         requireProtection($error->shared && $error->retryAfter === 5, 'The staggered bucket should yield the next viable retry.');
     }
 
-    $now += 60;
-    $gate->admit('api.rawg.io');
-    $gate->admit('api.rawg.io');
-    try {
-        $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
-        throw new RuntimeException('Signing in bypassed the network allowance.');
-    } catch (RateLimitExceeded $error) {
-        requireProtection(!$error->shared, 'Same network exhaustion must be personal.');
+    $now = (intdiv($now, 60) + 1) * 60;
+    $interactive = static fn (?string $account) => $gate->forAccount($account, static fn () => $gate->admit('api.rawg.io'));
+    $bulk = static fn (string $account) => $gate->forAccount($account, static fn () => $gate->admit('api.rawg.io'), import: true);
+    $personalBlock = static function (Closure $attempt): void {
+        try {
+            $attempt();
+            throw new RuntimeException('Client unexpectedly received another admission.');
+        } catch (RateLimitExceeded $error) {
+            requireProtection(!$error->shared, 'Same network or account exhaustion must be personal.');
+        }
+    };
+    for ($window = 0; $window < 6; $window++) {
+        if ($window < 4) {
+            $interactive(null);
+            $interactive(null);
+            $personalBlock(static fn () => $interactive(null));
+            $interactive($owner->id);
+            $personalBlock(static fn () => $interactive('another-account'));
+            $personalBlock(static fn () => $interactive(null));
+        }
+        $bulk($owner->id);
+        $personalBlock(static fn () => $bulk('another-account'));
+        if ($window < 5) $now += 10;
     }
+    $personalBlock(static fn () => $interactive('another-account'));
+    $personalBlock(static fn () => $interactive(null));
     $_SERVER['REMOTE_ADDR'] = '192.0.2.20';
-    $gate->admit('api.rawg.io');
-    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'), import: true);
-    $_SERVER['REMOTE_ADDR'] = '192.0.2.21';
-    $gate->forAccount('other', static fn () => $gate->admit('api.rawg.io'), import: true);
-    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
+    $interactive('independent-client');
+    $bulk('independent-client');
 
-    $now += 60;
-    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
+    $now += 70;
+    $interactive($owner->id);
     try {
         $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io',
             static fn () => throw new RuntimeException('synthetic unstarted transfer')));
@@ -166,13 +180,9 @@ try {
         requireProtection($error->getMessage() === 'synthetic unstarted transfer', 'Unexpected setup outcome.');
     }
     $_SERVER['REMOTE_ADDR'] = '192.0.2.22';
-    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
-    try {
-        $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
-        throw new RuntimeException('The account limit was bypassed using another network.');
-    } catch (RateLimitExceeded $error) {
-        requireProtection(!$error->shared, 'Account exhaustion must be personal.');
-    }
+    $interactive($owner->id);
+    $interactive($owner->id);
+    $personalBlock(static fn () => $interactive($owner->id));
 
     $policy = 'provider_minute';
     $start = intdiv($now, 60) * 60;
