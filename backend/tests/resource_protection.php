@@ -8,6 +8,7 @@ use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Library\LibraryImportService;
 use MyFunList\Library\LibraryService;
+use MyFunList\Lists\ListService;
 use MyFunList\Provider\MediaResolver;
 use MyFunList\Provider\ProviderAdmission;
 use MyFunList\RateLimit\RateLimitExceeded;
@@ -29,13 +30,15 @@ function requireProtection(bool $condition, string $failure): void
     if (!$condition) throw new RuntimeException($failure);
 }
 
-function parallelProtection(string $mode, string $owner): array
+function parallelProtection(string $mode, string $owner, array $values = []): array
 {
+    global $now;
     $workers = [];
     $start = (string) (microtime(true) + 1);
     try {
-        foreach (['left', 'right'] as $name) {
-            $process = proc_open([PHP_BINARY, __FILE__, $mode, $owner, $name, $start],
+        $names = $mode === 'egress' ? range(11, 18) : ['left', 'right'];
+        foreach ($names as $index => $name) {
+            $process = proc_open([PHP_BINARY, __FILE__, $mode, $owner, (string) $name, $start, (string) $now, ...($values[$index] ?? [])],
                 [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
             requireProtection(is_resource($process), 'Could not start guard-tested worker.');
             fclose($pipes[0]);
@@ -64,32 +67,51 @@ function parallelProtection(string $mode, string $owner): array
 }
 
 if (isset($argv[1])) {
-    [, $mode, $owner, $name, $start] = $argv;
+    [, $mode, $owner, $name, $start, $workerNow] = $argv;
+    $now = (int) $workerNow;
     while (microtime(true) < (float) $start) usleep(10000);
-    if ($mode === 'egress') {
-        $gate = new ProviderAdmission($limiter);
-        $accepted = $gate->forAccount($owner, static function () use ($gate): int {
-            $count = 0;
-            for ($attempt = 0; $attempt < 4; $attempt++) {
-                try {
-                    $gate->admit('api.themoviedb.org');
-                    $count++;
-                } catch (RateLimitExceeded) {
-                    break;
-                }
-            }
-            return $count;
-        });
-        echo $accepted;
-    } elseif ($mode === 'board') {
-        try {
-            (new TierListService($database, $limiter))->create(new AuthenticatedUser($owner), ['title' => $name], $name);
-            echo 'created';
-        } catch (ApiException $error) {
-            echo $error->errorCode;
+    try {
+        $user = new AuthenticatedUser($owner);
+        $lists = new ListService($database, $limiter);
+        switch ($mode) {
+            case 'egress':
+                $_SERVER['REMOTE_ADDR'] = '192.0.2.' . $name;
+                $gate = new ProviderAdmission($limiter);
+                $gate->forAccount($owner . '-' . $name, static fn () => $gate->admit('api.themoviedb.org'));
+                break;
+            case 'retry-lock':
+                echo "ready\n";
+                fflush(STDOUT);
+                $limiter->admit(['provider_minute' => 'retry-lock']);
+                break;
+            case 'board':
+                (new TierListService($database, $limiter))->create($user, ['title' => $name], $name);
+                break;
+            case 'list':
+                $lists->create($user, ['title' => $name]);
+                break;
+            case 'membership':
+                $lists->addItem($user, $argv[6], ['userMediaId' => $argv[7]]);
+                break;
+            case 'library':
+                $library = new LibraryService($database, new class implements MediaResolver {
+                    public function resolve(string $source, string $mediaType, string $sourceId): array
+                    {
+                        throw new RuntimeException('The quota fixture must never use a provider.');
+                    }
+                }, $limiter);
+                $library->add($user, ['media' => (object) [
+                    'source' => 'google-books', 'mediaType' => 'book', 'sourceId' => $argv[6],
+                ]]);
+                break;
+            default:
+                throw new RuntimeException('Unexpected fixture command.');
         }
-    } else {
-        throw new RuntimeException('Unexpected fixture command.');
+        echo 'created';
+    } catch (RateLimitExceeded $error) {
+        echo $error->errorCode();
+    } catch (ApiException $error) {
+        echo $error->errorCode;
     }
     exit;
 }
@@ -100,39 +122,89 @@ $insert->execute(['limits-' . bin2hex(random_bytes(6)) . '@example.test', 'synth
 $owner = new AuthenticatedUser($pdo->lastInsertId());
 $gate = new ProviderAdmission($limiter);
 $boardService = new TierListService($database, $limiter);
-$subject = ['tmdb', 'rawg', 'google-books', $owner->id];
-$clear = static function () use ($pdo, $subject, $policies): void {
-    $delete = $pdo->prepare('DELETE FROM rate_limit_counters WHERE policy = ? AND subject_hash = ? AND window_start > 1999996000');
-    // Gebruik alleen de eigen synthetische telleridentiteiten.
-    $secret = str_repeat('synthetic-', 4);
-    foreach ($policies as $policy => $_) {
-        foreach ($subject as $name) {
-            $delete->execute([$policy, hash_hmac('sha256', $policy . ':' . $name, $secret)]);
-        }
-    }
+$clear = static function () use ($pdo): void {
+    // De vaste klok in deze guard-test ligt jaren voorbij de andere fixtures.
+    $pdo->exec('DELETE FROM rate_limit_counters WHERE window_start > 1999996000');
 };
+$_SERVER['REMOTE_ADDR'] = '192.0.2.10';
 $clear();
 try {
-    $admitted = parallelProtection('egress', $owner->id);
-    requireProtection(array_sum($admitted) === 6, 'Concurrent workers must share one six-start allowance.');
+    $admitted = array_count_values(parallelProtection('egress', $owner->id));
+    requireProtection($admitted === ['created' => 6, 'provider_capacity' => 2]
+        || $admitted === ['provider_capacity' => 2, 'created' => 6], 'Eight workers must share one six-start allowance.');
     $now++;
     try {
         $gate->forAccount($owner->id, static fn () => $gate->admit('api.themoviedb.org'));
         throw new RuntimeException('Crossing a fixed boundary doubled the provider burst.');
     } catch (RateLimitExceeded $error) {
-        requireProtection($error->retryAfter === 5, 'The staggered bucket should yield the next viable retry.');
+        requireProtection($error->shared && $error->retryAfter === 5, 'The staggered bucket should yield the next viable retry.');
     }
 
     $now += 60;
-    for ($i = 0; $i < 4; $i++) $gate->admit('api.rawg.io');
+    $gate->admit('api.rawg.io');
+    $gate->admit('api.rawg.io');
     try {
-        $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'), import: true);
-        throw new RuntimeException('Import exceeded the shared background slice.');
-    } catch (RateLimitExceeded) {
-        // De weigering mag niets afboeken van de twee gereserveerde plaatsen.
-    }
-    for ($i = 0; $i < 2; $i++) {
         $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
+        throw new RuntimeException('Signing in bypassed the network allowance.');
+    } catch (RateLimitExceeded $error) {
+        requireProtection(!$error->shared, 'Same network exhaustion must be personal.');
+    }
+    $_SERVER['REMOTE_ADDR'] = '192.0.2.20';
+    $gate->admit('api.rawg.io');
+    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'), import: true);
+    $_SERVER['REMOTE_ADDR'] = '192.0.2.21';
+    $gate->forAccount('other', static fn () => $gate->admit('api.rawg.io'), import: true);
+    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
+
+    $now += 60;
+    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
+    try {
+        $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io',
+            static fn () => throw new RuntimeException('synthetic unstarted transfer')));
+        throw new RuntimeException('The forced setup failure did not run.');
+    } catch (RuntimeException $error) {
+        requireProtection($error->getMessage() === 'synthetic unstarted transfer', 'Unexpected setup outcome.');
+    }
+    $_SERVER['REMOTE_ADDR'] = '192.0.2.22';
+    $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
+    try {
+        $gate->forAccount($owner->id, static fn () => $gate->admit('api.rawg.io'));
+        throw new RuntimeException('The account limit was bypassed using another network.');
+    } catch (RateLimitExceeded $error) {
+        requireProtection(!$error->shared, 'Account exhaustion must be personal.');
+    }
+
+    $policy = 'provider_minute';
+    $start = intdiv($now, 60) * 60;
+    $key = [$policy, hash_hmac('sha256', $policy . ':retry-lock', str_repeat('synthetic-', 4)), $start];
+    $pdo->prepare('INSERT INTO rate_limit_counters VALUES (?, ?, ?, 0, ?)')->execute([
+        ...$key, gmdate('Y-m-d H:i:s', $start + 60),
+    ]);
+    $pdo->beginTransaction();
+    $lock = $pdo->prepare('SELECT request_count FROM rate_limit_counters
+        WHERE policy = ? AND subject_hash = ? AND window_start = ? FOR UPDATE');
+    $lock->execute($key);
+    $lock->fetchColumn();
+    $worker = proc_open([PHP_BINARY, __FILE__, 'retry-lock', $owner->id, 'left', '0', (string) $now],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    try {
+        requireProtection(is_resource($worker), 'Could not start the contention worker.');
+        fclose($pipes[0]);
+        requireProtection(trim((string) fgets($pipes[1])) === 'ready', 'The contention worker did not start.');
+        usleep(1350000);
+        $pdo->commit();
+        requireProtection(trim(stream_get_contents($pipes[1])) === 'created',
+            'A single lock timeout should retry successfully after rollback.');
+        $lock->execute($key);
+        requireProtection((int) $lock->fetchColumn() === 1, 'The recovered admission must be charged exactly once.');
+    } finally {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        if (is_resource($worker)) {
+            foreach ($pipes as $pipe) {
+                if (is_resource($pipe)) fclose($pipe);
+            }
+            proc_close($worker);
+        }
     }
 
     $now += 60;
@@ -170,16 +242,92 @@ try {
     ], range(1, 6));
     $library = new LibraryService($database, $resolver, $limiter);
     $import = new LibraryImportService($library, $gate);
-    $partial = $import->import($owner, ['items' => $items]);
-    requireProtection($partial['summary']['imported'] === 4 && $partial['summary']['failed'] === 2
-        && $partial['continuation']['indices'] === [4, 5]
-        && array_column(array_slice($partial['results'], 4), 'status') === ['failed', 'failed'],
+    $partial = $import->import($owner, ['items' => array_slice($items, 0, 2)]);
+    requireProtection($partial['summary']['imported'] === 1 && $partial['summary']['failed'] === 1
+        && $partial['continuation']['indices'] === [1] && $partial['continuation']['reason'] === 'rate_limited'
+        && $partial['results'][1]['status'] === 'failed',
         'A capped batch must leave legacy clients with failures and new clients with explicit pending indices.');
     $now += 60;
-    $resumed = $import->import($owner, ['items' => $items]);
-    requireProtection($resumed['summary']['imported'] === 2 && $resumed['summary']['existing'] === 4
-        && $resumed['summary']['failed'] === 0 && $resolver->calls === 6,
+    $resumed = $import->import($owner, ['items' => array_slice($items, 0, 2)]);
+    requireProtection($resumed['summary']['imported'] === 1 && $resumed['summary']['existing'] === 1
+        && $resumed['summary']['failed'] === 0 && $resolver->calls === 2,
         'Retry must preserve completed rows without charging their provider budget.');
+
+    // Maak een groot maar goedkoop testbestand met bestaande catalogusrecords.
+    $seedMedia = $pdo->prepare(<<<'SQL'
+INSERT INTO media (source, media_type, source_id, title, metadata)
+SELECT 'google-books', 'book', CONCAT(?, seq), 'Fixture', '{}' FROM seq_3_to_5002
+SQL);
+    $seedMedia->execute([$prefix]);
+    $legacy = array_map(static fn (int $index): object => (object) [
+        'media' => (object) ['source' => 'google-books', 'mediaType' => 'book', 'sourceId' => $prefix . $index],
+        'userMedia' => (object) ['status' => 'reading', 'rating' => null, 'addedAt' => '2025-01-01T00:00:00Z'],
+    ], range(1, 120));
+    foreach ([50, 50, 18] as $expected) {
+        $reply = $import->import($owner, ['items' => $legacy]);
+        requireProtection($reply['summary']['imported'] === $expected
+            && ($reply['summary']['failed'] > 0) === ($expected !== 18),
+            'An unchanged legacy request must advance without marking unfinished work complete.');
+    }
+    $retry = $import->import($owner, ['items' => $legacy]);
+    requireProtection($retry['summary']['existing'] === 120 && $retry['summary']['failed'] === 0 && $resolver->calls === 2,
+        'A completed 120-item legacy retry must be recognized without new writes or HTTP.');
+
+    $pdo->prepare(<<<'SQL'
+INSERT INTO user_media (user_id, media_id, status)
+SELECT ?, id, 'reading' FROM media
+WHERE source = 'google-books' AND source_id LIKE ? AND CAST(SUBSTRING(source_id, ?) AS UNSIGNED) BETWEEN 121 AND 4999
+SQL)->execute([$owner->id, $prefix . '%', strlen($prefix) + 1]);
+
+    $assertLast = static function (string $mode, array $values = []) use ($owner): void {
+        $race = parallelProtection($mode, $owner->id, $values);
+        sort($race);
+        requireProtection($race === ['created', 'resource_limit'], 'One worker must win the last ' . $mode . ' slot.');
+    };
+    $assertLast('library', [[$prefix . '5000'], [$prefix . '5001']]);
+    $remainingItem = clone $legacy[0];
+    $remainingItem->media = clone $remainingItem->media;
+    $remainingItem->media->sourceId = $prefix . '5002';
+    $full = $import->import($owner, ['items' => [$legacy[0], $remainingItem]]);
+    requireProtection($full['summary']['existing'] === 1 && $full['summary']['failed'] === 1
+        && $full['continuation']['reason'] === 'resource_limit' && $full['continuation']['indices'] === [1],
+        'An over-limit import must retain the existing entry and pause new growth.');
+    $owned = $library->add($owner, ['media' => $legacy[0]->media]);
+    requireProtection(!$owned['added'], 'A duplicate Library add must work at capacity.');
+    $entryId = $owned['item']['userMedia']['id'];
+    requireProtection($library->update($owner, $entryId, ['rating' => 7])['userMedia']['rating'] === 7.0,
+        'Existing Library entries must remain editable at capacity.');
+
+    $lists = new ListService($database, $limiter);
+    $seedList = $pdo->prepare("INSERT INTO lists (user_id, title) VALUES (?, 'Fixture')");
+    $listIds = [];
+    for ($i = 0; $i < 99; $i++) {
+        $seedList->execute([$owner->id]);
+        $listIds[] = $pdo->lastInsertId();
+    }
+    $assertLast('list');
+    $firstEntry = $pdo->prepare('SELECT id FROM user_media WHERE user_id = ? ORDER BY id LIMIT 2');
+    $firstEntry->execute([$owner->id]);
+    $entryIds = $firstEntry->fetchAll(PDO::FETCH_COLUMN);
+    foreach (array_slice($listIds, 0, 4) as $index => $list) {
+        $take = $index === 3 ? 4999 : 5000;
+        $pdo->prepare("INSERT INTO list_items (list_id, user_media_id)
+            SELECT ?, id FROM user_media WHERE user_id = ? ORDER BY id LIMIT $take")->execute([$list, $owner->id]);
+    }
+    $assertLast('membership', [[$listIds[4], (string) $entryIds[0]], [$listIds[4], (string) $entryIds[1]]]);
+    requireProtection(!$lists->addItem($owner, $listIds[0], ['userMediaId' => (string) $entryIds[0]]),
+        'An existing membership must be duplicate-safe at capacity.');
+    $lists->removeItem($owner, $listIds[0], (string) $entryIds[0]);
+    $lists->delete($owner, $listIds[0]);
+    for ($i = 1; $i < 20; $i++) $limiter->admit(['collection_create_user' => $owner->id]);
+    try {
+        $lists->create($owner, ['title' => 'Limited']);
+        throw new RuntimeException('Custom List creation bypassed the account limit.');
+    } catch (RateLimitExceeded $error) {
+        requireProtection(!$error->shared && $error->retryAfter > 0, 'Collection creation must return a personal retry.');
+    }
+    $now += 3600;
+    $library->delete($owner, $entryId);
 
     $existing = $boardService->create($owner, ['title' => 'Original'], 'original')['board'];
     $limits = require dirname(__DIR__) . '/config/resource_limits.php';

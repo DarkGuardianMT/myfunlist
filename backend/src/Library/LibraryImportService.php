@@ -59,23 +59,38 @@ final class LibraryImportService
         $processed = 0;
         $maxItems = (require dirname(__DIR__, 2) . '/config/resource_limits.php')['import']['batch_items'];
 
+        $validated = [];
         foreach ($items as $index => $item) {
+            try {
+                $validated[$index] = self::validateItem($item);
+            } catch (ApiException) {
+                $validated[$index] = null;
+            }
+        }
+        // Eén begrensde opvraag voorkomt dat een oude batch steeds dezelfde prefix doorwerkt.
+        $existing = $this->library->existingImportIdentities($user, array_column(array_filter($validated), 0));
+
+        foreach ($validated as $index => $item) {
             $mediaKey = null;
             try {
-                [$identity, $personalState] = self::validateItem($item);
+                if ($item === null) throw self::invalidItem();
+                [$identity, $personalState] = $item;
                 $mediaKey = implode(':', $identity);
                 if (isset($seen[$mediaKey])) {
                     $summary['duplicate']++;
                     $results[] = ['index' => $index, 'mediaKey' => $mediaKey, 'status' => 'duplicate'];
                     continue;
                 }
-                if ($pauseCode !== null || $processed >= $maxItems || $this->admission?->importExpired()) {
-                    throw ProviderAdmission::deferred();
+                $status = 'existing';
+                if (!isset($existing[$mediaKey])) {
+                    if ($pauseCode !== null || $processed >= $maxItems || $this->admission?->importExpired()) {
+                        throw ProviderAdmission::deferred();
+                    }
+                    $processed++;
+                    $outcome = $this->library->importItem($user, $identity, $personalState);
+                    if ($outcome['added']) $status = 'imported';
+                    else $processed--;
                 }
-
-                $processed++;
-                $outcome = $this->library->importItem($user, $identity, $personalState);
-                $status = $outcome['added'] ? 'imported' : 'existing';
                 $seen[$mediaKey] = true;
                 $summary[$status]++;
                 $results[] = ['index' => $index, 'mediaKey' => $mediaKey, 'status' => $status];
@@ -83,6 +98,7 @@ final class LibraryImportService
                 $code = match (true) {
                     $exception instanceof ApiException => $exception->errorCode,
                     $exception instanceof RateLimitUnavailable => 'service_unavailable',
+                    $exception instanceof RateLimitExceeded => $exception->errorCode(),
                     default => 'rate_limited',
                 };
                 if ($code === 'import_deferred') {

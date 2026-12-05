@@ -325,3 +325,24 @@ test('session expiration during import stops before any further batch', { timeou
   assert.equal(values.get('myfunlist_library'), raw)
   await auth.logout()
 })
+
+test('automatic throttling retries stop after six waits without progress', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  clearCsrfToken()
+  let calls = 0
+  globalThis.fetch = async path => path.endsWith('/csrf')
+    ? { ok: true, status: 200, json: async () => ({ data: { csrfToken: 'csrf' } }) }
+    : { ok: false, status: 429, headers: new Headers({ 'Retry-After': '2' }),
+      json: async () => { calls++; return { error: { code: 'provider_capacity' } } } }
+  const snapshots = []
+  const resultPromise = importLegacyItems([localItem()], { onProgress: state => snapshots.push(state) })
+  for (let i = 0; i < 7; i++) {
+    await new Promise(resolve => setImmediate(resolve))
+    t.mock.timers.tick(2500)
+  }
+  const result = await resultPromise
+  assert.equal(calls, 7)
+  assert.equal(result.error.code, 'provider_capacity')
+  assert.equal(result.summary.pending, 1)
+  assert.equal(snapshots.filter(state => state.waitUntil).length, 6)
+})

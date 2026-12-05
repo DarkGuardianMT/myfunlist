@@ -80,21 +80,20 @@ test('a throttled partial import waits and resumes only pending items', async ({
     return { json: { data: sent.length === 1 ? {
       summary: { imported: 1, existing: 0, duplicate: 0, failed: 1 },
       results: [{ status: 'imported' }, { status: 'failed' }],
-      continuation: { indices: [1], reason: 'rate_limited', retryAfter: 5 },
+      continuation: { indices: [1], reason: 'provider_capacity', retryAfter: 5 },
     } : { summary: { imported: 1, existing: 0, duplicate: 0, failed: 0 } } } }
   }
   await page.clock.install()
   await page.goto('/library')
   const offer = page.getByRole('region', { name: 'Import saved browser items' })
   await offer.getByRole('button', { name: 'Import', exact: true }).click()
-  const resume = offer.getByRole('button', { name: 'Resume import' })
-  await expect(resume).toBeDisabled()
-  await expect(offer.getByRole('alert')).toContainText('Try again in 5 sec')
-  await expect(offer.getByRole('status')).toContainText('1 still pending')
+  await expect(offer.getByText(/Retrying automatically at/)).toContainText('The provider is busy.')
+  await expect(offer.getByText(/1 still pending/)).toBeVisible()
   expect(sent).toEqual([['legacy-a', 'legacy-b']])
-  await page.clock.fastForward(5000)
-  await resume.click()
-  await expect(offer.getByRole('status')).toContainText('2 imported')
+  await page.clock.fastForward(4500)
+  expect(sent).toHaveLength(1)
+  await page.clock.fastForward(1100)
+  await expect(offer.getByText(/2 imported/)).toBeVisible()
   expect(sent).toEqual([['legacy-a', 'legacy-b'], ['legacy-b']])
   expect(await page.evaluate(() => localStorage.getItem('myfunlist_library'))).toBe(saved)
 })
@@ -134,5 +133,29 @@ test('an in-flight partial import cannot continue under another account', async 
   await page.getByRole('button', { name: 'Login', exact: true }).click()
   await expect(offer.getByRole('button', { name: 'Import', exact: true })).toBeVisible()
   expect(sent).toEqual([previous])
+  expect(await page.evaluate(() => localStorage.getItem('myfunlist_library'))).toBe(saved)
+})
+
+test('pausing a waiting import stops automatic retries and keeps the browser copy', async ({ page, sandbox }) => {
+  fullApp(sandbox)
+  const saved = await seedImport(page)
+  let calls = 0
+  sandbox.apiResponses['POST /api/v1/library/import'] = () => ++calls === 1 ? {
+    status: 429, headers: { 'Retry-After': '5' },
+    json: { error: { code: 'rate_limited', message: 'Synthetic account limit.' } },
+  } : { json: { data: { summary: { imported: 2, existing: 0, duplicate: 0, failed: 0 } } } }
+  await page.clock.install()
+  await page.goto('/library')
+  const offer = page.getByRole('region', { name: 'Import saved browser items' })
+  await offer.getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(offer.getByText(/Retrying automatically at/)).toBeVisible()
+  await offer.getByRole('button', { name: 'Pause import' }).click()
+  const resume = offer.getByRole('button', { name: 'Resume import' })
+  await expect(resume).toBeVisible()
+  await page.clock.fastForward(6000)
+  expect(calls).toBe(1)
+  await resume.click()
+  await expect(offer.getByText(/2 imported/)).toBeVisible()
+  expect(calls).toBe(2)
   expect(await page.evaluate(() => localStorage.getItem('myfunlist_library'))).toBe(saved)
 })

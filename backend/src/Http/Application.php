@@ -42,7 +42,7 @@ final class Application
             error_log('API database check failed');
             return JsonResponse::error(503, 'service_unavailable', 'Service unavailable.');
         } catch (RateLimitExceeded $exception) {
-            return JsonResponse::error(429, 'rate_limited', $exception->getMessage(),
+            return JsonResponse::error(429, $exception->errorCode(), $exception->getMessage(),
                 ['Retry-After' => (string) $exception->retryAfter, 'Cache-Control' => 'no-store']);
         } catch (RateLimitUnavailable) {
             error_log('API rate limit storage failed');

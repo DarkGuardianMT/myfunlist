@@ -7,6 +7,7 @@ namespace MyFunList\Provider;
 use Closure;
 use MyFunList\Http\ApiException;
 use MyFunList\RateLimit\RateLimiter;
+use MyFunList\RateLimit\RateLimitUnavailable;
 
 final class ProviderAdmission
 {
@@ -20,7 +21,7 @@ final class ProviderAdmission
         $this->import = (require dirname(__DIR__, 2) . '/config/resource_limits.php')['import'];
     }
 
-    public function forAccount(string $account, Closure $work, bool $import = false): mixed
+    public function forAccount(?string $account, Closure $work, bool $import = false): mixed
     {
         $this->account = $account;
         $this->deadline = $import ? $this->now() + $this->import['processing_ms'] : null;
@@ -39,12 +40,13 @@ final class ProviderAdmission
         return $this->deadline !== null && $this->deadline - $this->now() < 100;
     }
 
-    public function admit(string $host): int
+    public function admit(string $host, ?Closure $prepare = null): int
     {
         $provider = match ($host) {
             'api.themoviedb.org' => 'tmdb',
             'api.rawg.io' => 'rawg',
             'www.googleapis.com' => 'google-books',
+            default => throw new RateLimitUnavailable('Unknown provider for admission.'),
         };
         $importing = $this->deadline !== null;
         if ($importing && ($this->importExpired() || $this->starts >= $this->import['outbound_starts'])) {
@@ -54,29 +56,42 @@ final class ProviderAdmission
         $buckets = [
             'provider_burst' => $provider, 'provider_burst_offset' => $provider, 'provider_minute' => $provider,
         ];
-        // Publieke routes blijven sessievrij. Publieke reads en import delen een deelbudget.
-        if ($this->account === null || $importing) {
-            $buckets += [
-                'provider_background_burst' => $provider, 'provider_background_offset' => $provider,
-                'provider_background_minute' => $provider,
-            ];
-        }
-        if ($this->account !== null) {
-            $buckets += ['provider_write_user_minute' => $this->account, 'provider_write_user_hour' => $this->account];
-        }
         if ($importing) {
-            $buckets['provider_import'] = $provider;
+            $buckets += ['provider_import_burst' => $provider, 'provider_import_offset' => $provider,
+                'provider_import_minute' => $provider];
+        } elseif ($this->account === null) {
+            $buckets += ['provider_guest_burst' => $provider, 'provider_guest_offset' => $provider,
+                'provider_guest_minute' => $provider];
         }
 
-        $this->limiter->admit($buckets, beforeCommit: function (): void {
+        $address = $_SERVER['REMOTE_ADDR'] ?? '';
+        $packed = is_string($address) ? @inet_pton($address) : false;
+        if ($packed === false) throw new RateLimitUnavailable('Client address unavailable.');
+        if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) $packed = substr($packed, 12);
+        if (strlen($packed) === 16) $packed = substr($packed, 0, 8);
+        // Eén identiteit per provider en netwerk én per account, over alle interactieve routes heen.
+        $subjects = [$provider . ':ip:' . bin2hex($packed)];
+        if ($this->account !== null) $subjects[] = $provider . ':account:' . $this->account;
+        $prefix = $importing ? 'provider_bulk_client_' : 'provider_client_';
+        $buckets[$prefix . 'burst'] = $subjects;
+        $buckets[$prefix . 'offset'] = $subjects;
+        if (!$importing) $buckets[$prefix . 'minute'] = $subjects;
+
+        $refund = $this->limiter->admit($buckets, beforeCommit: function (): void {
             if ($this->importExpired()) throw self::deferred();
         });
+        try {
+            $remaining = $this->deadline === null ? 8000 : $this->deadline - $this->now();
+            if ($remaining <= 0) throw self::deferred();
+            if ($prepare !== null) $prepare($remaining);
+        } catch (\Throwable $error) {
+            // Er is nog geen HTTP gestart. Bij onzekere opslag blijft de reservering conservatief staan.
+            $refund?->__invoke();
+            throw $error;
+        }
         $this->starts++;
 
-        $remaining = $this->deadline === null ? 8000 : $this->deadline - $this->now();
-        if ($remaining <= 0) throw self::deferred();
-
-        return min(8000, $remaining);
+        return $remaining;
     }
 
     private function now(): int

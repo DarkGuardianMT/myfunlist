@@ -85,11 +85,19 @@ $router->add('GET', '/api/v1/pilot/open-library/search',
     static fn (): JsonResponse => !$openLibraryAccess->enabled || $openLibraryAccess->public ? $openLibrary->search($_GET) : $testerSearch());
 foreach (['movie', 'tv', 'game'] as $mediaType) {
     $router->add('GET', '/api/v1/discover/' . $mediaType,
-        $limits->ip('discover_ip', static fn (): JsonResponse => $discover->search($mediaType, $_GET)));
+        $limits->ip('discover_ip', $middleware->optionalUser(
+            static fn (?AuthenticatedUser $user): JsonResponse => $providerAdmission->forAccount(
+                $user?->id, fn () => $discover->search($mediaType, $_GET),
+            ),
+        )));
 }
 foreach (['book' => 'google-books', 'movie' => 'tmdb', 'tv' => 'tmdb', 'game' => 'rawg'] as $mediaType => $source) {
     $router->add('GET', '/api/v1/media/' . $mediaType . '/' . $source . '/{sourceId}',
-        $limits->ip('media_detail_ip', static fn (string $sourceId): JsonResponse => $media->show($mediaType, $source, $sourceId)),
+        $limits->ip('media_detail_ip', $middleware->optionalUser(
+            static fn (?AuthenticatedUser $user, string $sourceId): JsonResponse => $providerAdmission->forAccount(
+                $user?->id, fn () => $media->show($mediaType, $source, $sourceId),
+            ),
+        )),
         ['sourceId' => static fn (string $sourceId): bool => MediaRules::isValidSourceId($source, $sourceId)]);
 }
 $router->add('GET', '/api/v1/media/book/open-library/{sourceId}',
@@ -121,7 +129,12 @@ $router->add('POST', '/api/v1/library', $middleware->requireUser(
     )),
 ));
 $router->add('POST', '/api/v1/library/import', $middleware->requireUser(
-    $middleware->csrf($middleware->releaseSession($limits->user('import_user', [$library, 'import']))),
+    $middleware->csrf($middleware->releaseSession(
+        static function (AuthenticatedUser $user) use ($limiter, $library): JsonResponse {
+            $limiter->admit(['import_user' => $user->id, 'import_user_minute' => $user->id]);
+            return $library->import($user);
+        },
+    )),
 ));
 $router->add('PATCH', '/api/v1/library/{entryId}', $middleware->requireUser(
     $middleware->csrf([$library, 'update']),

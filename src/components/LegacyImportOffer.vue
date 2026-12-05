@@ -1,7 +1,7 @@
 <script setup>
 import { useLegacyImport } from '../composables/useLegacyImport.js'
 
-const { offerVisible, isImporting, canStartImport, importSummary, importError, dismissImport, startImport } = useLegacyImport()
+const { offerVisible, isImporting, canStartImport, importSummary, importError, importWait, dismissImport, startImport, pauseImport } = useLegacyImport()
 </script>
 
 <template>
@@ -12,15 +12,18 @@ const { offerVisible, isImporting, canStartImport, importSummary, importError, d
         <button type="button" :disabled="!canStartImport" @click="startImport">
           {{ isImporting ? 'Importing…' : importSummary ? 'Resume import' : 'Import' }}
         </button>
-        <button type="button" class="text-button" :disabled="isImporting" @click="dismissImport">
-          Not now
-        </button>
+        <button v-if="isImporting" type="button" class="text-button" @click="pauseImport">Pause import</button>
+        <button v-else type="button" class="text-button" @click="dismissImport">Not now</button>
       </div>
     </template>
     <p v-if="importSummary" role="status">
       {{ importSummary.imported }} imported, {{ importSummary.existing + importSummary.duplicate }}
       already present or repeated, {{ importSummary.failed }} failed.
       <template v-if="importSummary.pending">{{ importSummary.pending }} still pending.</template>
+    </p>
+    <p v-if="importWait" role="status">
+      {{ importWait.shared ? 'The provider is busy.' : 'Import is waiting for its next request.' }}
+      Retrying automatically at {{ importWait.time }}.
     </p>
     <p v-if="importError" role="alert">{{ importError }}</p>
   </section>

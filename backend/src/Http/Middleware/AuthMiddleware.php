@@ -39,6 +39,22 @@ final class AuthMiddleware
         };
     }
 
+    public function optionalUser(callable $next): Closure
+    {
+        return function (...$arguments) use ($next): JsonResponse {
+            $identity = null;
+            if ($this->session->hasCookie()) {
+                try {
+                    $identity = $this->currentUsers->currentUser();
+                } finally {
+                    $this->session->close();
+                }
+            }
+
+            return $next($identity, ...$arguments);
+        };
+    }
+
     public function requireUser(callable $next): Closure
     {
         return function (...$arguments) use ($next): JsonResponse|PngResponse {

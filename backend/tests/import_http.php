@@ -70,9 +70,10 @@ final class ImportHttpClient
     }
 
     public function request(string $method, string $path, ?array $body = null, ?string $csrf = null,
-        bool $malformed = false): array
+        bool $malformed = false, ?int $network = null): array
     {
         $headers = ['Accept: application/json'];
+        if ($network !== null) $headers[] = 'X-Fixture-Client: ' . $network;
         if ($body !== null || $malformed) {
             $headers[] = 'Content-Type: application/json';
         }
@@ -116,6 +117,7 @@ final class ImportHttpClient
 
         return [
             'status' => (int) ($match[1] ?? 0),
+            'headers' => $http_response_header,
             'body' => $raw,
             'json' => $json,
         ];
@@ -341,7 +343,7 @@ SQL);
     $process = proc_open(
         [PHP_BINARY, '-d', 'sys_temp_dir=' . $tempDir,
             '-d', 'upload_tmp_dir=' . $tempDir,
-            '-S', '127.0.0.1:' . $port, '-t', 'public', 'public/index.php'],
+            '-S', '127.0.0.1:' . $port, '-t', 'public', 'tests/support/resource_http_router.php'],
         [0 => ['pipe', 'r'], 1 => ['file', $serverLog, 'a'], 2 => ['file', $serverLog, 'a']],
         $pipes, dirname(__DIR__), $environment,
     );
@@ -463,7 +465,48 @@ SQL);
         && $retryAfterWindow['json']['data']['summary']['existing'] === 1,
         'Import must remain safely retryable after the limit resets.');
 
-    echo "Library import service, HTTP, and rate-limit tests passed.\n";
+    verifyImport(in_array('X-Fixture-Session-Released: yes', $fresh['headers'], true),
+        'Import must release the authenticated session after CSRF.');
+    $search = '/api/v1/discover/movie?q=synthetic';
+    $detail = '/api/v1/media/movie/tmdb/' . $numberId;
+    $traffic = new ImportHttpClient($baseUrl);
+    $read = static fn (string $path, int $network): array => $traffic->request('GET', $path, network: $network);
+    verifyImport($read('/api/v1/discover/movie?q=', 11)['status'] === 422, 'Invalid search must stop before outbound admission.');
+    verifyImport($read($search, 11)['status'] === 200 && $read($detail, 11)['status'] === 200,
+        'One network can search and open a detail.');
+    $personal = $read($search, 11);
+    verifyImport($personal['status'] === 429 && $personal['json']['error']['code'] === 'rate_limited'
+        && !in_array('X-Fixture-Provider-Started: yes', $personal['headers'], true),
+        'Discover and Detail must share an outbound per-network budget.');
+    verifyImport($read($detail, 12)['status'] === 200, 'Another anonymous network must still get a turn.');
+    $shared = $read($detail, 13);
+    verifyImport($shared['status'] === 429 && $shared['json']['error']['code'] === 'provider_capacity'
+        && !in_array('X-Fixture-Provider-Started: yes', $shared['headers'], true), 'Shared capacity must have its own HTTP error.');
+
+    $signed = $freshClient->request('GET', $detail, network: 23);
+    verifyImport($signed['status'] === 200 && in_array('X-Fixture-Session-Released: yes', $signed['headers'], true),
+        'A signed-in detail may use reserved interactive capacity after releasing its session.');
+    $next = $freshClient->request('GET', $search, network: 24);
+    verifyImport($next['status'] === 200, 'Signed-in reads share one account across networks.');
+    $personal = $freshClient->request('POST', '/api/v1/library', ['media' => [
+        'source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => (string) ((int) $numberId + 2),
+    ]], $freshCsrf, network: 25);
+    verifyImport($personal['status'] === 429 && $personal['json']['error']['code'] === 'rate_limited'
+        && in_array('X-Fixture-Session-Released: yes', $personal['headers'], true)
+        && !in_array('X-Fixture-Provider-Started: yes', $personal['headers'], true),
+        'Signed-in Discover, Detail and Add must share a per-account allowance across networks: '
+        . $personal['status'] . ' ' . ($personal['json']['error']['code'] ?? 'no API error'));
+
+    $limit = (require dirname(__DIR__) . '/config/rate_limits.php')['library_add_user']['limit'];
+    for ($i = 0; $i < $limit; $i++) $limiter->check('library_add_user', $freshUserId);
+    $limitedAdd = $freshClient->request('POST', '/api/v1/library', ['media' => $identities['movie']], $freshCsrf);
+    verifyImport($limitedAdd['status'] === 429 && $limitedAdd['json']['error']['code'] === 'rate_limited'
+        && (bool) preg_grep('/^Retry-After: [1-9][0-9]*$/i', $limitedAdd['headers']),
+        'Library Add must enforce its own request rate and report retry timing.');
+    verifyImport($freshClient->request('POST', '/api/v1/library', ['media' => $identities['book']], $freshCsrf)['status'] === 200,
+        'An existing Library entry must bypass the creation throttle.');
+
+    echo "Library import, session release and provider fairness HTTP checks passed.\n";
 } finally {
     if (is_resource($socket)) {
         fclose($socket);
@@ -476,6 +519,6 @@ SQL);
     @rmdir($tempDir);
     $deleteUsers = $connection->prepare('DELETE FROM users WHERE email IN (?, ?, ?)');
     $deleteUsers->execute([$emailA, $emailB, $emailC]);
-    $deleteMedia = $connection->prepare('DELETE FROM media WHERE source_id IN (?, ?, ?)');
-    $deleteMedia->execute([$bookId, $numberId, (string) ((int) $numberId + 1)]);
+    $deleteMedia = $connection->prepare('DELETE FROM media WHERE source_id IN (?, ?, ?, ?)');
+    $deleteMedia->execute([$bookId, $numberId, (string) ((int) $numberId + 1), (string) ((int) $numberId + 2)]);
 }

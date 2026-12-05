@@ -16,8 +16,7 @@ const dismissed = new Set()
 const interrupted = new Set()
 let activeImport = null
 let resume = null
-const retryWaiting = ref(false)
-let retryTimer
+const importWait = ref(null)
 
 export function interruptLegacyImport() {
   if (!activeImport) return false
@@ -25,6 +24,7 @@ export function interruptLegacyImport() {
   activeImport.controller.abort()
   activeImport = null
   isImporting.value = false
+  importWait.value = null
   return true
 }
 
@@ -36,8 +36,7 @@ export function resetImportPrompt() {
   importError.value = ''
   candidate = []
   resume = null
-  retryWaiting.value = false
-  clearTimeout(retryTimer)
+  importWait.value = null
 }
 
 export function checkLegacyImport() {
@@ -64,7 +63,7 @@ export function useLegacyImport() {
   }
 
   async function startImport() {
-    if (!currentUser.value || !candidate.length || isImporting.value || retryWaiting.value || authTransitions.value) return
+    if (!currentUser.value || !candidate.length || isImporting.value || authTransitions.value) return
     const userId = currentUser.value.id
     const epoch = getAuthEpoch()
     const items = candidate
@@ -79,6 +78,14 @@ export function useLegacyImport() {
       result = await importLegacyItems(items, {
         accountId: userId, isCurrent, signal: operation.controller.signal,
         progress: resume?.key === operation.key ? resume.progress : null,
+        onProgress({ summary, waitUntil, reason }) {
+          if (!isCurrent()) return
+          importSummary.value = summary
+          importWait.value = waitUntil ? {
+            time: new Date(waitUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+            shared: reason === 'provider_capacity',
+          } : null
+        },
       })
     } catch {
       if (isCurrent()) {
@@ -90,17 +97,13 @@ export function useLegacyImport() {
     }
     if (!isCurrent()) return
     importSummary.value = result.summary
+    importWait.value = null
     resume = result.progress ? { key: operation.key, progress: result.progress } : null
     if (result.error) {
-      const { code, retryAfter } = result.error
-      if (retryAfter > 0) {
-        retryWaiting.value = true
-        clearTimeout(retryTimer)
-        retryTimer = setTimeout(() => { retryWaiting.value = false }, retryAfter * 1000)
-      }
+      const { code } = result.error
       if (code === 'resource_limit') {
         importError.value = 'Your Library is full. Remove an entry to make room, then resume. Your browser copy is safe.'
-      } else if (code === 'rate_limited') {
+      } else if (['rate_limited', 'provider_capacity'].includes(code)) {
         importError.value = rateLimitMessage(result.error, 'import requests') + ' Your browser copy is safe.'
       } else {
         importError.value = 'Import paused. Completed items and your browser copy are safe. Resume when ready.'
@@ -123,8 +126,8 @@ export function useLegacyImport() {
 
   return {
     offerVisible: readonly(offerVisible), isImporting: readonly(isImporting),
-    canStartImport: computed(() => !isImporting.value && !retryWaiting.value && authTransitions.value === 0),
-    importSummary: readonly(importSummary), importError: readonly(importError),
-    dismissImport, startImport,
+    canStartImport: computed(() => !isImporting.value && authTransitions.value === 0),
+    importSummary: readonly(importSummary), importError: readonly(importError), importWait: readonly(importWait),
+    dismissImport, startImport, pauseImport: () => activeImport?.controller.abort(),
   }
 }

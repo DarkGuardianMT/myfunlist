@@ -35,7 +35,7 @@ export function searchGames(query, options = {}) {
 
 function errorMessage(error, provider, noun) {
   if (error instanceof ApiError) {
-    if (error.code === 'rate_limited') {
+    if (['rate_limited', 'provider_capacity'].includes(error.code)) {
       return error.retryAfter ? rateLimitMessage(error) : error.message
     }
     if (error.code === 'provider_unavailable') {

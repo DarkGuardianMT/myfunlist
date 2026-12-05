@@ -49,6 +49,11 @@ final class LibraryService
         return $this->addItem($user, $source, $mediaType, $sourceId);
     }
 
+    public function existingImportIdentities(AuthenticatedUser $user, array $identities): array
+    {
+        return $this->entries()->existingIdentities($user->id, $identities);
+    }
+
     public function importItem(AuthenticatedUser $user, array $identity, array $personalState): array
     {
         [$source, $mediaType, $sourceId] = $identity;
