@@ -119,7 +119,7 @@ $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
     'OPEN_LIBRARY_PILOT_ENABLED' => 'false',
 ]);
 $process = proc_open(
-    [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', 'public', 'public/index.php'],
+    [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', 'public', 'tests/support/resource_http_router.php'],
     [0 => ['pipe', 'r'], 1 => ['file', $serverLog, 'a'], 2 => ['file', $serverLog, 'a']],
     $pipes,
     dirname(__DIR__),

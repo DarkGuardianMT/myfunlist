@@ -1,4 +1,5 @@
 <script setup>
+import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, ref, watch } from 'vue'
 import OpenLibraryDiscover from '../components/OpenLibraryDiscover.vue'
 import BookCard from '../components/BookCard.vue'
@@ -143,10 +144,10 @@ async function handleAddToLibrary(media) {
     libraryFeedback.value = result.added
       ? `“${media.title}” was added to your Library.`
       : `“${media.title}” is already in your Library.`
-  } catch {
+  } catch (error) {
     if (currentUser.value?.id !== accountId) return
     libraryFeedbackType.value = 'alert'
-    libraryFeedback.value = 'This item could not be added. Please try again.'
+    libraryFeedback.value = resourceErrorMessage(error, 'This item could not be added. Please try again.')
   } finally {
     if (currentUser.value?.id === accountId) addingMediaKeys.value.delete(mediaKey)
   }

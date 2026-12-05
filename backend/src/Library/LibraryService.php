@@ -7,12 +7,16 @@ namespace MyFunList\Library;
 use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Domain\MediaRules;
 use MyFunList\Http\ApiException;
+use MyFunList\Infrastructure\AccountQuota;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\ListRepository;
 use MyFunList\Infrastructure\MediaRepository;
 use MyFunList\Infrastructure\UserMediaRepository;
 use MyFunList\Provider\MediaResolver;
+use MyFunList\Provider\OpenLibraryAccess;
 use MyFunList\Provider\ProviderException;
+use MyFunList\RateLimit\RateLimiter;
+use MyFunList\RateLimit\RateLimitExceeded;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -29,6 +33,7 @@ final class LibraryService
     public function __construct(
         private readonly Database $database,
         private readonly MediaResolver $resolver,
+        private readonly ?RateLimiter $limiter = null,
     ) {
     }
 
@@ -42,6 +47,11 @@ final class LibraryService
         [$source, $mediaType, $sourceId] = self::validateIdentity($input);
 
         return $this->addItem($user, $source, $mediaType, $sourceId);
+    }
+
+    public function existingImportIdentities(AuthenticatedUser $user, array $identities): array
+    {
+        return $this->entries()->existingIdentities($user->id, $identities);
     }
 
     public function importItem(AuthenticatedUser $user, array $identity, array $personalState): array
@@ -66,8 +76,17 @@ final class LibraryService
             }
         }
 
+        if ($personalState === null) {
+            $retry = $this->limiter?->check('library_add_user', $user->id);
+            if ($retry !== null) throw new RateLimitExceeded($retry);
+        }
+
         $resolved = null;
         if ($media === null) {
+            AccountQuota::requireCapacity($this->connection(), 'library', $user->id);
+            if ($source === 'open-library') {
+                OpenLibraryAccess::fromEnvironment()->requireResolution($user->id);
+            }
             try {
                 $resolved = $this->resolver->resolve($source, $mediaType, $sourceId);
             } catch (ProviderException $exception) {
@@ -89,7 +108,16 @@ final class LibraryService
         $connection = $this->connection();
         $connection->beginTransaction();
         try {
+            AccountQuota::lockOwner($connection, $user->id);
             $media = $this->media()->findByIdentity($source, $mediaType, $sourceId);
+            if ($media !== null) {
+                $existing = $this->entries()->findByMedia($user->id, $media['id']);
+                if ($existing !== null) {
+                    $connection->commit();
+                    return ['added' => false, 'item' => $existing];
+                }
+            }
+            AccountQuota::requireCapacity($connection, 'library', $user->id);
             if ($media === null) {
                 if ($resolved === null) {
                     throw new RuntimeException('Cached media disappeared during add.');

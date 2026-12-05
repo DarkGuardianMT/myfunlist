@@ -51,14 +51,14 @@ test('import payload omits local metadata and replaces only known epoch placehol
   assert.equal(toImportItem(localItem(), stamp).userMedia.addedAt, '2026-01-01T01:02:03.000Z')
 })
 
-test('more than 200 items are chunked and completed flag leaves browser data intact', async () => {
+test('a large collection is chunked and completed flag leaves browser data intact', async () => {
   clearCsrfToken()
   const items = Array.from({ length: 215 }, (_, index) => ({
     ...localItem(), media: { ...book, sourceId: `b${index}` },
   }))
   const values = storage([['myfunlist_library', JSON.stringify({ version: 2, items: [localItem()] })]])
   assert.deepEqual(importChunks(items.map((entry) => toImportItem(entry, new Date().toISOString())))
-    .map((chunk) => chunk.length), [200, 15])
+    .map((chunk) => chunk.length), [50, 50, 50, 50, 15])
   const sizes = []
   globalThis.fetch = async (path, options) => {
     if (path.endsWith('/csrf')) return { ok: true, status: 200,
@@ -71,7 +71,7 @@ test('more than 200 items are chunked and completed flag leaves browser data int
     } }) }
   }
   const result = await importLegacyItems(items)
-  assert.deepEqual(sizes, [200, 15])
+  assert.deepEqual(sizes, [50, 50, 50, 50, 15])
   assert.equal(result.summary.imported, 215)
   markImportCompleted('user-1', items)
   assert.equal(isImportCompleted('user-1', items), true)
@@ -92,13 +92,13 @@ test('a failed later chunk keeps successful progress and local data', async () =
     chunks++
     if (chunks === 2) throw new Error('offline')
     return { ok: true, status: 200, json: async () => ({ data: {
-      summary: { imported: 199, existing: 1, duplicate: 0, failed: 0 },
+      summary: { imported: 49, existing: 1, duplicate: 0, failed: 0 },
     } }) }
   }
   const result = await importLegacyItems(items)
-  assert.equal(result.summary.imported, 199)
+  assert.equal(result.summary.imported, 49)
   assert.equal(result.summary.existing, 1)
-  assert.equal(result.summary.pending, 1)
+  assert.equal(result.summary.pending, 151)
   assert.equal(result.error.code, 'network_error')
   assert.ok(values.has('myfunlist_library'))
 })
@@ -260,7 +260,8 @@ test('a committed first batch cannot continue after logout and another login', a
       firstBatch.resolve(options.signal)
       return { ok: true, status: 200, json: () => firstBody.promise }
     }
-    return response({ summary: count === 200 ? { existing: count } : { imported: count } })
+    return response({ summary: { imported: committed.length === 2 ? 0 : count,
+      existing: committed.length === 2 ? count : 0, duplicate: 0, failed: 0 } })
   }
   checkLegacyImport()
   const offer = useLegacyImport()
@@ -268,21 +269,22 @@ test('a committed first batch cannot continue after logout and another login', a
   const signal = await firstBatch.promise
   await auth.logout()
   await auth.login('account-b', 'password')
-  firstBody.resolve({ data: { summary: { imported: 200 } } })
+  firstBody.resolve({ data: { summary: { imported: 50, existing: 0, duplicate: 0, failed: 0 } } })
   await oldImport
-  assert.deepEqual(committed, [['account-a', 200]])
+  assert.deepEqual(committed, [['account-a', 50]])
   assert.equal(signal.aborted, true)
   assert.equal(offer.importSummary.value, null)
   assert.equal(offer.importError.value, '')
   await auth.logout()
   await auth.login('account-a', 'password')
-  assert.deepEqual(committed, [['account-a', 200]])
+  assert.deepEqual(committed, [['account-a', 50]])
   assert.match(offer.importError.value, /interrupted/i)
   assert.equal(isImportCompleted('account-a', legacyCandidate()), false)
   await offer.startImport()
-  assert.deepEqual(committed, [['account-a', 200], ['account-a', 200], ['account-a', 1]])
-  assert.equal(offer.importSummary.value.existing, 200)
-  assert.equal(offer.importSummary.value.imported, 1)
+  assert.deepEqual(committed, [['account-a', 50], ['account-a', 50], ['account-a', 50],
+    ['account-a', 50], ['account-a', 50], ['account-a', 1]])
+  assert.equal(offer.importSummary.value.existing, 50)
+  assert.equal(offer.importSummary.value.imported, 151)
   assert.equal(isImportCompleted('account-a', legacyCandidate()), true)
   assert.equal(values.get('myfunlist_library'), raw)
   await auth.logout()
@@ -305,7 +307,7 @@ test('session expiration during import stops before any further batch', { timeou
     if (path.endsWith('/login')) return { ok: true, status: 200, json: async () => ({ data: { user: { id: 'expired-import' } } }) }
     if (path.endsWith('/logout')) return { ok: true, status: 204 }
     if (path.endsWith('/import')) {
-      if (++batches === 1) return { ok: true, status: 200, json: async () => ({ data: { summary: { imported: 200 } } }) }
+      if (++batches === 1) return { ok: true, status: 200, json: async () => ({ data: { summary: { imported: 50, existing: 0, duplicate: 0, failed: 0 } } }) }
       return { ok: false, status: 401, json: async () => ({ error: { code: 'unauthenticated' } }) }
     }
     return { ok: true, status: 200, json: async () => ({ data: [] }) }
@@ -322,4 +324,25 @@ test('session expiration during import stops before any further batch', { timeou
   assert.equal(batches, 2)
   assert.equal(values.get('myfunlist_library'), raw)
   await auth.logout()
+})
+
+test('automatic throttling retries stop after six waits without progress', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  clearCsrfToken()
+  let calls = 0
+  globalThis.fetch = async path => path.endsWith('/csrf')
+    ? { ok: true, status: 200, json: async () => ({ data: { csrfToken: 'csrf' } }) }
+    : { ok: false, status: 429, headers: new Headers({ 'Retry-After': '2' }),
+      json: async () => { calls++; return { error: { code: 'provider_capacity' } } } }
+  const snapshots = []
+  const resultPromise = importLegacyItems([localItem()], { onProgress: state => snapshots.push(state) })
+  for (let i = 0; i < 7; i++) {
+    await new Promise(resolve => setImmediate(resolve))
+    t.mock.timers.tick(2500)
+  }
+  const result = await resultPromise
+  assert.equal(calls, 7)
+  assert.equal(result.error.code, 'provider_capacity')
+  assert.equal(result.summary.pending, 1)
+  assert.equal(snapshots.filter(state => state.waitUntil).length, 6)
 })

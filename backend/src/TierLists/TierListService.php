@@ -7,10 +7,12 @@ namespace MyFunList\TierLists;
 use Closure;
 use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Http\ApiException;
+use MyFunList\Infrastructure\AccountQuota;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\MediaRepository;
 use MyFunList\Infrastructure\TierListCoverRepository;
 use MyFunList\Infrastructure\TierListRepository;
+use MyFunList\RateLimit\RateLimiter;
 use PDO;
 use RuntimeException;
 use Throwable;
@@ -20,7 +22,7 @@ final class TierListService
     private ?PDO $connection = null;
     private ?TierListRepository $boards = null;
 
-    public function __construct(private readonly Database $database)
+    public function __construct(private readonly Database $database, private readonly ?RateLimiter $limiter = null)
     {
     }
 
@@ -36,18 +38,20 @@ final class TierListService
         $key = TierListDraft::creationKey($idempotencyKey);
         $hash = $key === null ? null : hash('sha256', json_encode($settings, JSON_THROW_ON_ERROR));
         return $this->transaction(function () use ($user, $settings, $key, $hash): array {
-            $id = $this->boards()->insert($user->id, $settings, $key, $hash);
-            if ($id === null) {
-                $existing = $this->boards()->findCreation($user->id, $key);
-                if ($existing === null) {
-                    throw new RuntimeException('Tier List creation key had no board.');
-                }
+            $connection = $this->connection();
+            AccountQuota::lockOwner($connection, $user->id);
+            $existing = $key === null ? null : $this->boards()->findCreation($user->id, $key);
+            if ($existing !== null) {
                 if (!hash_equals($existing['hash'], $hash)) {
                     throw new ApiException(409, 'idempotency_conflict', 'This creation key was already used for different board settings.');
                 }
                 return ['created' => false, 'board' => $this->snapshot($existing['board'])];
             }
 
+            AccountQuota::requireCapacity($connection, 'boards', $user->id);
+            $this->limiter?->admit(['collection_create_user' => $user->id], $connection);
+            $id = $this->boards()->insert($user->id, $settings, $key, $hash);
+            if ($id === null) throw new RuntimeException('Tier List creation key had no board.');
             $this->boards()->writeLanes($id, TierListDraft::defaults(), [], []);
             return ['created' => true, 'board' => $this->snapshot($this->owned($user, $id))];
         });
@@ -93,15 +97,13 @@ final class TierListService
     {
         return $this->transaction(function () use ($user, $id, $revision, $png): array {
             $covers = new TierListCoverRepository($this->connection());
-            $covers->lockOwner($user->id);
+            AccountQuota::lockOwner($this->connection(), $user->id);
             $board = $this->owned($user, $id, true);
             self::requireRevision($board, $revision);
             if ($board['coverId'] !== null) {
                 return ['coverId' => $board['coverId']];
             }
-            if (!$covers->hasCapacity($user->id)) {
-                throw new ApiException(409, 'cover_limit', 'This account has reached its tier list cover limit.');
-            }
+            AccountQuota::requireCapacity($this->connection(), 'covers', $user->id);
             $lanes = $this->boards()->lanes($id);
             $sources = [];
             foreach ($lanes as $lane) {

@@ -3,6 +3,7 @@ import { addMedia, cloneBoard, editCustomMedia, isDirty, lanes } from '../../pro
 import { getMediaKey } from '../domain/mediaIdentity.js'
 import { customMediaCard, tierMediaKey } from '../domain/tierListCustomMedia.js'
 import { boardSave, boardSettings, isBoardId, MAX_BOARD_ITEMS, saveOutcome } from '../domain/tierLists.js'
+import { rateLimitMessage } from '../services/apiClient.js'
 import { tierListApi } from '../services/tierListRepository.js'
 import { currentUser } from './authState.js'
 
@@ -19,7 +20,8 @@ export function tierListError(error, fallback) {
   if (error.code === 'invalid_csrf') return 'Your session token changed. Sign in again and retry.'
   if (error.code === 'request_timeout') return 'The request timed out. Please try again.'
   if (error.code === 'network_error') return 'We could not reach MyFunList. Check your connection and try again.'
-  if (error.status === 429) return 'Too many requests. Please wait before trying again.'
+  if (error.status === 429) return rateLimitMessage(error)
+  if (error.code === 'resource_limit') return error.message
   if (error.code === 'edition_unavailable') return 'This Edition could not be verified. Search again, then inspect and select the returned Edition.'
   if (error.status === 403) return 'You do not have access to this request.'
   if (error.code === 'media_not_found') return 'The provider could not find this exact item.'

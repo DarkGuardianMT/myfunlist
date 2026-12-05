@@ -38,7 +38,8 @@ function checkTierListCovers(PDO $database, ListsHttpClient $a, ListsHttpClient 
         && $a->request('GET', $path)['json']['data'] === $board, 'Failed uploads must leave the saved board intact.');
 
     $saved = $a->request('PUT', $upload, $png, $aToken, coverRevision: $revision);
-    verifyLists($saved['status'] === 200, 'A valid owner upload must succeed.');
+    verifyLists($saved['status'] === 200 && in_array('X-Fixture-Session-Released: yes', $saved['headers'], true),
+        'A valid owner upload must release the session and succeed.');
     $coverId = $saved['json']['data']['coverId'];
     $ownedPng = "$upload/$coverId";
     $sharedPng = '/api/v1/shared/tier-lists/cover/' . $coverId;

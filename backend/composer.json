@@ -35,6 +35,7 @@
       "@php tests/tier_lists_mysql.php",
       "@php tests/open_library_mysql.php",
       "@php tests/rate_limit.php",
+      "@php tests/resource_protection.php",
       "@php tests/auth_http.php",
       "@php tests/library_http.php",
       "@php tests/open_library_library.php",

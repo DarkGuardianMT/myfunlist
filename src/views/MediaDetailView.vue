@@ -1,4 +1,5 @@
 <script setup>
+import { rateLimitMessage } from '../services/apiClient.js'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import MediaDetailHero from '../components/MediaDetailHero.vue'
@@ -19,6 +20,7 @@ const feedback = computed(() => {
   if (status.value === 'not-found') return { title: 'Media not found', message: 'This media item could not be found. Discover something else to explore.' }
   if (status.value === 'provider-unavailable') return { title: 'Media provider temporarily unavailable', message: 'We cannot load this item right now. Please try again in a moment.' }
   if (status.value === 'rate-limited') return { title: 'Too many detail requests', message: 'Please wait a moment before trying again.' }
+  if (error.value?.status === 429) return { title: 'Media details paused', message: rateLimitMessage(error.value) }
   if (error.value?.code === 'request_timeout') return { title: 'The request timed out', message: 'Loading this item took too long. Please try again.' }
   if (error.value?.code === 'network_error') return { title: 'Could not connect', message: 'Check your connection and try again.' }
   return { title: 'Could not load media details', message: 'We could not load this item. Please try again later.' }

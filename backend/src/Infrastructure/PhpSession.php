@@ -16,10 +16,7 @@ final class PhpSession
             return;
         }
 
-        $environment = ($_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV')) ?: 'production';
-        $host = strtolower((string) parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
-        $https = ($_SERVER['HTTPS'] ?? '') === 'on';
-        $this->settings = SessionSettings::forRequest($environment, $host, $https);
+        $this->settings = self::requestSettings();
 
         $configuredPath = $_ENV['SESSION_SAVE_PATH'] ?? $_SERVER['SESSION_SAVE_PATH'] ?? getenv('SESSION_SAVE_PATH');
         if (is_string($configuredPath) && $configuredPath !== '') {
@@ -46,6 +43,26 @@ final class PhpSession
 
         if (!session_start()) {
             throw new RuntimeException('Session could not be started.');
+        }
+    }
+
+    public function hasCookie(): bool
+    {
+        $value = $_COOKIE[self::requestSettings()->cookieName] ?? null;
+        return is_string($value) && preg_match('/^[a-zA-Z0-9,-]{16,256}$/D', $value) === 1;
+    }
+
+    private static function requestSettings(): SessionSettings
+    {
+        $environment = ($_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV')) ?: 'production';
+        $host = strtolower((string) parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST));
+        return SessionSettings::forRequest($environment, $host, ($_SERVER['HTTPS'] ?? '') === 'on');
+    }
+
+    public function close(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE && !session_write_close()) {
+            throw new RuntimeException('Session could not be closed.');
         }
     }
 

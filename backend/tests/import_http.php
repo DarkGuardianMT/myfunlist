@@ -70,9 +70,10 @@ final class ImportHttpClient
     }
 
     public function request(string $method, string $path, ?array $body = null, ?string $csrf = null,
-        bool $malformed = false): array
+        bool $malformed = false, ?int $network = null): array
     {
         $headers = ['Accept: application/json'];
+        if ($network !== null) $headers[] = 'X-Fixture-Client: ' . $network;
         if ($body !== null || $malformed) {
             $headers[] = 'Content-Type: application/json';
         }
@@ -116,6 +117,7 @@ final class ImportHttpClient
 
         return [
             'status' => (int) ($match[1] ?? 0),
+            'headers' => $http_response_header,
             'body' => $raw,
             'json' => $json,
         ];
@@ -333,14 +335,15 @@ SQL);
         mkdir($tempDir, 0700, true);
     }
     $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
-        'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test',
-        'TMDB_API_TOKEN' => '', 'RAWG_API_KEY' => '', 'GOOGLE_BOOKS_API_KEY' => '',
+        'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test', 'TIER_LISTS_ENABLED' => 'true',
+        // PHP op Windows kan lege procesvariabelen verliezen. De resolvers trimmen spaties.
+        'TMDB_API_TOKEN' => ' ', 'RAWG_API_KEY' => ' ', 'GOOGLE_BOOKS_API_KEY' => ' ',
         'TMP' => $tempDir, 'TEMP' => $tempDir, 'TMPDIR' => $tempDir,
     ]);
     $process = proc_open(
         [PHP_BINARY, '-d', 'sys_temp_dir=' . $tempDir,
             '-d', 'upload_tmp_dir=' . $tempDir,
-            '-S', '127.0.0.1:' . $port, '-t', 'public', 'public/index.php'],
+            '-S', '127.0.0.1:' . $port, '-t', 'public', 'tests/support/resource_http_router.php'],
         [0 => ['pipe', 'r'], 1 => ['file', $serverLog, 'a'], 2 => ['file', $serverLog, 'a']],
         $pipes, dirname(__DIR__), $environment,
     );
@@ -389,7 +392,16 @@ SQL);
         'total' => 4, 'imported' => 0, 'existing' => 2, 'duplicate' => 1, 'failed' => 1,
     ] && $live['json']['data']['results'][2]['error']['code'] === 'provider_unavailable'
         && !str_contains($live['body'], 'TMDB_API_TOKEN'),
-        'Live import must return a safe per-item summary.');
+        'Live import must return a safe per-item summary: ' . json_encode([$live['status'],
+            $live['json']['data']['summary'] ?? null, array_column($live['json']['data']['results'] ?? [], 'error'),
+            $live['json']['data']['continuation'] ?? null, $live['json']['error']['code'] ?? null]));
+    $partialData = $live['json']['data'];
+    $oldStatuses = ['imported', 'existing', 'duplicate', 'failed'];
+    $oldClientWouldComplete = $partialData['summary']['failed'] === 0;
+    verifyImport(!$oldClientWouldComplete && $partialData['continuation']['indices'] === [2]
+        && $partialData['continuation']['reason'] === 'provider_unavailable'
+        && array_diff(array_column($partialData['results'], 'status'), $oldStatuses) === [],
+        'A deferred item must count as failed to old clients and be resumable for new clients.');
     $list = $client->request('GET', '/api/v1/library');
     verifyImport($list['status'] === 200 && count($list['json']['data']) === 4,
         'Live import must preserve existing account Library data.');
@@ -432,7 +444,8 @@ SQL);
     $lookupUser->execute([$emailC]);
     $freshUserId = (string) $lookupUser->fetchColumn();
     $limiter = new RateLimiter(new Database(), require dirname(__DIR__) . '/config/rate_limits.php');
-    for ($attempt = 0; $attempt < 120; $attempt++) {
+    $hourlyLimit = (require dirname(__DIR__) . '/config/rate_limits.php')['import_user']['limit'];
+    for ($attempt = 0; $attempt < $hourlyLimit; $attempt++) {
         $limiter->check('import_user', $freshUserId);
     }
     $beforeBlocked = (int) $connection->query('SELECT COUNT(*) FROM user_media')->fetchColumn();
@@ -452,7 +465,64 @@ SQL);
         && $retryAfterWindow['json']['data']['summary']['existing'] === 1,
         'Import must remain safely retryable after the limit resets.');
 
-    echo "Library import service, HTTP, and rate-limit tests passed.\n";
+    verifyImport(in_array('X-Fixture-Session-Released: yes', $fresh['headers'], true),
+        'Import must release the authenticated session after CSRF.');
+    $search = '/api/v1/discover/movie?q=synthetic';
+    $detail = '/api/v1/media/movie/tmdb/' . $numberId;
+    $traffic = new ImportHttpClient($baseUrl);
+    $read = static fn (string $path, int $network): array => $traffic->request('GET', $path, network: $network);
+    verifyImport($read('/api/v1/discover/movie?q=', 11)['status'] === 422, 'Invalid search must stop before outbound admission.');
+    verifyImport($read($search, 11)['status'] === 200 && $read($detail, 11)['status'] === 200,
+        'One network can search and open a detail.');
+    $personal = $read($search, 11);
+    verifyImport($personal['status'] === 429 && $personal['json']['error']['code'] === 'rate_limited'
+        && !in_array('X-Fixture-Provider-Started: yes', $personal['headers'], true),
+        'Discover and Detail must share an outbound per-network budget.');
+    verifyImport($read($detail, 12)['status'] === 200, 'Another anonymous network must still get a turn.');
+    $shared = $read($detail, 13);
+    verifyImport($shared['status'] === 429 && $shared['json']['error']['code'] === 'provider_capacity'
+        && !in_array('X-Fixture-Provider-Started: yes', $shared['headers'], true), 'Shared capacity must have its own HTTP error.');
+
+    $movie = static fn (int $offset): array => [
+        'source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => (string) ((int) $numberId + $offset),
+    ];
+    $signedSearch = $freshClient->request('GET', $search, network: 23);
+    $signedDetail = $freshClient->request('GET', '/api/v1/media/movie/tmdb/' . $movie(2)['sourceId'], network: 23);
+    $added = $freshClient->request('POST', '/api/v1/library', ['media' => $movie(2)], $freshCsrf, network: 23);
+    verifyImport($signedSearch['status'] === 200 && $signedDetail['status'] === 200 && $added['status'] === 201
+        && in_array('X-Fixture-Session-Released: yes', $added['headers'], true)
+        && in_array('X-Fixture-Provider-Started: yes', $added['headers'], true),
+        'Signed-in Search, Detail and a cold Add must each start within one window.');
+
+    foreach ([$freshClient->request('GET', $detail, network: 24), $client->request('GET', $detail, network: 23)] as $blocked) {
+        verifyImport($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
+            && !in_array('X-Fixture-Provider-Started: yes', $blocked['headers'], true),
+            'Changing networks or using another account on a shared network must not reset interactive capacity.');
+    }
+
+    $board = $client->request('POST', '/api/v1/tier-lists', ['title' => 'Fixture board'], $csrf);
+    verifyImport($board['status'] === 201, 'Could not create fixture board.');
+    $preparePath = '/api/v1/tier-lists/' . $board['json']['data']['id'] . '/media/prepare';
+    for ($i = 3; $i <= 5; $i++) {
+        $prepared = $client->request('POST', $preparePath, $movie($i), $csrf, network: 31);
+        verifyImport($prepared['status'] === 200 && in_array('X-Fixture-Provider-Started: yes', $prepared['headers'], true),
+            'Three legitimate Tier List preparations should fit the interactive window.');
+    }
+    $blocked = $client->request('POST', $preparePath, $movie(6), $csrf, network: 31);
+    verifyImport($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
+        && !in_array('X-Fixture-Provider-Started: yes', $blocked['headers'], true)
+        && $read($detail, 32)['status'] === 200, 'A fourth Prepare must leave room for a different client.');
+
+    $limit = (require dirname(__DIR__) . '/config/rate_limits.php')['library_add_user']['limit'];
+    for ($i = 0; $i < $limit; $i++) $limiter->check('library_add_user', $freshUserId);
+    $limitedAdd = $freshClient->request('POST', '/api/v1/library', ['media' => $identities['movie']], $freshCsrf);
+    verifyImport($limitedAdd['status'] === 429 && $limitedAdd['json']['error']['code'] === 'rate_limited'
+        && (bool) preg_grep('/^Retry-After: [1-9][0-9]*$/i', $limitedAdd['headers']),
+        'Library Add must enforce its own request rate and report retry timing.');
+    verifyImport($freshClient->request('POST', '/api/v1/library', ['media' => $identities['book']], $freshCsrf)['status'] === 200,
+        'An existing Library entry must bypass the creation throttle.');
+
+    echo "Library import, session release and provider fairness HTTP checks passed.\n";
 } finally {
     if (is_resource($socket)) {
         fclose($socket);
@@ -465,6 +535,7 @@ SQL);
     @rmdir($tempDir);
     $deleteUsers = $connection->prepare('DELETE FROM users WHERE email IN (?, ?, ?)');
     $deleteUsers->execute([$emailA, $emailB, $emailC]);
-    $deleteMedia = $connection->prepare('DELETE FROM media WHERE source_id IN (?, ?, ?)');
-    $deleteMedia->execute([$bookId, $numberId, (string) ((int) $numberId + 1)]);
+    $deleteMedia = $connection->prepare('DELETE FROM media WHERE source_id IN (?, ?, ?, ?, ?, ?, ?, ?)');
+    $deleteMedia->execute([$bookId, ...array_map(static fn (int $offset): string =>
+        (string) ((int) $numberId + $offset), range(0, 6))]);
 }

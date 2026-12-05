@@ -2,6 +2,10 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Context and agent workflows staging release — 4 December 2026
+
+The owner approved PR #32 at `1b3f73a83c2e85b096d52e6fcf40d7387d50c4ea` against `ec29f829d596dc88c9bf7c891edb2a31d4d9e6f6` after independent review and passing documentation CI. A fresh Codex diagnostic loaded the shared instructions once. Claude Code recognized both imports and applied the shared rules. The squash commit `c154bb81f7a130997be3cf6f7c7312bd67858fca` matched the reviewed tree. The automated staging workflow passed with no migration. Independent HTTPS verified both release IDs, health with `no-store`, `/library`, four directly linked assets and the configured queryless Open Library `422 validation_error`. [PR #32](https://github.com/DarkGuardianMT/myfunlist/pull/32) · [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47297573586) · [Deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47298584131)
+
 ## Independent project reviews — 3 December 2026
 
 Claude and Codex independently reviewed main at [`359c803`](https://github.com/DarkGuardianMT/myfunlist/commit/359c8037804a5388dd04a6f756219b676d68c796). The Claude report used source inspection. The Codex report added targeted Node tests, PHP syntax checks and GitHub workflow metadata. Neither review established live feature acceptance for that baseline. The original reports and comparison remain in the local MyFunList workspace at `reports/claude/independent-project-review.md`, `reports/codex/independent-project-review.md` and `workspace/myfunlist-review-karsilastirmasi.md` (paths relative to the parent of the canonical clone).

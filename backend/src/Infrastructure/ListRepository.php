@@ -104,6 +104,14 @@ SQL;
         return $statement->rowCount() === 1;
     }
 
+    public function hasItem(string $listId, string $userMediaId): bool
+    {
+        $statement = $this->connection->prepare('SELECT 1 FROM list_items WHERE list_id = ? AND user_media_id = ?');
+        $statement->execute([$listId, $userMediaId]);
+
+        return $statement->fetchColumn() !== false;
+    }
+
     public function addItem(string $userId, string $listId, string $userMediaId): bool
     {
         $statement = $this->connection->prepare(<<<'SQL'

@@ -53,6 +53,24 @@ SQL);
         return array_map(self::item(...), $statement->fetchAll());
     }
 
+    public function existingIdentities(string $userId, array $identities): array
+    {
+        if ($identities === []) return [];
+        $tuples = implode(', ', array_fill(0, count($identities), '(?, ?, ?)'));
+        $statement = $this->connection->prepare(
+            'SELECT m.source, m.media_type, m.source_id FROM user_media u JOIN media m ON m.id = u.media_id'
+            . ' WHERE u.user_id = ? AND (m.source, m.media_type, m.source_id) IN (' . $tuples . ')',
+        );
+        $statement->execute([$userId, ...array_merge(...$identities)]);
+
+        $existing = [];
+        foreach ($statement->fetchAll() as $row) {
+            $existing[implode(':', [$row['source'], $row['media_type'], $row['source_id']])] = true;
+        }
+
+        return $existing;
+    }
+
     public function findById(string $userId, string $entryId, bool $lock = false): ?array
     {
         $statement = $this->connection->prepare(

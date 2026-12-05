@@ -8,6 +8,19 @@ export class ApiError extends Error {
   }
 }
 
+export function rateLimitMessage(error, noun = 'requests') {
+  const seconds = error.retryAfter
+  const wait = seconds >= 60 ? Math.ceil(seconds / 60) + ' min' : seconds + ' sec'
+  const reason = error.code === 'provider_capacity' ? 'The provider is busy.' : 'Too many ' + noun + '.'
+  return reason + (seconds > 0 ? ' Try again in ' + wait + '.' : ' Try again later.')
+}
+
+export function resourceErrorMessage(error, fallback) {
+  if (['rate_limited', 'provider_capacity'].includes(error.code)) return rateLimitMessage(error)
+  if (error.code === 'resource_limit' || error.code === 'cover_limit') return error.message
+  return fallback
+}
+
 let csrfToken = null
 let csrfPromise = null
 let csrfVersion = 0

@@ -9,8 +9,6 @@ use PDOStatement;
 
 final class TierListCoverRepository
 {
-    public const ACCOUNT_LIMIT = 250;
-
     public function __construct(private readonly PDO $connection)
     {
     }
@@ -34,18 +32,6 @@ final class TierListCoverRepository
         if ($kept === 0) {
             $this->run("DELETE FROM tier_list_covers WHERE list_id = ? AND mode = 'automatic'", [$id]);
         }
-    }
-
-    public function lockOwner(string $userId): void
-    {
-        // Eén uploadtransactie per eigenaar houdt de accountlimiet ook over meerdere borden geldig.
-        $this->run('SELECT id FROM users WHERE id = ? FOR UPDATE', [$userId]);
-    }
-
-    public function hasCapacity(string $userId): bool
-    {
-        return (int) $this->run('SELECT COUNT(*) FROM tier_lists l JOIN tier_list_covers c ON c.list_id = l.id
-            WHERE l.user_id = ?', [$userId])->fetchColumn() < self::ACCOUNT_LIMIT;
     }
 
     public function insert(string $id, int $revision, string $hash, array $sources, string $png): string

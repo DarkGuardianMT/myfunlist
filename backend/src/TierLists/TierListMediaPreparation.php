@@ -40,12 +40,7 @@ final class TierListMediaPreparation
         $sourceId = $identity['sourceId'];
         self::requireType($allowedTypes, $type);
         if ($source === 'open-library') {
-            if (!$this->openLibrary->enabled) {
-                throw new ApiException(404, 'not_found', 'Route not found.');
-            }
-            if (!$this->openLibrary->public && !$this->openLibrary->isTester($user->id)) {
-                throw new ApiException(403, 'forbidden', 'Open Library pilot access is restricted.');
-            }
+            $this->openLibrary->requireResolution($user->id);
         }
 
         $catalogue = new MediaRepository($connection);
