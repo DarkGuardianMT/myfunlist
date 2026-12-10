@@ -116,7 +116,7 @@ Phase 4 verification passed 126 isolated preparation API assertions and 12 datab
 
 ## Phase 5 authenticated frontend integration
 
-`VITE_TIER_LISTS_ENABLED` is a build-time switch. Only the exact value `true` includes the Tier Lists routes and inserts the navigation entry. The staging workflow opts into the enabled editor, which uses the app’s shared theme and account controls, including the approved five-slot mobile layout. The separate PHP `TIER_LISTS_ENABLED` gate is configured per environment and defaults to off.
+`VITE_TIER_LISTS_ENABLED` is a build-time switch. The exact value `true` enables the private Tier Lists overview, create and editor routes, and shows the Tier Lists tab in My Lists. The primary Lists link always opens Custom Lists and stays active throughout the private Tier Lists flow. With the flag off, private Tier List URLs return to Custom Lists. The staging workflow opts into the enabled editor, and the separate PHP `TIER_LISTS_ENABLED` gate is configured per environment and defaults to off. [Navigation and Lists hub](DEVELOPMENT.md#navigation-and-lists-hub)
 
 For isolated browser verification, set `MYFUNLIST_UI_TEST_TIER_LISTS=true` and run `npm run test:ui -- tests/ui/tierListsIntegration.spec.js`. The dedicated loopback Vite configuration reads neither private dotenv files nor provider credentials and forwards no API traffic. The Playwright fixture serves exact synthetic session, catalogue and API responses. An isolated test entry enables only the mocked Open Library component flow. Ordinary builds and ordinary headless smoke tests use their existing provider flags.
 

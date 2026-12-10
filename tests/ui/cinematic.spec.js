@@ -108,7 +108,7 @@ test('Cinematic default, persisted light preference and complete anonymous mobil
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   if (info.project.name === 'mobile') {
-    const menu = page.locator('.mobile-account-menu')
+    const menu = page.locator('.account-menu')
     await menu.locator('summary').click()
     await expect(menu.getByRole('link', { name: 'Create an account' })).toBeVisible()
     await screenshot(page, info, 'anonymous-menu-light')
@@ -133,7 +133,7 @@ test('Cinematic account Home uses Library artwork and logout clears private shel
   await expect(page.getByText('Your rating: 8.5/10', { exact: true })).toBeVisible()
   await expect(page.locator('.home-shelf-card').last()).toContainText('No artwork available')
   await screenshot(page, info, 'home-account-dark', page.locator('.home-personal'))
-  const menu = page.locator(info.project.name === 'mobile' ? '.mobile-account-menu' : '.site-nav .account-menu')
+  const menu = page.locator('.account-menu')
   await menu.locator('summary').click()
   await expect(menu.getByText('Example Reader', { exact: true })).toBeVisible()
   await screenshot(page, info, 'account-menu-dark')

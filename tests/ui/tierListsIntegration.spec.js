@@ -106,9 +106,10 @@ function mockBoards(sandbox) {
 test('normal shell leaves Tier Lists navigation and requests disabled', async ({ page, sandbox }) => {
   test.skip(enabled, 'This test uses the ordinary disabled test server.')
   await page.goto('/')
-  await expect(page.getByRole('link', { name: 'Home', exact: true }).filter({ visible: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'MyFunList home', exact: true }).filter({ visible: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Tier Lists' })).toHaveCount(0)
   await page.goto('/tier-lists')
+  await expect(page).toHaveURL('/lists')
   await expect(page.locator('.tier-integration')).toHaveCount(0)
   expect(sandbox.apiCalls.filter(call => call.includes(root))).toEqual([])
 })
@@ -524,7 +525,7 @@ test.describe('isolated Tier Lists integration', () => {
       await button(page, 'Download PNG').click()
       await expect.poll(() => page.evaluate(() => typeof window.finishPng)).toBe('function')
       await page.getByRole('link', { name: /Back to Tier Lists/ }).click()
-      await expect(page.getByRole('heading', { name: 'Tier Lists', exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'My Lists', exact: true })).toBeVisible()
       await page.evaluate(() => window.finishPng())
       expect(await page.evaluate(() => window.pngDownloads)).toBe(0)
     })
@@ -534,7 +535,7 @@ test.describe('isolated Tier Lists integration', () => {
     const state = mockBoards(sandbox)
     state.onCreate = () => state.create.length === 1 ? failure(503, 'service_unavailable') : null
     await page.goto('/tier-lists')
-    await expect(page.getByRole('heading', { name: 'Tier Lists', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'My Lists', exact: true })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Open After Hours' })).toBeVisible()
     await button(page, 'Load more tier lists').click()
     await expect(page.getByRole('link', { name: 'Open Weekend picks' })).toBeVisible()
@@ -556,7 +557,7 @@ test.describe('isolated Tier Lists integration', () => {
     await button(page, 'Edit details').click()
     await button(page, 'Delete tier list').click()
     await dialog(page).getByRole('button', { name: 'Delete tier list', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Tier Lists', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'My Lists', exact: true })).toBeVisible()
     expect(state.deletes).toEqual([{ revision: 1 }])
   })
 
@@ -899,7 +900,7 @@ test.describe('isolated Tier Lists integration', () => {
       await expect(page.getByRole('heading', { name: 'After Hours' })).toBeVisible()
       await checkLayout(page)
       if (mobile) {
-        await expect(page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('link')).toHaveText(['Home', 'Discover', 'Library', 'Lists', 'Tier Lists'])
+        await expect(page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('link')).toHaveText(['Home', 'Discover', 'Library', 'Lists', 'Community'])
         await expect(page.getByLabel('Account menu')).toBeVisible()
       }
       const prefix = String(width)

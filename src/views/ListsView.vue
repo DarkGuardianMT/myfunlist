@@ -6,6 +6,7 @@ import { useLists } from '../composables/useLists.js'
 import { useLibrary } from '../composables/useLibrary.js'
 import MediaArtwork from '../components/MediaArtwork.vue'
 import MediaTypeIcon from '../components/MediaTypeIcon.vue'
+import ListsHubHeader from '../components/ListsHubHeader.vue'
 import { formatListDate } from '../utils/listDisplay.js'
 
 const { currentUser, isAuthLoading, authError } = useAuth()
@@ -103,11 +104,7 @@ watch([() => currentUser.value?.id, isAuthLoading], () => {
 
 <template>
   <div class="lists-page">
-    <section class="page-intro" aria-labelledby="page-title">
-      <p class="cinematic-eyebrow">Your taste. Your collections.</p>
-      <h1 id="page-title">Lists</h1>
-      <p>Create lists to organize books, movies, shows and games from your Library.</p>
-    </section>
+    <ListsHubHeader description="Organize books, movies, shows and games from your Library." />
 
     <p v-if="isAuthLoading" class="library-empty" role="status">Checking your session…</p>
     <div v-else-if="!currentUser" class="library-empty">
@@ -136,8 +133,7 @@ watch([() => currentUser.value?.id, isAuthLoading], () => {
       </details>
       <p v-if="formSuccess" class="list-success" role="status">{{ formSuccess }}</p>
 
-      <section aria-labelledby="my-lists-heading">
-        <h2 id="my-lists-heading" class="section-title">My lists</h2>
+      <section aria-label="Custom Lists">
         <p v-if="libraryError" class="list-preview-message" role="alert">Your Library is unavailable. <button class="text-button" type="button" @click="loadPreviewLibrary">Retry Library</button></p>
         <p v-else-if="previewStatus === 'error'" class="list-preview-message" role="status">Artwork previews could not be loaded. Your lists are still available. <button class="text-button" type="button" @click="loadPreviews">Retry previews</button></p>
         <div v-if="listsError" class="library-empty" role="alert">
@@ -155,7 +151,7 @@ watch([() => currentUser.value?.id, isAuthLoading], () => {
               <span v-else class="list-art__empty"><MediaTypeIcon type="book" /><span>{{ libraryError ? 'Artwork unavailable' : !isLibraryLoaded || previewStatus === 'loading' ? 'Loading artwork…' : 'A collection of your own' }}</span></span>
             </RouterLink>
             <div class="list-summary-card__body">
-            <h3><RouterLink :to="`/lists/${list.id}`">{{ list.title }}</RouterLink></h3>
+            <h2><RouterLink :to="`/lists/${list.id}`">{{ list.title }}</RouterLink></h2>
             <p v-if="list.description" class="list-summary-description">{{ list.description }}</p>
             <p class="list-meta">{{ list.itemCount }} {{ list.itemCount === 1 ? 'item' : 'items' }} · Updated {{ formatListDate(list.updatedAt) }}</p>
             <RouterLink class="list-open-link" :to="`/lists/${list.id}`">Explore collection <span aria-hidden="true">↗</span></RouterLink></div>

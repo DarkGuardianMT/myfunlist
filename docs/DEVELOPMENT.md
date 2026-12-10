@@ -74,6 +74,12 @@ If using an Apache virtual host instead, set its document root to `backend/publi
 `VITE_API_PROXY_TARGET` in the root `.env` to that host. Only `backend/public` may be web-facing.
 `npm run preview` does not test API routing or authentication; see the [production-build check](DEPLOYMENT.md#local-production-build-check).
 
+## Navigation and Lists hub
+
+The logo opens Home. The desktop navigation contains Discover, Library, Lists and Community. Mobile places Home first in the five-item bottom bar. The header carries the theme switch and account access at every width. Signed-out desktop visitors have direct Login and Register links, and mobile visitors have both in the account disclosure.
+
+Lists opens My Lists with Custom Lists at `/lists`. When `VITE_TIER_LISTS_ENABLED=true`, the Tier Lists tab links to the existing `/tier-lists` overview. These are native links with a current-page indicator and browser history. The primary Lists link stays active on private Custom List details and Tier List overview, create and editor routes. With the flag disabled, the Tier Lists tab is hidden and private Tier List URLs redirect to `/lists`. Public share URLs retain their existing handling. [Tier Lists frontend integration](TIER_LISTS_DESIGN.md#phase-5-authenticated-frontend-integration)
+
 ## Verification
 
 Choose checks by risk under the [working rules](../AGENTS.md#verification). For an isolated frontend change, target the relevant Node test file, for example `node --test tests/apiClient.test.js`. The [PR workflow](../.github/workflows/verify-pr.yml) chooses broader jobs from the merge diff.

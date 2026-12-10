@@ -51,7 +51,7 @@ test('theme defaults to Cinematic dark, switches both ways, and persists on relo
   }
 })
 
-test('header toggle exposes the next action and pressed state', async () => {
+test('header toggle exposes one icon with the next action', async () => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
   try {
     const { default: AppHeader } = await server.ssrLoadModule('/src/components/AppHeader.vue')
@@ -59,7 +59,7 @@ test('header toggle exposes the next action and pressed state', async () => {
     const renderHeader = async () => {
       const app = createSSRApp({ render: () => h(AppHeader) })
       app.use(createRouter({ history: createMemoryHistory(), routes:
-        ['/', '/discover', '/library', '/lists', '/profile', '/login', '/register'].map((path) => ({
+        ['/', '/discover', '/library', '/lists', '/community', '/profile', '/login', '/register'].map((path) => ({
           path, component: { render: () => null },
         })),
       }))
@@ -69,14 +69,13 @@ test('header toggle exposes the next action and pressed state', async () => {
     useTheme().toggleTheme()
     const lightHeader = await renderHeader()
     assert.match(lightHeader, /aria-label="Switch to dark mode"/)
-    assert.match(lightHeader, /aria-pressed="false"/)
-    assert.match(lightHeader, />\s*Theme: Light<\/button>/)
+    assert.match(lightHeader, /<svg[^>]* aria-hidden="true"><path/)
+    assert.equal(lightHeader.match(/class="theme-toggle"/g).length, 1)
 
     useTheme().toggleTheme()
     const darkHeader = await renderHeader()
     assert.match(darkHeader, /aria-label="Switch to light mode"/)
-    assert.match(darkHeader, /aria-pressed="true"/)
-    assert.match(darkHeader, />\s*Theme: Dark<\/button>/)
+    assert.match(darkHeader, /<svg[^>]* aria-hidden="true"><circle/)
   } finally {
     await server.close()
   }

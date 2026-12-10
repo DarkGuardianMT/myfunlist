@@ -48,7 +48,7 @@ for (const type of ['open-library', 'book', 'movie', 'tv', 'game']) {
     const cards = page.locator(openLibrary ? '.open-library-work' : '.discovery-search article')
     const expected = openLibrary ? 1 : 6
     await expect(cards).toHaveCount(expected)
-    await navigation(page, info).getByRole('link', { name: 'Home', exact: true }).click()
+    await page.getByRole('link', { name: 'MyFunList home', exact: true }).click()
     await page.clock.setFixedTime(started + 6 * 60 * 1000)
     await page.goBack()
     await expect(input).toHaveValue(query)
@@ -56,7 +56,7 @@ for (const type of ['open-library', 'book', 'movie', 'tv', 'game']) {
     expect(count(sandbox, type)).toBe(1)
     const draft = type === 'tv' ? 'y' : 'Unsubmitted draft'
     await input.fill(draft)
-    await navigation(page, info).getByRole('link', { name: 'Home', exact: true }).click()
+    await page.getByRole('link', { name: 'MyFunList home', exact: true }).click()
     await page.goBack()
     await expect(input).toHaveValue(draft)
     await expect(cards).toHaveCount(expected)
@@ -82,7 +82,7 @@ for (const type of ['open-library', 'book', 'movie', 'tv', 'game']) {
       await capture(page, info, 'cleared-open-library-results', input)
       if (info.project.name === 'mobile') await capture(page, info, 'cleared-open-library-visible-card', cards.first())
     }
-    await navigation(page, info).getByRole('link', { name: 'Home', exact: true }).click()
+    await page.getByRole('link', { name: 'MyFunList home', exact: true }).click()
     await page.goBack()
     await expect(input).toBeEmpty()
     await expect(cards).toHaveCount(0)
