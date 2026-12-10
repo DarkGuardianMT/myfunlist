@@ -32,6 +32,8 @@ Discover and Library share category buttons ordered Movies, TV Shows, Games, Boo
 
 Private list previews derive from existing Library records and guarded, paginated membership reads, without a per-list detail request. Detail combines prominent artwork, identity, tracking and full synopsis, followed by metadata rows. Login/Register share a compact mobile and split desktop shell; Profile separates identity and security forms.
 
+Guest panels in Library, My Lists and media detail share a wrapping row with a primary Login link and a secondary Register link. Discover cards link directly to Login and return the user to the selected result. Search placeholders use the theme's muted text token. Books filter controls stack at 360px and below. Custom and Tier List deletion share a named native modal with the list title and permanent consequence, Escape cancellation and focus restoration.
+
 Native search/filter controls, attribution, cache/history/return navigation, account actions and provider errors retain their contracts. Inputs/actions/disclosure summaries use visible focus and at least 44px control heights. Hover movement is limited to pointer devices without reduced motion. Static skeletons are hidden from assistive technology. There are no fake feeds, progress figures, catalogue records or account statistics.
 
 ## Verification and review

@@ -251,7 +251,8 @@ test('Work and edition dates/identities remain separate; preview has no write an
   const choose = view.findAll('button').find(button => button.text() === 'Use this edition for preview')
   await choose.trigger('click')
   assert.match(view.get('article [role="status"]').text(), /OL1W \/ OL2M/)
-  assert.equal(view.get('.edition-save a.library-add-button').attributes('href'), '/login')
+  assert.equal(router.resolve(view.get('.edition-save a.library-add-button').attributes('href')).query.returnTo,
+    '/discover?type=book&q=modern&provider=open-library#result-OL1W.OL2M')
   assert.equal(calls.length, 1)
   assert.equal(calls[0][1].method, 'GET')
   await view.get('#open-library-language').setValue('tr')
@@ -431,7 +432,7 @@ test('rejected trusted-cache saves require manual search refresh and preserve li
   assert.equal(searches, 2)
   currentUser.value = null
   await flushPromises()
-  assert.equal(view.get('.edition-save .library-add-button').attributes('href'), '/login')
+  assert.match(view.get('.edition-save .library-add-button').attributes('href'), /%23result-OL1W\.OL2M$/)
   assert.equal(useLibrary().libraryItems.value.length, 0)
 })
 

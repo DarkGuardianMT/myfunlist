@@ -1,22 +1,28 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useId } from 'vue'
 
-defineProps({ title: { type: String, required: true }, wide: Boolean })
+const props = defineProps({ title: { type: String, required: true }, wide: Boolean, busy: Boolean, describe: Boolean })
 const emit = defineEmits(['close'])
 const dialog = ref(null)
+const id = useId()
 
 onMounted(() => dialog.value.showModal())
 onBeforeUnmount(() => dialog.value?.close())
+
+function close() {
+  if (!props.busy) emit('close')
+}
 </script>
 
 <template>
   <dialog ref="dialog" class="tier-dialog" :class="{ 'tier-dialog-wide': wide }"
-    aria-labelledby="tier-dialog-title" @cancel.prevent="emit('close')">
+    :aria-labelledby="`${id}-title`" :aria-describedby="describe ? `${id}-body` : undefined"
+    :aria-busy="busy || undefined" @cancel.prevent="close">
     <header class="tier-dialog-header">
-      <h2 id="tier-dialog-title">{{ title }}</h2>
-      <button type="button" class="tl-button tl-icon-button" aria-label="Close dialog" autofocus @click="emit('close')">×</button>
+      <h2 :id="`${id}-title`">{{ title }}</h2>
+      <button type="button" class="tl-button tl-icon-button" aria-label="Close dialog" autofocus :disabled="busy" @click="close">×</button>
     </header>
-    <div class="tier-dialog-body">
+    <div :id="`${id}-body`" class="tier-dialog-body">
       <slot />
     </div>
     <footer v-if="$slots.footer" class="tier-dialog-footer">
@@ -24,3 +30,5 @@ onBeforeUnmount(() => dialog.value?.close())
     </footer>
   </dialog>
 </template>
+
+<style src="./tier-dialog.css"></style>

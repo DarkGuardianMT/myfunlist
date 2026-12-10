@@ -4,18 +4,18 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging successfully released [PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33) at `40dbada6e83cbd3559941795b8987d29645484cc` on 5 December 2026. Required PR verification and staging deployment passed. The release includes provider and account resource protection and uses the existing migration 012 schema. Public launch at `myfunlist.app` remains a separate decision. [Release evidence](docs/PROJECT_HISTORY.md#provider-and-resource-protection-staging-release--5-december-2026)
+Hostinger staging successfully released [PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34) at `bdc6b74f06a48a7ad083a31d130209211363bd2d` on 10 December 2026. Required PR verification passed before merge, and staging deployment passed on its second attempt at the same release commit. The release unifies Lists navigation and retains the provider and account protections from PR #33. Public launch at `myfunlist.app` remains a separate decision. [Release evidence](docs/PROJECT_HISTORY.md#navigation-and-lists-hub-staging-release--10-december-2026) · [Independent UI/UX audit](docs/PROJECT_HISTORY.md#independent-uiux-audit--10-december-2026)
 
 ## Development sequence
 
 | State | Work |
 | --- | --- |
-| Completed | Account & Library Reliability ([PR #29](https://github.com/DarkGuardianMT/myfunlist/pull/29)), CI & Deployment Reliability ([PR #30](https://github.com/DarkGuardianMT/myfunlist/pull/30)), Deployment Hotfix ([PR #31](https://github.com/DarkGuardianMT/myfunlist/pull/31)), Context Engineering & Documentation Improvement ([PR #32](https://github.com/DarkGuardianMT/myfunlist/pull/32)), Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)) |
-| Current | #34 Navigation & Lists Hub |
-| Next | #35 Custom Tier List Covers |
-| Then | #36 Library Statistics |
-| Then | #37 Performance & Code Quality |
-| Then | #38 Account Recovery & Email Verification |
+| Completed | Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)), Navigation & Lists Hub ([PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34)) |
+| Current | #35 UI/UX Refinement & Auth Continuity |
+| Next | #36 Custom Tier List Covers |
+| Then | #37 Library Statistics |
+| Then | #38 Performance & Code Quality |
+| Then | #39 Account Recovery & Email Verification |
 
 Future PR numbers are provisional. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
 
@@ -37,4 +37,4 @@ TMDb and RAWG use PHP. Google Books discovery runs in the browser, with separate
 
 ## Release readiness
 
-Public launch still requires credential quota and reset-window evidence, sanitized account quota distributions, and Hostinger client-IP, worker, connection and contention checks. Account recovery and email verification are planned for provisional #38. Tier Lists physical-device and screen-reader acceptance, MySQL 8 verification and the other public launch decisions remain open. [Resource protection verification](docs/DEPLOYMENT.md#resource-protection-release-verification) · [Public release checklist](docs/DEPLOYMENT.md#public-release-checklist)
+Public launch still requires credential quota and reset-window evidence, sanitized account quota distributions, and Hostinger client-IP, worker, connection and contention checks. Account recovery and email verification are planned for provisional #39. Account deletion and export, Tier Lists physical-device and screen-reader acceptance, and MySQL 8 verification remain open. [Resource protection verification](docs/DEPLOYMENT.md#resource-protection-release-verification) · [Public release checklist](docs/DEPLOYMENT.md#public-release-checklist)

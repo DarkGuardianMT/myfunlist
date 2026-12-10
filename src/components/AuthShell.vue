@@ -1,7 +1,10 @@
 <script setup>
+import { onMounted, ref } from 'vue'
 import MediaTypeIcon from './MediaTypeIcon.vue'
 import { MEDIA_CATEGORIES } from '../domain/mediaPresentation.js'
 defineProps({ title: { type: String, required: true }, intro: { type: String, required: true } })
+const heading = ref(null)
+onMounted(() => heading.value?.focus({ preventScroll: true }))
 </script>
 
 <template>
@@ -15,7 +18,7 @@ defineProps({ title: { type: String, required: true }, intro: { type: String, re
     </aside>
     <section class="auth-page" aria-labelledby="page-title">
       <p class="cinematic-eyebrow">Make yourself at home</p>
-      <h1 id="page-title">{{ title }}</h1>
+      <h1 id="page-title" ref="heading" tabindex="-1">{{ title }}</h1>
       <p class="auth-intro">{{ intro }}</p>
       <slot />
     </section>

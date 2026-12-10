@@ -2,12 +2,16 @@
 import { computed, ref, watch } from 'vue'
 import OpenLibraryEditionSave from './OpenLibraryEditionSave.vue'
 import { isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
+import { discoverResultId } from '../router/authReturn.js'
 
-const props = defineProps({ work: { type: Object, required: true }, canRenew: { type: Boolean, default: false } })
+const props = defineProps({ work: { type: Object, required: true }, canRenew: { type: Boolean, default: false }, loginLocation: Object })
 const emit = defineEmits(['renew-search'])
 const failedCover = ref(false)
 const chosen = ref(false)
 const edition = computed(() => props.work.selectedEdition)
+const resultId = computed(() => discoverResultId({
+  mediaType: 'book', source: 'open-library', sourceId: edition.value?.editionId,
+}, props.work.workId))
 const unavailableReason = computed(() => {
   if (!edition.value) return 'No supported edition was supplied. This Work cannot be saved as an edition.'
   if (typeof props.work.workId !== 'string' || props.work.workId.trim() !== props.work.workId || !/^OL[1-9][0-9]{0,28}W$/.test(props.work.workId)
@@ -28,7 +32,7 @@ watch(() => props.work, () => { failedCover.value = false; chosen.value = false 
 </script>
 
 <template>
-  <article class="open-library-work">
+  <article :id="resultId" class="open-library-work" tabindex="-1">
     <div class="open-library-work__cover">
       <img v-if="work.cover && !failedCover" :src="work.cover.url" :alt="`Catalogue cover for ${work.workTitle}`" loading="lazy" @error="failedCover = true" />
       <div v-else class="open-library-work__fallback">
@@ -44,7 +48,8 @@ watch(() => props.work, () => { failedCover.value = false; chosen.value = false 
       <a class="open-library-work__source" :href="`https://openlibrary.org/works/${work.workId}`" target="_blank" rel="noopener noreferrer">View Work on Open Library <span aria-hidden="true">↗</span></a>
       <div class="open-library-work__save">
         <p class="open-library-work__language">Edition language: {{ edition?.languages.length ? edition.languages.map(code => languageNames[code] || code).join(', ') : 'Not supplied' }}</p>
-        <OpenLibraryEditionSave v-if="canChoose" :key="edition.editionId" :edition="edition" :can-renew="canRenew" @renew-search="emit('renew-search')" />
+        <OpenLibraryEditionSave v-if="canChoose" :key="edition.editionId" :edition="edition"
+          :login-location="loginLocation" :can-renew="canRenew" @renew-search="emit('renew-search')" />
         <p v-else class="open-library-work__unavailable">{{ unavailableReason }}</p>
       </div>
     </div>

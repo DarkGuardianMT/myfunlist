@@ -6,6 +6,7 @@ import { openLibraryDiscoverEnabled, resolveBookProvider } from '../domain/bookP
 import { forgetOpenLibrarySearch, getOpenLibraryCooldown, getOpenLibrarySearchKey, normalizeOpenLibraryOptions, openLibraryError, searchOpenLibrary } from '../services/openLibrary.js'
 import { forgetDiscoverSnapshot, getDiscoverSnapshot, rememberDiscoverSnapshot } from '../services/discoverSnapshots.js'
 import { useBrowsingReady } from '../router/browsingContext.js'
+import { discoverAuthLocation } from '../router/authReturn.js'
 import OpenLibraryWorkCard from './OpenLibraryWorkCard.vue'
 
 const props = defineProps({ enabled: { type: Boolean, default: openLibraryDiscoverEnabled } })
@@ -126,6 +127,11 @@ function renewSearch() {
   if (!props.enabled || waiting.value || status.value === 'loading' || !submitted.value) return
   return load(true)
 }
+function editionLogin(work) {
+  return discoverAuthLocation(router, {
+    mediaType: 'book', source: 'open-library', sourceId: work.selectedEdition?.editionId,
+  }, displayedQuery.value, work.workId)
+}
 </script>
 
 <template>
@@ -190,7 +196,8 @@ function renewSearch() {
     </div>
     <button v-if="message && status !== 'invalid'" class="catalogue-retry" type="button" :disabled="waiting || status === 'loading'" @click="renewSearch">{{ waiting ? 'Please wait before retrying' : 'Retry search' }}</button>
     <div v-if="data?.items.length" class="open-library-results" aria-label="Open Library Work search results">
-      <OpenLibraryWorkCard v-for="work in data.items" :key="work.workId" :work="work" :can-renew="Boolean(submitted) && !waiting && status !== 'loading'" @renew-search="renewSearch" />
+      <OpenLibraryWorkCard v-for="work in data.items" :key="work.workId" :work="work"
+        :login-location="editionLogin(work)" :can-renew="Boolean(submitted) && !waiting && status !== 'loading'" @renew-search="renewSearch" />
     </div>
     <p class="catalogue-attribution">Book metadata and covers: <a href="https://openlibrary.org" target="_blank" rel="noopener noreferrer">Open Library</a>.</p>
   </section>

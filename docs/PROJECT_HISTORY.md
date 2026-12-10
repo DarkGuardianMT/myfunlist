@@ -2,6 +2,14 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Navigation and Lists Hub staging release — 10 December 2026
+
+PR #34 unified Custom Lists and Tier Lists under My Lists and simplified primary navigation. Required PR verification passed with the frontend job. The squash commit `bdc6b74f06a48a7ad083a31d130209211363bd2d` reached staging after two attempts of the same workflow. Attempt 1 stopped before build and activation when the worker-lock test for recovery from a transient shared reader lock returned `inconclusive`. Attempt 2 on the same commit passed the tests, build, PHP verification and pinned SSH activation. The release script verified frontend and backend identity, HTTPS health and configured Open Library access. [PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34) · [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/48542567503) · [Attempt 1](https://github.com/DarkGuardianMT/myfunlist/actions/runs/48544312979/attempts/1) · [Attempt 2](https://github.com/DarkGuardianMT/myfunlist/actions/runs/48544312979/attempts/2)
+
+## Independent UI/UX audit — 10 December 2026
+
+An independent browser review of the deployed PR #34 release documented six confirmed issues covering guest Add, post-authentication return, guest actions, placeholder contrast, narrow Books filters and deletion confirmations. It also reported two unresolved observations about desktop drag and an existing browser login. The confirmed findings informed PR #35. The full report and sanitized original screenshots are retained outside Git in `workspace/ui-ux-audit-pr34/`, relative to the parent of the canonical clone. Physical-device and screen-reader acceptance remain open. Cleanup of the remaining synthetic staging account requires separate authorization.
+
 ## Provider and resource protection staging release — 5 December 2026
 
 PR #33 added short-window provider admission, account resource quotas and resumable legacy imports. Required verification passed on PR head `a97ab032bf308b3cce8fbf46bdc73fe3e8cd1b97` against `c154bb81f7a130997be3cf6f7c7312bd67858fca`, including frontend and guarded MariaDB jobs. The squash commit `40dbada6e83cbd3559941795b8987d29645484cc` passed the automated staging workflow, including frontend tests and build, PHP verification, pinned SSH activation, deployed release and health checks, and the configured Open Library probe. This release used the existing schema through 012. [PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33) · [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47532067931) · [Staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47538236543)

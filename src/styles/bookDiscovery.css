@@ -96,5 +96,6 @@
   .discovery-welcome > .media-type-icon { width: 44px; height: 44px; flex-shrink: 0; }
 }
 @media (max-width: 360px) {
+  .book-search-panel :is(.book-search-filters, .open-library-filters) { grid-template-columns: minmax(0, 1fr); }
   .discover-page .book-grid, .discover-page .media-grid, .open-library-results, .catalogue-skeletons { grid-template-columns: minmax(0, 1fr); }
 }

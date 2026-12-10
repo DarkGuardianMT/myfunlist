@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import GuestAuthActions from '../components/GuestAuthActions.vue'
 import LibraryItemCard from '../components/LibraryItemCard.vue'
 import MediaTypeSelector from '../components/MediaTypeSelector.vue'
 import RawgAttribution from '../components/RawgAttribution.vue'
@@ -16,6 +17,7 @@ const busyMediaKeys = ref(new Set())
 const feedback = ref('')
 const feedbackType = ref('status')
 const { mediaTypeFilter, statusFilter, sortOrder, titleQuery } = useLibraryBrowsing()
+const titleSearch = ref(null)
 const { viewMode, selectView } = useCollectionView()
 const { currentUser, isAuthLoading, authError } = useAuth()
 const {
@@ -47,6 +49,13 @@ const hasVisibleTmdbMedia = computed(() =>
 useBrowsingReady('/library', computed(() => !isAuthLoading.value && (
   !currentUser.value || isLibraryLoaded.value || Boolean(libraryError.value)
 )))
+
+function clearFilters() {
+  mediaTypeFilter.value = 'all'
+  statusFilter.value = 'all'
+  titleQuery.value = ''
+  titleSearch.value?.focus()
+}
 
 async function readLibrary() {
   try { await loadLibrary() } catch { /* De gedeelde foutstatus toont de oorzaak. */ }
@@ -127,8 +136,7 @@ function handleRemove(item) {
     <p v-if="isAuthLoading" class="library-empty" role="status">Checking your session…</p>
     <div v-else-if="!currentUser" class="library-empty">
       <p>{{ authError || 'Log in or register to view your account Library.' }}</p>
-      <RouterLink class="inline-link" to="/login">Login</RouterLink>
-      <RouterLink class="inline-link" to="/register">Register</RouterLink>
+      <GuestAuthActions return-to="/library" />
     </div>
     <div v-else-if="libraryError" class="library-empty" role="alert">
       <p>Your Library could not be loaded. {{ libraryError }}</p>
@@ -142,7 +150,7 @@ function handleRemove(item) {
 
     <section v-else aria-labelledby="saved-media-title">
       <div class="collection-toolbar">
-        <div class="collection-search"><label for="library-title-query">Search your Library</label><input id="library-title-query" v-model="titleQuery" type="search" maxlength="200" placeholder="Find a title in your collection…" /></div>
+        <div class="collection-search"><label for="library-title-query">Search your Library</label><input id="library-title-query" ref="titleSearch" v-model="titleQuery" type="search" maxlength="200" placeholder="Find a title in your collection…" /></div>
         <div class="collection-view" role="group" aria-label="Library view">
           <button v-for="mode in ['comfortable', 'compact', 'list']" :key="mode" type="button" :aria-pressed="viewMode === mode" @click="selectView(mode)">{{ mode[0].toUpperCase() + mode.slice(1) }}</button>
         </div>
@@ -180,11 +188,12 @@ function handleRemove(item) {
         <p v-if="!displayLibraryItems.length">Your Library items are pending removal. Use Undo to keep them.</p>
         <p v-else>No items match the selected filters.</p>
         <button
+          v-if="displayLibraryItems.length"
           class="text-button"
           type="button"
-          @click="mediaTypeFilter = 'all'; statusFilter = 'all'; titleQuery = ''"
+          @click="clearFilters"
         >
-          Show all media
+          Clear filters
         </button>
       </div>
 

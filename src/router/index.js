@@ -9,6 +9,7 @@ import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
 import MediaDetailView from '../views/MediaDetailView.vue'
 import { browsingScrollBehavior, rememberBrowsingPosition, rememberDetailOrigin } from './browsingContext.js'
+import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
 
 const tierListSection = { render: () => null }
 const router = createRouter({
@@ -16,7 +17,8 @@ const router = createRouter({
   scrollBehavior: browsingScrollBehavior,
   routes: [
     { path: '/', component: HomeView },
-    { path: '/discover', component: DiscoverView },
+    { path: '/discover', name: 'discover', component: DiscoverView, meta: { openLibraryEnabled: openLibraryDiscoverEnabled },
+      props: route => ({ openLibraryEnabled: route.meta.openLibraryEnabled }) },
     { path: '/community', name: 'community', component: () => import('../views/CommunityView.vue') },
     { path: '/media/:mediaType/:source/:sourceId', name: 'media-detail', component: MediaDetailView },
     { path: '/library', component: LibraryView },
