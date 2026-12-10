@@ -1,8 +1,8 @@
 ﻿/* Collecties gebruiken één kaartcompositie voor alle bestaande media-identiteiten. */
 .library-page .page-intro { max-width: none; display: flex; justify-content: space-between; align-items: end; gap: 2rem; }
-.library-page .page-intro h1, .lists-page .page-intro h1, .profile-page h1 { font-size: clamp(2.5rem, 4vw, 3.5rem); margin-bottom: 0.75rem; }
+.library-page .page-intro h1, .lists-hub-header h1, .profile-page h1 { font-size: clamp(2.5rem, 4vw, 3.5rem); margin-bottom: 0.75rem; }
 .library-page .page-intro > .home-primary-link { flex-shrink: 0; }
-.library-page .page-intro p:last-child, .lists-page .page-intro p:last-child { font-size: 1rem; }
+.library-page .page-intro p:last-child, .lists-hub-header p { font-size: 1rem; }
 .collection-toolbar { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 1.5rem; margin: 0 0 1.25rem; padding-top: 1.5rem; border-top: 1px solid var(--color-border); }
 .collection-search { display: grid; gap: 0.5rem; width: min(100%, 28rem); }
 .collection-search label, .library-toolbar label { font-size: 0.75rem; font-weight: 600; color: var(--color-text-muted); }
@@ -28,7 +28,14 @@
 .list-collection-grid .remove-button:hover:not(:disabled) { color: var(--color-danger-ink); background: var(--color-danger-soft); }
 .library-empty { min-width: 0; background: var(--color-surface); border-style: solid; }
 .library-empty .inline-link { display: inline-flex; align-items: center; min-height: 44px; }
-.lists-page .page-intro { max-width: none; }
+.lists-hub-header { max-width: none; }
+.lists-hub-header h1 { width: fit-content; }
+.lists-hub-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid var(--color-border); }
+.lists-hub-tabs a { display: inline-flex; align-items: center; min-height: 44px; padding: 0.55rem 0.85rem; border-bottom: 2px solid transparent; color: var(--color-text-muted); text-decoration: none; font-weight: 650; }
+.lists-hub-tabs a:hover { background: var(--color-primary-soft); }
+.lists-hub-tabs a[aria-current='page'] { border-bottom-color: var(--color-primary-ink); color: var(--color-primary-ink); }
+.tier-integration > .lists-hub-header { margin-bottom: 1.5rem; }
+.tier-hub-create { margin-bottom: 1.5rem; }
 .lists-page > .list-panel { max-width: 48rem; }
 .list-panel { padding: 1.25rem 1.5rem; box-shadow: none; }
 .list-disclosure summary { display: flex; align-items: center; gap: 0.75rem; list-style: none; font-size: 0.9375rem; }
@@ -45,8 +52,8 @@
 .list-art__empty { display: grid; place-items: center; gap: 1rem; font-size: 0.875rem; color: var(--color-text-muted); }
 .list-art__empty .media-type-icon { width: 48px; height: 48px; }
 .list-summary-card__body { padding: 1.5rem; }
-.list-summary-card h3 { margin: 0 0 0.5rem; font-size: 1.35rem; letter-spacing: -0.035em; }
-.list-summary-card h3 a { text-decoration: none; }
+.list-summary-card h2 { margin: 0 0 0.5rem; font-size: 1.35rem; letter-spacing: -0.035em; }
+.list-summary-card h2 a { text-decoration: none; }
 .list-summary-description { font-size: 0.9375rem; line-height: 1.65; }
 .list-meta { font-size: 0.8125rem; line-height: 1.6; }
 .list-open-link { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 44px; border-top: 1px solid var(--color-border); margin-top: 1.25rem; padding-top: 0.75rem; font-size: 0.875rem; text-decoration: none; color: var(--color-primary-ink); }
@@ -66,8 +73,8 @@
 @media (max-width: 640px) {
   .library-page { gap: 1.5rem; }
   .library-page .page-intro { align-items: start; flex-direction: column; gap: 1rem; }
-  .library-page .page-intro h1, .lists-page .page-intro h1, .profile-page h1 { font-size: 2.5rem; }
-  .library-page .page-intro p:last-child, .lists-page .page-intro p:last-child { font-size: 0.9375rem; }
+  .library-page .page-intro h1, .lists-hub-header h1, .profile-page h1 { font-size: 2.5rem; }
+  .library-page .page-intro p:last-child, .lists-hub-header p { font-size: 0.9375rem; }
   .collection-toolbar { padding-top: 1.25rem; gap: 1rem; }
   .collection-search, .collection-view { width: 100%; }
   .collection-view button { flex: 1; padding-inline: 0.5rem; }

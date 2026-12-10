@@ -10,6 +10,7 @@ import TierMoveDialog from '../../prototypes/tier-lists/TierMoveDialog.vue'
 import '../../prototypes/tier-lists/tier-lists.css'
 import MediaTypeIcon from '../components/MediaTypeIcon.vue'
 import ListSharingControls from '../components/ListSharingControls.vue'
+import ListsHubHeader from '../components/ListsHubHeader.vue'
 import TierListCustomMediaForm from '../components/TierListCustomMediaForm.vue'
 import TierListPicker from '../components/TierListPicker.vue'
 import TierListCover from '../components/TierListCover.vue'
@@ -264,19 +265,29 @@ function drop(event) {
 </script>
 
 <template>
-  <div ref="root" class="tier-preview tier-integration">
+  <div ref="root" class="tier-preview tier-integration" :class="{ 'tier-overview': route.name === 'tier-lists' }">
+    <ListsHubHeader v-if="route.name === 'tier-lists'"
+      description="Rank your favorite movies, shows, books and games." />
     <section v-if="isAuthLoading" class="tier-state" role="status">
-      <h1 tabindex="-1">Tier Lists</h1><p>Checking your session…</p>
+      <h1 v-if="route.name !== 'tier-lists'" tabindex="-1">Tier Lists</h1>
+      <p>Checking your session…</p>
     </section>
-    <section v-else-if="!account" class="tier-state">
-      <h1 tabindex="-1">Tier Lists</h1><p>Log in to open your tier lists.</p>
-      <RouterLink class="tl-button tl-primary" to="/login">Log in</RouterLink>
+    <section v-else-if="!account" class="library-empty">
+      <h1 v-if="route.name !== 'tier-lists'" tabindex="-1">Tier Lists</h1>
+      <template v-if="route.name === 'tier-lists'">
+        <p>Log in or register to view your Tier Lists.</p>
+        <RouterLink class="inline-link" to="/login">Login</RouterLink>
+        <RouterLink class="inline-link" to="/register">Register</RouterLink>
+      </template>
+      <template v-else>
+        <p>Log in to open your tier lists.</p>
+        <RouterLink class="tl-button tl-primary" to="/login">Log in</RouterLink>
+      </template>
     </section>
     <template v-else-if="route.name === 'tier-lists'">
-      <header class="tier-hero">
-        <div><h1 tabindex="-1">Tier Lists</h1><p>Rank your favorite movies, shows, books and games in your own tier lists.</p></div>
+      <div class="tier-hub-create">
         <RouterLink class="tl-button tl-primary" :to="creation"><span aria-hidden="true">+</span> Create Tier List</RouterLink>
-      </header>
+      </div>
       <div v-if="boards.length" class="tier-board-grid">
         <RouterLink v-for="board in boards" :key="board.id" class="tier-board-card tier-summary-link"
           :to="boardRoute(board.id)" :aria-label="'Open ' + board.title">
@@ -302,7 +313,6 @@ function drop(event) {
       </section>
       <section v-else-if="!boards.length" class="tier-state">
         <h2>No tier lists yet</h2><p>Create a list and add the media you want to rank.</p>
-        <RouterLink class="tl-button tl-primary" :to="creation">Create Tier List</RouterLink>
       </section>
       <button v-if="cursor && !loadError" class="tl-button tier-load-more" type="button" :disabled="loading" @click="load(true)">
         {{ loading ? 'Loading…' : 'Load more tier lists' }}
@@ -474,6 +484,7 @@ function drop(event) {
 </template>
 
 <style scoped>
+.tier-overview { padding-top: 0; }
 .tier-board-navigation { display: flex; justify-content: space-between; align-items: center; gap: 0.55rem; margin-bottom: 0.65rem; }
 .tier-board-navigation .tier-back { margin-bottom: 0; }
 .tier-inline-form > .sharing-panel { grid-column: 1 / -1; margin-bottom: 0; }

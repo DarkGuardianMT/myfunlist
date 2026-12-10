@@ -18,7 +18,9 @@ Spacing follows the existing 4/8/12/16/24/32/48px scale. Cards and controls use 
 
 ## Composition and interaction
 
-The desktop shell uses top navigation within a 1344px maximum content width. Mobile keeps five labeled bottom destinations, safe-area spacing, theme switching and a separate account menu with registration/settings/logout. Native menus close on route/account changes, outside clicks and Escape; Escape returns focus to their summary. Lists remains active on nested list pages. The main content has a keyboard skip link.
+The desktop shell uses top navigation within a 1344px maximum content width. The logo opens Home, with Discover, Library, Lists and Community centered in the available space. Mobile shows Home, Discover, Library, Lists and Community in a labeled bottom bar with safe-area spacing. The header groups the sun/moon theme button and account actions. The account disclosure closes on route or account changes, outside clicks and Escape. Escape returns focus to its summary. The main content has a keyboard skip link.
+
+My Lists uses two route links styled as tabs when Tier Lists are enabled. The selected tab has an underline and a current-page label, and Lists stays active in primary navigation while viewing a private list, creating a board or editing one. [Navigation and Lists hub](DEVELOPMENT.md#navigation-and-lists-hub)
 
 Home pairs a large display introduction with actionable provider search. Four category entry points work without sample content. Signed-in users see a shelf derived from their shared Library, with honest loading/error/retry/empty states. There is no fake curation, progress percentage or recommendation feed.
 

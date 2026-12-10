@@ -98,7 +98,7 @@ test('a throttled partial import waits and resumes only pending items', async ({
   expect(await page.evaluate(() => localStorage.getItem('myfunlist_library'))).toBe(saved)
 })
 
-test('an in-flight partial import cannot continue under another account', async ({ page, sandbox }) => {
+test('an in-flight partial import cannot continue under another account', async ({ page, sandbox, isMobile }) => {
   const { state } = fullApp(sandbox)
   const saved = await seedImport(page)
   const previous = state.user.id
@@ -127,7 +127,9 @@ test('an in-flight partial import cannot continue under another account', async 
     results: [{ status: 'imported' }, { status: 'failed' }],
     continuation: { indices: [1], reason: null, retryAfter: null },
   } } })
-  await page.getByRole('link', { name: 'Login', exact: true }).filter({ visible: true }).first().click()
+  const header = page.getByRole('banner')
+  if (isMobile) await header.getByLabel('Account menu', { exact: true }).click()
+  await header.getByRole('link', { name: 'Login', exact: true }).click()
   await page.getByLabel('Email', { exact: true }).fill('second@example.test')
   await page.getByLabel('Password', { exact: true }).fill('synthetic-password-only')
   await page.getByRole('button', { name: 'Login', exact: true }).click()

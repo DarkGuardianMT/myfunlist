@@ -6,68 +6,63 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { JSDOM } from 'jsdom'
 import { createServer } from 'vite'
 
-test('mobile navigation includes Community and follows account and active-route state', async () => {
+test('primary destinations stay fixed and Lists represents both private list types', async () => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
   try {
     const { default: AppHeader } = await server.ssrLoadModule('/src/components/AppHeader.vue')
     const state = await server.ssrLoadModule('/src/composables/authState.js')
     state.isAuthLoading.value = false
+    const user = { id: '1', email: 'one@example.test', displayName: null }
 
     async function render(path, user) {
       state.currentUser.value = user
-      const router = createRouter({ history: createMemoryHistory(), routes:
-        ['/', '/discover', '/community', '/library', '/lists', '/lists/:id', '/profile', '/login', '/register']
-          .map((route) => ({ path: route, component: { render: () => null } })),
-      })
+      const routes = ['/', '/discover', '/community', '/library', '/lists', '/lists/:id', '/tier-lists',
+        '/tier-lists/new', '/tier-lists/:id', '/profile', '/login', '/register', '/shared/:kind']
+      const router = createRouter({ history: createMemoryHistory(), routes: routes.map(path => ({
+        path, name: path === '/lists' ? 'lists' : undefined,
+        meta: { listsSection: /^\/(?:tier-)?lists(?:\/|$)/.test(path) },
+        component: { render: () => null },
+      })) })
       await router.push(path)
-      await router.isReady()
       const app = createSSRApp({ render: () => h(AppHeader) })
       app.use(router)
       return new JSDOM(await renderToString(app)).window.document
     }
 
     const anonymous = await render('/login', null)
-    const desktop = anonymous.querySelector('nav.site-nav')
-    const mobile = anonymous.querySelector('nav.mobile-nav')
-    assert.ok(desktop && mobile)
-    assert.equal(desktop.getAttribute('aria-label'), 'Main navigation')
-    assert.equal(mobile.getAttribute('aria-label'), 'Mobile navigation')
-    assert.deepEqual([...desktop.querySelectorAll('a')].slice(0, 6).map((link) => link.textContent),
-      ['Home', 'Discover', 'Community', 'Library', 'Lists', 'Profile'])
-    assert.deepEqual([...mobile.querySelectorAll('a')].map((link) =>
-      [link.textContent.trim(), link.getAttribute('href')]), [
-      ['Home', '/'], ['Discover', '/discover'], ['Community', '/community'], ['Library', '/library'],
-      ['Lists', '/lists'], ['Login', '/login'],
-    ])
-    assert.equal(mobile.querySelectorAll('[aria-current="page"]').length, 1)
-    assert.equal(mobile.querySelector('[aria-current="page"]').textContent.trim(), 'Login')
-    assert.equal(mobile.querySelectorAll('svg[aria-hidden="true"]').length, 6)
-    assert.match(anonymous.querySelector('.mobile-theme-toggle').getAttribute('aria-label'), /Switch to .* mode/)
+    const desktop = anonymous.querySelector('nav[aria-label="Main navigation"]')
+    const mobile = anonymous.querySelector('nav[aria-label="Mobile navigation"]')
+    const labels = nav => [...nav.querySelectorAll('a')].map(link => link.textContent.trim())
+    assert.deepEqual(labels(desktop), ['Discover', 'Library', 'Lists', 'Community'])
+    assert.deepEqual(labels(mobile), ['Home', 'Discover', 'Library', 'Lists', 'Community'])
+    assert.equal(mobile.querySelectorAll('svg[aria-hidden="true"]').length, 5)
+    assert.equal(anonymous.querySelector('.brand').getAttribute('href'), '/')
+    assert.deepEqual(labels(anonymous.querySelector('.guest-actions')), ['Login', 'Register'])
+    assert.deepEqual(labels(anonymous.querySelector('.account-menu')), ['Login', 'Create an account'])
 
-    const registered = await render('/register', null)
-    assert.equal(registered.querySelector('.mobile-nav a:last-child').textContent.trim(), 'Login')
-    assert.equal(registered.querySelector('.mobile-nav [aria-current="page"]'), null)
-
-    const user = { id: '1', email: 'one@example.test', displayName: null }
     const profile = await render('/profile', user)
-    assert.equal(profile.querySelector('.mobile-nav a:last-child').getAttribute('href'), '/profile')
-    assert.equal(profile.querySelector('.mobile-nav [aria-current="page"]').textContent.trim(), 'Profile')
-    assert.ok(profile.querySelector('.site-nav .account-email'))
-    assert.ok(profile.querySelector('.site-nav button.text-button'))
+    assert.deepEqual(labels(profile.querySelector('.mobile-nav')), labels(mobile))
+    assert.equal(profile.querySelector('.mobile-nav [aria-current]'), null)
+    assert.equal(profile.querySelector('.site-nav [aria-current]'), null)
+    assert.deepEqual(labels(profile.querySelector('.account-menu')), ['Account settings'])
+    assert.ok(profile.querySelector('.account-menu button'))
 
-    const listDetail = await render('/lists/123', user)
-    assert.equal(listDetail.querySelector('.mobile-nav [aria-current="page"]').textContent.trim(), 'Lists')
-    assert.equal(listDetail.querySelectorAll('.mobile-nav [aria-current="page"]').length, 1)
-    const discover = await render('/discover', user)
-    assert.equal(discover.querySelector('.mobile-nav [aria-current="page"]').textContent.trim(), 'Discover')
-    for (const [path, label] of [['/', 'Home'], ['/community', 'Community'], ['/library', 'Library'], ['/lists', 'Lists']]) {
+    const pages = [
+      ['/discover', 'Discover', 'page'], ['/library', 'Library', 'page'], ['/community', 'Community', 'page'],
+      ['/lists', 'Lists', 'page'], ['/lists/123', 'Lists', 'location'], ['/tier-lists', 'Lists', 'location'],
+      ['/tier-lists/new', 'Lists', 'location'], ['/tier-lists/123', 'Lists', 'location'],
+    ]
+    for (const [path, label, current] of pages) {
       const page = await render(path, user)
-      assert.equal(page.querySelector('.mobile-nav [aria-current="page"]').textContent.trim(), label)
-      assert.equal(page.querySelectorAll('.mobile-nav [aria-current="page"]').length, 1)
+      for (const nav of page.querySelectorAll('nav')) {
+        const links = [...nav.querySelectorAll('[aria-current]')]
+        assert.deepEqual(links.map(link => [link.textContent.trim(), link.getAttribute('aria-current')]), [[label, current]])
+      }
     }
-    const guestCommunity = await render('/community', null)
-    assert.equal(guestCommunity.querySelector('.site-nav [aria-current="page"]').textContent, 'Community')
-    assert.equal(guestCommunity.querySelector('.mobile-nav [aria-current="page"]').textContent, 'Community')
+    const home = await render('/', null)
+    assert.equal(home.querySelector('.mobile-nav [aria-current="page"]').textContent.trim(), 'Home')
+    const shared = await render('/shared/tier-lists', null)
+    assert.equal(shared.querySelector('nav [aria-current]'), null)
   } finally {
     await server.close()
   }
