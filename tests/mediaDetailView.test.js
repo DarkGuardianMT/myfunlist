@@ -18,10 +18,11 @@ const { clearMediaDetailCache } = await import('../src/composables/useMediaDetai
 const MediaDetailView = await loadVueComponent(new URL('../src/views/MediaDetailView.vue', import.meta.url))
 
 // Gebruik de echte routerconfiguratie; alleen geschiedenis en view-imports worden voor Node vervangen.
-let routerCode = readFileSync(new URL('../src/router/index.js', import.meta.url), 'utf8')
+const routerFile = new URL('../src/router/index.js', import.meta.url)
+let routerCode = readFileSync(routerFile, 'utf8')
 routerCode = routerCode.replace(/import (\w+) from ['"][^'"]+\.vue['"]/g, (_, name) => `const ${name} = { render: () => null }`)
 routerCode = routerCode.replace("from 'vue-router'", `from '${import.meta.resolve('vue-router')}'`)
-routerCode = routerCode.replace("from './browsingContext.js'", `from '${new URL('../src/router/browsingContext.js', import.meta.url).href}'`)
+routerCode = routerCode.replace(/from ['"](\.[^'"]+\.js)['"]/g, (_, relative) => `from '${new URL(relative, routerFile).href}'`)
 routerCode = routerCode.replace('createWebHistory(import.meta.env.BASE_URL)', 'testHistory()')
 routerCode = `import { createMemoryHistory as testHistory } from '${import.meta.resolve('vue-router')}'\n${routerCode}`
 const { default: configuredRouter } = await import(`data:text/javascript;base64,${Buffer.from(routerCode).toString('base64')}`)

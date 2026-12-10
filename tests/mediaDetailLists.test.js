@@ -158,14 +158,16 @@ for (const target of [null, 'B']) {
   })
 }
 
-test('anonymous detail requests neither Library nor lists and retains normal Login/Register links', async () => {
+test('anonymous detail requests neither Library nor lists and offers Login/Register return links', async () => {
   account(null)
   const state = backend()
   const { view } = await page()
   assert.equal(view.get('h1').text(), 'Fixture movie')
   assert.equal(view.find('.media-detail-lists').exists(), false)
   assert.deepEqual(state.calls.map((call) => call.path), ['/api/v1/media/movie/tmdb/42'])
-  assert.deepEqual(view.findAll('.media-detail-library a').map((link) => link.attributes('href')), ['/login', '/register'])
+  const links = view.findAll('.media-detail-library a').map(link => new URL(link.attributes('href'), 'http://localhost'))
+  assert.deepEqual(links.map(url => url.pathname), ['/login', '/register'])
+  assert.ok(links.every(url => url.searchParams.get('returnTo') === '/media/movie/tmdb/42'))
 })
 
 test('non-Library items show guidance; adding to Library immediately enables the lazy list action', async () => {
