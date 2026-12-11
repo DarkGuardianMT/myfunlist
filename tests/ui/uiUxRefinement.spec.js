@@ -146,14 +146,71 @@ test('Custom List delete requires confirmation, restores focus and prevents dupl
   await opener.click()
   await confirm.click()
   await expect(dialog.getByRole('button', { name: 'Deleting…' })).toBeDisabled()
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeVisible()
   await expect.poll(() => sandbox.apiCalls.filter(call => call === key)).toHaveLength(2)
+  for (let press = 1; press <= 5; press++) {
+    await page.keyboard.press('Escape')
+    await expect(dialog.and(page.locator(':modal')), `Escape press ${press}`).toBeVisible()
+  }
+  await page.keyboard.press('Enter')
+  expect(sandbox.apiCalls.filter(call => call === key)).toHaveLength(2)
   pending.resolve(remove())
   await expect(page).toHaveURL('/lists')
   expect(state.library).toHaveLength(12)
   expect(sandbox.apiCalls.filter(call => call === key)).toHaveLength(2)
 })
+
+for (const reloadFails of [false, true]) {
+  test(`Custom List delete waits for a verified target when the reload ${reloadFails ? 'fails' : 'succeeds'}`, async ({ page, sandbox }) => {
+    const { state } = fullApp(sandbox)
+    await page.clock.install()
+    await page.goto('/lists/1')
+    await page.locator('.list-collection-grid a[href="/media/book/google-books/complete-book-1"]').last().click()
+    await button(page, 'Remove The Lantern Atlas from Library').click()
+    await link(page, '← Back to List').click()
+    const opener = button(page, 'Delete list')
+    await opener.click()
+
+    const key = 'GET /api/v1/lists/1'
+    const getList = sandbox.apiResponses[key]
+    const pending = Promise.withResolvers()
+    sandbox.apiResponses[key] = () => pending.promise
+    const dialog = page.getByRole('dialog', { name: 'Delete this list?' })
+    const confirm = dialog.getByRole('button', { name: 'Delete list', exact: true })
+    const deletes = () => sandbox.apiCalls.filter(call => call === 'DELETE /api/v1/lists/1')
+    try {
+      await page.clock.fastForward(8000)
+      await expect(dialog.getByRole('status')).toHaveText('Refreshing this list before deletion…')
+      await expect(confirm).toBeDisabled()
+      await dialog.getByRole('button', { name: 'Cancel' }).focus()
+      await page.keyboard.press('Tab')
+      await expect(confirm).not.toBeFocused()
+      expect(deletes()).toHaveLength(0)
+    } finally {
+      pending.resolve(reloadFails
+        ? { status: 503, json: { error: { code: 'unavailable', message: 'List refresh failed.' } } }
+        : getList())
+    }
+
+    if (reloadFails) {
+      await expect(dialog.getByRole('status')).toContainText('This list could not be verified.')
+      await expect(confirm).toBeDisabled()
+      expect(deletes()).toHaveLength(0)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(link(page, '← All lists')).toBeFocused()
+      await expect(page.getByText('List refresh failed.', { exact: true })).toBeVisible()
+      sandbox.apiResponses[key] = getList
+      await button(page, 'Try again').click()
+      await opener.click()
+    }
+
+    await expect(confirm).toBeEnabled()
+    await confirm.click()
+    await expect(page).toHaveURL('/lists')
+    expect(deletes()).toHaveLength(1)
+    expect(state.lists.map(list => list.id)).toEqual(['2'])
+  })
+}
 
 test('Library Clear filters keeps sort, density and account-owned items', async ({ page, sandbox }) => {
   const { state } = fullApp(sandbox)

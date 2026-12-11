@@ -180,11 +180,11 @@ function closeOverlay(focus = trigger) {
   overlay.value = ''
   trigger = null
   nextTick(() => {
+    if (!focus) return
     const element = typeof focus === 'string' ? document.getElementById(focus) : focus
-    if (element?.isConnected) {
-      element.focus({ preventScroll: true })
-      element.scrollIntoView({ block: 'nearest' })
-    } else if (focus) focusPage()
+    const target = element?.isConnected && !element.matches(':disabled') ? element : root.value?.querySelector('h1')
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'nearest' })
   })
 }
 function confirmDeparture(leave) {

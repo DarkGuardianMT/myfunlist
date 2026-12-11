@@ -568,6 +568,62 @@ test.describe('isolated Tier Lists integration', () => {
     expect(state.deletes).toEqual([{ revision: 1 }])
   })
 
+  for (const [status, code, errorText] of [
+    [403, 'forbidden', /do not have access/],
+    [409, 'revision_conflict', /changed on the server/],
+    [429, 'rate_limited', /try again/i],
+    [500, 'service_unavailable', /changed on the server/],
+  ]) {
+    test(`Tier List deletion failure (${status}) keeps the board and restores focus`, async ({ page, sandbox }) => {
+      const state = mockBoards(sandbox)
+      const key = `DELETE ${root}/${boardId}`
+      const pending = Promise.withResolvers()
+      sandbox.apiResponses[key] = request => {
+        state.deletes.push(request.postDataJSON())
+        expect(request.headers()['x-csrf-token']).toBe('synthetic-complete-token')
+        return pending.promise
+      }
+      await page.goto('/tier-lists/' + boardId)
+      const heading = page.getByRole('heading', { name: 'After Hours', exact: true })
+      await expect(heading).toBeVisible()
+      await button(page, 'Edit details').click()
+      const opener = button(page, 'Delete tier list')
+      await opener.click()
+      await page.keyboard.press('Escape')
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(opener).toBeFocused()
+      expect(state.deletes).toEqual([])
+
+      await opener.click()
+      await dialog(page).getByRole('button', { name: 'Delete tier list', exact: true }).click()
+      try {
+        await expect(dialog(page).getByRole('button', { name: 'Deleting…' })).toBeDisabled()
+        await expect.poll(() => state.deletes).toEqual([{ revision: 1 }])
+        if (status === 429) {
+          for (let press = 1; press <= 5; press++) {
+            await page.keyboard.press('Escape')
+            await expect(dialog(page).and(page.locator(':modal')), `Escape press ${press}`).toBeVisible()
+          }
+          await page.keyboard.press('Enter')
+        }
+        expect(state.deletes).toHaveLength(1)
+      } finally {
+        pending.resolve(failure(status, code, status === 429 ? { 'Retry-After': '60' } : {}))
+      }
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(page.locator('.tier-integration').getByRole('alert')).toContainText(errorText)
+      if (status === 403) await expect(opener).toBeFocused()
+      else {
+        await expect(opener).toBeDisabled()
+        await expect(heading).toBeFocused()
+      }
+      await expect(page).toHaveURL('/tier-lists/' + boardId)
+      await expect(lane(page, 'S').locator('article')).toHaveCount(3)
+      expect(state.boards.has(boardId)).toBe(true)
+      expect(state.deletes).toEqual([{ revision: 1 }])
+    })
+  }
+
   test('Library selection is local, Discover is explicit, Move restores focus, and Save reconciles', async ({ page, sandbox }) => {
     const state = mockBoards(sandbox)
     state.onSave = (_old, next) => { state.boards.set(boardId, next); return failure(503, 'service_unavailable') }

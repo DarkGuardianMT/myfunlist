@@ -94,8 +94,8 @@ export function browsingScrollBehavior(to, from, savedPosition) {
     await Promise.all([...readiness.get(readinessKey(to.path)) || []].map(entry => entry.promise))
     await nextTick()
     if (version !== scrollVersion) return false
-    const result = resultId && document.getElementById(resultId)
-    if (!savedPosition && result) {
+    const result = !position && resultId && document.getElementById(resultId)
+    if (result) {
       result.focus({ preventScroll: true })
       result.scrollIntoView({ block: 'center' })
       return false

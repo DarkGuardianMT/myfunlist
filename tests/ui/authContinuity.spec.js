@@ -52,6 +52,54 @@ for (const type of ['book', 'movie', 'tv', 'game']) {
   })
 }
 
+test('Guest Add focus gives way to the latest Discover scroll position after opening another result', async ({ page, sandbox }, info) => {
+  const { state, records } = fullApp(sandbox, false)
+  state.library = []
+  const [first, , , , later] = records.book
+  await page.goto('/discover?type=book&provider=google-books&q=orbit&lang=en')
+  const draft = page.locator('#book-query')
+  const firstCard = page.locator(`#result-${first.sourceId}`)
+  const add = firstCard.getByRole('link', { name: /^Log in to add:/ })
+  const target = returnUrl(page, await add.getAttribute('href'))
+  await draft.fill('unfinished draft')
+  await add.click()
+  await submitAuth(page, 'Login')
+  await expect(page).toHaveURL(target)
+  await expect(firstCard).toBeFocused()
+  await expect(firstCard).toBeInViewport()
+  const scrollY = () => page.evaluate(() => window.scrollY)
+  const initialScroll = await scrollY()
+
+  const detail = `/media/book/google-books/${later.sourceId}`
+  const detailsLink = page.locator(`#result-${later.sourceId} h3 a`)
+  await detailsLink.scrollIntoViewIfNeeded()
+  const latestScroll = await scrollY()
+  if (info.project.name === 'mobile') expect(latestScroll).toBeGreaterThan(initialScroll + 100)
+  await detailsLink.click()
+  await expect(page).toHaveURL(detail)
+  await link(page, '← Back to Discover').click()
+  await expect(page).toHaveURL(target)
+  await expect(draft).toHaveValue('unfinished draft')
+  await expect.poll(scrollY).toBe(latestScroll)
+  await expect(firstCard).not.toBeFocused()
+
+  await detailsLink.click()
+  await expect(page).toHaveURL(detail)
+  await page.goBack()
+  await expect(page).toHaveURL(target)
+  await expect.poll(scrollY).toBe(latestScroll)
+  await page.goForward()
+  await expect(page).toHaveURL(detail)
+  await page.goBack()
+  await expect(page).toHaveURL(target)
+  await expect.poll(scrollY).toBe(latestScroll)
+  await expect(page.getByLabel('Book catalogue')).toHaveValue('google-books')
+  await expect(page.locator('#book-search-language')).toHaveValue('en')
+  await expect(draft).toHaveValue('unfinished draft')
+  expect(sandbox.googleRequests).toBe(1)
+  expect(writes(sandbox)).toHaveLength(0)
+})
+
 test('Detail return survives auth switching, refresh, validation errors and retry', async ({ page, sandbox }) => {
   const { state, records } = fullApp(sandbox, false)
   state.library = []

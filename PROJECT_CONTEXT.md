@@ -14,7 +14,7 @@ Hostinger staging successfully released [PR #34](https://github.com/DarkGuardian
 | Current | #35 UI/UX Refinement & Auth Continuity |
 | Next | #36 Custom Tier List Covers |
 | Then | #37 Library Statistics |
-| Then | #38 Performance & Code Quality |
+| Then | #38 Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
 | Then | #39 Account Recovery & Email Verification |
 
 Future PR numbers are provisional. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)

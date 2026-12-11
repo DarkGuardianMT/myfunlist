@@ -37,8 +37,16 @@ const feedback = ref('')
 const feedbackType = ref('status')
 const editError = ref('')
 const addExpanded = ref(false)
+const backLink = ref(null)
 const editButton = ref(null)
 const deleteButton = ref(null)
+const deleteTargetVerified = computed(() => currentUser.value && isDetailLoaded.value && !isDetailLoading.value
+  && deletion.value?.id === listId.value && selectedList.value?.id === listId.value)
+const deleteBlockedMessage = computed(() => {
+  if (deleteTargetVerified.value) return ''
+  return detailError.value ? 'This list could not be verified. Cancel and try loading the list again.'
+    : 'Refreshing this list before deletion…'
+})
 
 const availableItems = computed(() => {
   const included = new Set(selectedItems.value.map((item) => item.userMedia.id))
@@ -140,12 +148,15 @@ function requestDelete() {
 
 function closeDelete() {
   deletion.value = null
-  nextTick(() => deleteButton.value?.focus({ preventScroll: true }))
+  nextTick(() => {
+    const target = deleteButton.value ?? backLink.value?.$el
+    target?.focus({ preventScroll: true })
+  })
 }
 
 async function removeList() {
   const target = deletion.value
-  if (!target || isDeleting.value || isSaving.value || selectedList.value?.id !== target.id) return
+  if (!deleteTargetVerified.value || isDeleting.value || isSaving.value) return
   isDeleting.value = true
   try {
     await deleteCustomList(target.id)
@@ -195,7 +206,7 @@ async function removeSelected(item) {
 
 <template>
   <div class="list-detail-page">
-    <RouterLink class="inline-link list-back-link" to="/lists">← All lists</RouterLink>
+    <RouterLink ref="backLink" class="inline-link list-back-link" to="/lists">← All lists</RouterLink>
     <p v-if="isAuthLoading" class="library-empty" role="status">Checking your session…</p>
     <div v-else-if="!currentUser" class="library-empty">
       <p>{{ authError || 'Log in or register to view your Custom Lists.' }}</p>
@@ -284,5 +295,6 @@ async function removeSelected(item) {
       </section>
     </template>
   </div>
-  <ListDeleteConfirmation v-if="deletion" :title="deletion.title" :busy="isDeleting" @cancel="closeDelete" @confirm="removeList" />
+  <ListDeleteConfirmation v-if="deletion" :title="deletion.title" :busy="isDeleting" :blocked-message="deleteBlockedMessage"
+    @cancel="closeDelete" @confirm="removeList" />
 </template>
