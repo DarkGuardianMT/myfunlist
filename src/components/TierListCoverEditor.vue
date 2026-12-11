@@ -177,6 +177,7 @@ async function submit(reset = false) {
 .cover-editor-preview canvas { background: #191d24; touch-action: none; cursor: grab; }
 .cover-editor-preview canvas:active { cursor: grabbing; }
 .cover-editor-file { margin-top: 0.6rem; }
+.cover-editor-file input[hidden] { display: none; }
 .cover-editor-sliders { display: grid; margin-top: 0.35rem; }
 .cover-editor-sliders label { display: grid; grid-template-columns: minmax(7.5rem, auto) minmax(0, 1fr);
   align-items: center; gap: 0.5rem; font-size: var(--text-sm); }

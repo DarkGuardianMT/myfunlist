@@ -104,11 +104,15 @@ test.describe('isolated custom Tier List covers', () => {
     await trigger.click()
     await expect(modal.getByText('Current cover · Automatic')).toBeVisible()
     await expect(modal.getByText('Custom covers are visible only to you', { exact: false })).toBeVisible()
+    await expect(choose).toBeHidden()
     await choose.setInputFiles({ name: 'fixture.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') })
     await expect(modal.getByRole('alert')).toContainText('valid static JPEG, PNG or WebP')
     await choose.setInputFiles({ ...fixture, buffer: Buffer.alloc(10 * 1024 * 1024 + 1) })
     await expect(modal.getByRole('alert')).toContainText('up to 10 MiB')
-    await choose.setInputFiles(fixture)
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'), modal.getByRole('button', { name: 'Choose image' }).click(),
+    ])
+    await chooser.setFiles(fixture)
     const preview = modal.getByRole('img', { name: '16 by 9 cover crop' })
     await expect(preview).toBeVisible()
     const vertical = modal.getByRole('slider', { name: 'Vertical position' })
