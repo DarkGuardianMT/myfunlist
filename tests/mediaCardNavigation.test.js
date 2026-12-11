@@ -128,7 +128,7 @@ for (const [index, type] of ['book', 'movie', 'tv', 'game'].entries()) {
   })
 }
 
-test('anonymous Discover keeps login/register prompts separate from detail navigation', async () => {
+test('anonymous Discover links to Login with a return target and keeps detail navigation separate', async () => {
   isAuthLoading.value = false
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ items: [{
     id: identities.book.sourceId, volumeInfo: { title: 'Anonymous book' },
@@ -139,10 +139,14 @@ test('anonymous Discover keeps login/register prompts separate from detail navig
   await view.get('#book-query').setValue('Fixture')
   await view.get('form').trigger('submit')
   await flushPromises()
-  await view.get('.library-add-button').trigger('click')
-  assert.equal(router.currentRoute.value.path, '/discover')
-  assert.match(view.get('[role="alert"]').text(), /Log in or register/)
-  assert.deepEqual(view.findAll('.library-feedback a').map((link) => link.attributes('href')), ['/login', '/register'])
+  const action = view.get('article a.library-add-button')
+  assert.equal(action.text(), 'Log in to add')
+  await action.trigger('click')
+  await flushPromises()
+  assert.equal(router.currentRoute.value.path, '/login')
+  assert.equal(router.currentRoute.value.query.returnTo,
+    `/discover?type=book&q=Fixture&provider=google-books#result-${identities.book.sourceId}`)
+  assert.equal(view.find('.library-feedback').exists(), false)
   assert.equal(view.get('article h3 a').attributes('href'), getMediaDetailPath(identities.book))
 })
 

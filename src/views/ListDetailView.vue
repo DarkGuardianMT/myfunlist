@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import GuestAuthActions from '../components/GuestAuthActions.vue'
+import ListDeleteConfirmation from '../components/ListDeleteConfirmation.vue'
 import ListMediaCard from '../components/ListMediaCard.vue'
 import ListSharingControls from '../components/ListSharingControls.vue'
 import MediaArtwork from '../components/MediaArtwork.vue'
@@ -26,6 +28,7 @@ const editTitle = ref('')
 const editDescription = ref('')
 const isSaving = ref(false)
 const isDeleting = ref(false)
+const deletion = ref(null)
 const isAdding = ref(false)
 const busyItemId = ref(null)
 const selectedLibraryId = ref('')
@@ -34,7 +37,16 @@ const feedback = ref('')
 const feedbackType = ref('status')
 const editError = ref('')
 const addExpanded = ref(false)
+const backLink = ref(null)
 const editButton = ref(null)
+const deleteButton = ref(null)
+const deleteTargetVerified = computed(() => currentUser.value && isDetailLoaded.value && !isDetailLoading.value
+  && deletion.value?.id === listId.value && selectedList.value?.id === listId.value)
+const deleteBlockedMessage = computed(() => {
+  if (deleteTargetVerified.value) return ''
+  return detailError.value ? 'This list could not be verified. Cancel and try loading the list again.'
+    : 'Refreshing this list before deletion…'
+})
 
 const availableItems = computed(() => {
   const included = new Set(selectedItems.value.map((item) => item.userMedia.id))
@@ -74,6 +86,10 @@ watch([() => currentUser.value?.id, isAuthLoading, listId], (_context, _previous
     void loadCurrentLibrary()
   }
 }, { immediate: true })
+watch([currentUser, listId], () => {
+  deletion.value = null
+  isDeleting.value = false
+}, { flush: 'sync' })
 
 watch(libraryRemovalRevision, () => {
   if (currentUser.value && !isAuthLoading.value && !isDetailLoaded.value && !isDetailLoading.value) {
@@ -125,19 +141,33 @@ async function saveEdit() {
   }
 }
 
+function requestDelete() {
+  if (isSaving.value || isDeleting.value || selectedList.value?.id !== listId.value || !currentUser.value) return
+  deletion.value = { id: listId.value, title: selectedList.value.title }
+}
+
+function closeDelete() {
+  deletion.value = null
+  nextTick(() => {
+    const target = deleteButton.value ?? backLink.value?.$el
+    target?.focus({ preventScroll: true })
+  })
+}
+
 async function removeList() {
-  if (isDeleting.value || isSaving.value || !selectedList.value || !window.confirm(
-    `Delete “${selectedList.value.title}”? Its Library items will remain in your Library.`,
-  )) return
+  const target = deletion.value
+  if (!deleteTargetVerified.value || isDeleting.value || isSaving.value) return
   isDeleting.value = true
-  const accountId = currentUser.value?.id
   try {
-    await deleteCustomList(listId.value)
-    if (currentUser.value?.id === accountId) await router.push('/lists')
+    await deleteCustomList(target.id)
+    if (deletion.value === target) await router.push('/lists')
   } catch (error) {
-    if (currentUser.value?.id === accountId) showFeedback(error.message, 'alert')
+    if (deletion.value === target) showFeedback(error.message, 'alert')
   } finally {
-    isDeleting.value = false
+    if (deletion.value === target) {
+      isDeleting.value = false
+      closeDelete()
+    }
   }
 }
 
@@ -176,12 +206,11 @@ async function removeSelected(item) {
 
 <template>
   <div class="list-detail-page">
-    <RouterLink class="inline-link list-back-link" to="/lists">← All lists</RouterLink>
+    <RouterLink ref="backLink" class="inline-link list-back-link" to="/lists">← All lists</RouterLink>
     <p v-if="isAuthLoading" class="library-empty" role="status">Checking your session…</p>
     <div v-else-if="!currentUser" class="library-empty">
       <p>{{ authError || 'Log in or register to view your Custom Lists.' }}</p>
-      <RouterLink class="inline-link" to="/login">Login</RouterLink>
-      <RouterLink class="inline-link" to="/register">Register</RouterLink>
+      <GuestAuthActions return-to="/lists" />
     </div>
     <div v-else-if="detailError" class="library-empty" role="alert">
       <p>{{ detailError }}</p>
@@ -196,7 +225,8 @@ async function removeSelected(item) {
         <p class="list-meta">{{ selectedList.itemCount }} {{ selectedList.itemCount === 1 ? 'item' : 'items' }} · Created {{ formatListDate(selectedList.createdAt) }} · Updated {{ formatListDate(selectedList.updatedAt) }}</p>
         <div class="list-actions">
           <button ref="editButton" type="button" class="text-button" :disabled="isSaving || isDeleting" :aria-expanded="editing" aria-controls="edit-list-panel" @click="toggleEdit">{{ editing ? 'Cancel edit' : 'Edit list' }}</button>
-          <button type="button" class="text-button list-delete" :disabled="isDeleting" @click="removeList">{{ isDeleting ? 'Deleting…' : 'Delete list' }}</button>
+          <button ref="deleteButton" type="button" class="text-button list-delete" aria-haspopup="dialog"
+            :disabled="isSaving || isDeleting" @click="requestDelete">Delete list</button>
         </div>
         </div>
         <div v-if="selectedItems.length" class="list-detail-art" aria-label="Artwork from this collection"><MediaArtwork v-for="item in selectedItems.slice(0, 3)" :key="item.userMedia.id" :media="item.media" :linked="false" /></div>
@@ -265,4 +295,6 @@ async function removeSelected(item) {
       </section>
     </template>
   </div>
+  <ListDeleteConfirmation v-if="deletion" :title="deletion.title" :busy="isDeleting" :blocked-message="deleteBlockedMessage"
+    @cancel="closeDelete" @confirm="removeList" />
 </template>

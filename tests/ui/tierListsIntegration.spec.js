@@ -555,11 +555,74 @@ test.describe('isolated Tier Lists integration', () => {
     expect(state.create[0]).toEqual(state.create[1])
     expect(state.create[0].key).toMatch(/^[A-Za-z0-9_-]+$/)
     await button(page, 'Edit details').click()
-    await button(page, 'Delete tier list').click()
+    const remove = button(page, 'Delete tier list')
+    await remove.click()
+    await expect(dialog(page)).toContainText('“A new fictional board” and its rankings will be permanently deleted.')
+    await page.keyboard.press('Escape')
+    await expect(dialog(page)).toHaveCount(0)
+    await expect(remove).toBeFocused()
+    expect(state.deletes).toEqual([])
+    await remove.click()
     await dialog(page).getByRole('button', { name: 'Delete tier list', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'My Lists', exact: true })).toBeVisible()
     expect(state.deletes).toEqual([{ revision: 1 }])
   })
+
+  for (const [status, code, errorText] of [
+    [403, 'forbidden', /do not have access/],
+    [409, 'revision_conflict', /changed on the server/],
+    [429, 'rate_limited', /try again/i],
+    [500, 'service_unavailable', /changed on the server/],
+  ]) {
+    test(`Tier List deletion failure (${status}) keeps the board and restores focus`, async ({ page, sandbox }) => {
+      const state = mockBoards(sandbox)
+      const key = `DELETE ${root}/${boardId}`
+      const pending = Promise.withResolvers()
+      sandbox.apiResponses[key] = request => {
+        state.deletes.push(request.postDataJSON())
+        expect(request.headers()['x-csrf-token']).toBe('synthetic-complete-token')
+        return pending.promise
+      }
+      await page.goto('/tier-lists/' + boardId)
+      const heading = page.getByRole('heading', { name: 'After Hours', exact: true })
+      await expect(heading).toBeVisible()
+      await button(page, 'Edit details').click()
+      const opener = button(page, 'Delete tier list')
+      await opener.click()
+      await page.keyboard.press('Escape')
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(opener).toBeFocused()
+      expect(state.deletes).toEqual([])
+
+      await opener.click()
+      await dialog(page).getByRole('button', { name: 'Delete tier list', exact: true }).click()
+      try {
+        await expect(dialog(page).getByRole('button', { name: 'Deleting…' })).toBeDisabled()
+        await expect.poll(() => state.deletes).toEqual([{ revision: 1 }])
+        if (status === 429) {
+          for (let press = 1; press <= 5; press++) {
+            await page.keyboard.press('Escape')
+            await expect(dialog(page).and(page.locator(':modal')), `Escape press ${press}`).toBeVisible()
+          }
+          await page.keyboard.press('Enter')
+        }
+        expect(state.deletes).toHaveLength(1)
+      } finally {
+        pending.resolve(failure(status, code, status === 429 ? { 'Retry-After': '60' } : {}))
+      }
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(page.locator('.tier-integration').getByRole('alert')).toContainText(errorText)
+      if (status === 403) await expect(opener).toBeFocused()
+      else {
+        await expect(opener).toBeDisabled()
+        await expect(heading).toBeFocused()
+      }
+      await expect(page).toHaveURL('/tier-lists/' + boardId)
+      await expect(lane(page, 'S').locator('article')).toHaveCount(3)
+      expect(state.boards.has(boardId)).toBe(true)
+      expect(state.deletes).toEqual([{ revision: 1 }])
+    })
+  }
 
   test('Library selection is local, Discover is explicit, Move restores focus, and Save reconciles', async ({ page, sandbox }) => {
     const state = mockBoards(sandbox)
@@ -856,6 +919,29 @@ test.describe('isolated Tier Lists integration', () => {
     await result
     await expect(lane(page, 'Unranked')).not.toContainText('Late pick')
     expect(state.saves).toEqual([])
+  })
+
+  test('desktop pointer drag reorders cards within a tier and saves the revision', async ({ page, sandbox }, info) => {
+    test.skip(info.project.name === 'mobile', 'Desktop drag interaction')
+    const state = mockBoards(sandbox)
+    await page.goto('/tier-lists/' + boardId)
+    const cards = lane(page, 'S').locator('.tier-media-type')
+    const types = () => cards.evaluateAll(elements => elements.map(element => element.dataset.type))
+    await expect.poll(types).toEqual(['book', 'game', 'movie'])
+    const source = lane(page, 'S').getByRole('article').first()
+    const target = lane(page, 'S').getByRole('article').last()
+    await source.locator('.tier-item-grip').hover()
+    const box = await target.boundingBox()
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 14, box.y + box.height / 2, { steps: 12 })
+    await page.mouse.move(box.x + box.width - 12, box.y + box.height / 2)
+    await page.mouse.up()
+    await expect.poll(types).toEqual(['game', 'movie', 'book'])
+    expect(state.saves).toHaveLength(0)
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    expect(state.boards.get(boardId).revision).toBe(2)
+    expect(state.saves[0].tiers[0].items).toEqual([state.records.game[1], state.records.movie[1], state.records.book[4]].map(identity))
   })
 
   test('desktop drag and tier edits preserve ordering through Save', async ({ page, sandbox }, info) => {

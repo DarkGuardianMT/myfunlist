@@ -250,7 +250,8 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
         await reconcile(isCurrent)
         if (isCurrent() && unavailable.value) return true
       } else {
-        mutationCooldownUntil.value = now() + cooldown(error) * 1000
+        const retryAfter = cooldown(error)
+        mutationCooldownUntil.value = retryAfter ? now() + retryAfter * 1000 : 0
         saveError.value = tierListError(error, 'We couldn’t delete the tier list.')
       }
       return false

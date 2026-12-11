@@ -206,6 +206,10 @@ Google Books browser search is outside the PHP limiter. Production client-IP and
 Local HTTP uses a host-only HttpOnly, SameSite=Lax cookie; production HTTPS adds Secure.
 Authentication is not stored in browser localStorage. Production session storage requirements are documented in [Deployment](DEPLOYMENT.md#configuration).
 
+Login and Register accept an optional client-side `returnTo` parameter for validated media details, Discover searches and specified Library or Lists landing and creation routes. The validator checks the raw path, supported IDs, route-specific search parameters and feature availability. Auth form switches preserve a valid target, and successful authentication replaces the auth page with the destination or the default Library. An already authenticated session offers Continue for a valid target. Account data, private detail origins and mutations stay outside this mechanism.
+
+Discover Add carries the selected public result and the submitted search context. In-session returns reuse existing display snapshots, including the unsubmitted draft when retained. Refresh rebuilds the public search from its URL. For Open Library, the exact Work and Edition identify the return card. Each save still requires an explicit action and the existing trusted Edition resolution. [Discover snapshots](DISCOVER_PROVIDER_STATE.md#display-snapshots-and-api-caches)
+
 ### Profile and password
 
 - Authenticated `GET /api/v1/profile` returns `{user, publicProfile}`. The existing `user` shape is unchanged.

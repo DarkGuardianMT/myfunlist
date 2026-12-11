@@ -14,6 +14,8 @@ const readinessKey = path => isList(path) ? '/lists' : path
 
 export function rememberDetailOrigin(to, from) {
   if (to.name !== 'media-detail') return
+  if (['/login', '/register'].includes(from.path) && detailOrigin.value?.detailPath === to.fullPath
+    && !detailOrigin.value.accountId) return
   if (from.name === 'media-detail' && detailOrigin.value?.detailPath === from.fullPath) {
     detailOrigin.value = { ...detailOrigin.value, detailPath: to.fullPath }
     return
@@ -81,7 +83,9 @@ export function browsingScrollBehavior(to, from, savedPosition) {
   const version = ++scrollVersion
   const isBrowsingPage = isBrowsing(to.path)
   const position = savedPosition || (from.name === 'media-detail' && positions.get(to.fullPath))
-  if (!position) return { left: 0, top: 0 }
+  const resultId = to.path === '/discover' && (from.path !== to.path || from.hash !== to.hash)
+    && /^#result-[A-Za-z0-9_.-]+$/.test(to.hash) && to.hash.slice(1)
+  if (!position && !resultId) return { left: 0, top: 0 }
   if (!isBrowsingPage) return position
 
   // Wacht tot het raster bestaat, anders begrenst de browser de oude scrollpositie te vroeg.
@@ -89,6 +93,13 @@ export function browsingScrollBehavior(to, from, savedPosition) {
     await nextTick()
     await Promise.all([...readiness.get(readinessKey(to.path)) || []].map(entry => entry.promise))
     await nextTick()
-    return version === scrollVersion ? position : false
+    if (version !== scrollVersion) return false
+    const result = !position && resultId && document.getElementById(resultId)
+    if (result) {
+      result.focus({ preventScroll: true })
+      result.scrollIntoView({ block: 'center' })
+      return false
+    }
+    return position || { left: 0, top: 0 }
   })()
 }

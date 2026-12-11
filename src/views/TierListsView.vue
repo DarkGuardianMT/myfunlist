@@ -9,6 +9,8 @@ import TierMediaCard from '../../prototypes/tier-lists/TierMediaCard.vue'
 import TierMoveDialog from '../../prototypes/tier-lists/TierMoveDialog.vue'
 import '../../prototypes/tier-lists/tier-lists.css'
 import MediaTypeIcon from '../components/MediaTypeIcon.vue'
+import GuestAuthActions from '../components/GuestAuthActions.vue'
+import ListDeleteConfirmation from '../components/ListDeleteConfirmation.vue'
 import ListSharingControls from '../components/ListSharingControls.vue'
 import ListsHubHeader from '../components/ListsHubHeader.vue'
 import TierListCustomMediaForm from '../components/TierListCustomMediaForm.vue'
@@ -32,6 +34,11 @@ const { currentUser, isAuthLoading } = useAuth()
 const account = computed(() => currentUser.value?.id ?? null)
 const overview = { name: 'tier-lists' }
 const creation = { name: 'tier-lists-create' }
+const guestMessage = {
+  'tier-lists': 'Log in or register to view your Tier Lists.',
+  'tier-lists-create': 'Log in or register to create a Tier List.',
+  'tier-lists-board': 'Log in to open your tier lists.',
+}
 const boardRoute = id => ({ name: 'tier-lists-board', params: { id } })
 const state = useTierLists(() => ({ account: account.value, section: route.name, id: route.params.id }))
 const { boards, cursor, loading, loadError, unavailable, saved, draft, dirty, includedKeys, load,
@@ -173,11 +180,11 @@ function closeOverlay(focus = trigger) {
   overlay.value = ''
   trigger = null
   nextTick(() => {
+    if (!focus) return
     const element = typeof focus === 'string' ? document.getElementById(focus) : focus
-    if (element?.isConnected) {
-      element.focus({ preventScroll: true })
-      element.scrollIntoView({ block: 'nearest' })
-    } else if (focus) focusPage()
+    const target = element?.isConnected && !element.matches(':disabled') ? element : root.value?.querySelector('h1')
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'nearest' })
   })
 }
 function confirmDeparture(leave) {
@@ -191,8 +198,12 @@ async function submitCreate() {
   if (board) await router.push(boardRoute(board.id))
 }
 async function confirmDelete() {
-  closeOverlay()
-  if (await deleteBoard()) await router.push(overview)
+  if (deleting.value || overlay.value !== 'delete') return
+  const opener = trigger
+  const deleted = await deleteBoard()
+  if (overlay.value !== 'delete' || trigger !== opener) return
+  if (deleted) await router.push(overview)
+  else closeOverlay()
 }
 function loadLatest() {
   reloadLatest()
@@ -274,15 +285,8 @@ function drop(event) {
     </section>
     <section v-else-if="!account" class="library-empty">
       <h1 v-if="route.name !== 'tier-lists'" tabindex="-1">Tier Lists</h1>
-      <template v-if="route.name === 'tier-lists'">
-        <p>Log in or register to view your Tier Lists.</p>
-        <RouterLink class="inline-link" to="/login">Login</RouterLink>
-        <RouterLink class="inline-link" to="/register">Register</RouterLink>
-      </template>
-      <template v-else>
-        <p>Log in to open your tier lists.</p>
-        <RouterLink class="tl-button tl-primary" to="/login">Log in</RouterLink>
-      </template>
+      <p>{{ guestMessage[route.name] }}</p>
+      <GuestAuthActions :return-to="route.name === 'tier-lists-create' ? '/tier-lists/new' : '/tier-lists'" />
     </section>
     <template v-else-if="route.name === 'tier-lists'">
       <div class="tier-hub-create">
@@ -374,7 +378,7 @@ function drop(event) {
           </label></div>
         </fieldset>
         <ListSharingControls kind="tier-lists" :list-id="draft.id" :account-id="account" />
-        <button class="tl-button tl-danger" type="button" :disabled="editingLocked || dirty || conflictFound || !!waitSeconds"
+        <button class="tl-button tl-danger" type="button" aria-haspopup="dialog" :disabled="editingLocked || dirty || conflictFound || !!waitSeconds"
           @click="openOverlay('delete', $event.currentTarget)">Delete tier list</button>
       </div>
       <div class="tier-editor-controls">
@@ -455,13 +459,8 @@ function drop(event) {
         <button class="tl-button tl-danger" type="button" @click="confirmDeparture(true)">Discard and leave</button>
       </template>
     </TierDialog>
-    <TierDialog v-if="overlay === 'delete'" title="Delete this tier list?" @close="closeOverlay()">
-      <p>{{ saved.title }} and its rankings will be removed. Your Library stays intact.</p>
-      <template #footer>
-        <button class="tl-button" type="button" @click="closeOverlay()">Cancel</button>
-        <button class="tl-button tl-danger" type="button" @click="confirmDelete">Delete tier list</button>
-      </template>
-    </TierDialog>
+    <ListDeleteConfirmation v-if="overlay === 'delete' && saved" :title="saved.title" tier :busy="deleting"
+      @cancel="closeOverlay()" @confirm="confirmDelete" />
     <TierDialog v-if="overlay === 'conflict' && remote" title="Compare versions" wide @close="closeOverlay()">
       <div class="tier-comparison">
         <section v-for="version in [{ label: 'Your draft', board: draft }, { label: 'On the server', board: remote }]" :key="version.label">

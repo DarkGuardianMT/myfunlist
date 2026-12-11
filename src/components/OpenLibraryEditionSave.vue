@@ -7,7 +7,7 @@ import { useAuth } from '../composables/useAuth.js'
 import { useLibrary } from '../composables/useLibrary.js'
 import { isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
 
-const props = defineProps({ edition: { type: Object, required: true }, canRenew: { type: Boolean, default: false } })
+const props = defineProps({ edition: { type: Object, required: true }, canRenew: { type: Boolean, default: false }, loginLocation: Object })
 const emit = defineEmits(['renew-search'])
 const { currentUser, isAuthLoading } = useAuth()
 const { isLibraryLoaded, isLibraryLoading, libraryError, loadLibrary, hasLibraryItem, addLibraryItem } = useLibrary()
@@ -73,8 +73,7 @@ async function save() {
   <div class="edition-save" :aria-busy="busy || isAuthLoading || isLibraryLoading">
     <p v-if="isAuthLoading" role="status">Checking your session…</p>
     <template v-else-if="!currentUser">
-      <RouterLink class="library-add-button" to="/login" :aria-label="`Log in to add: ${edition.title}`">Log in to add</RouterLink>
-      <p class="edition-save__note">Sign in, then return to this search to save this edition.</p>
+      <RouterLink class="library-add-button" :to="loginLocation || '/login'" :aria-label="`Log in to add: ${edition.title}`">Log in to add</RouterLink>
     </template>
     <div v-else-if="libraryError" role="alert">
       <p>Your Library is unavailable.</p>

@@ -1,10 +1,10 @@
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { useAuth } from '../composables/useAuth.js'
+import { useAuthReturn } from '../router/authReturn.js'
 import AuthShell from '../components/AuthShell.vue'
 
-const router = useRouter()
+const { authenticate, destination, hasReturn, switchTo } = useAuthReturn()
 const { register, currentUser, isAuthLoading } = useAuth()
 const email = ref('')
 const password = ref('')
@@ -16,8 +16,7 @@ async function submit() {
   isSubmitting.value = true
   errorMessage.value = ''
   try {
-    await register(email.value, password.value)
-    await router.push('/library')
+    await authenticate(register, email.value, password.value)
   } catch (error) {
     errorMessage.value = error.fields
       ? Object.values(error.fields).join(' ') : error.message
@@ -32,7 +31,7 @@ async function submit() {
     <p v-if="isAuthLoading" role="status">Checking your session…</p>
     <template v-else-if="currentUser">
       <p>You are logged in as {{ currentUser.email }}.</p>
-      <RouterLink class="inline-link" to="/library">View Library</RouterLink>
+      <RouterLink class="inline-link" :to="destination">{{ hasReturn ? 'Continue' : 'View Library' }}</RouterLink>
     </template>
     <form v-else @submit.prevent="submit">
       <label for="register-email">Email</label>
@@ -43,6 +42,6 @@ async function submit() {
       <p v-if="errorMessage" id="register-error" role="alert">{{ errorMessage }}</p>
       <button type="submit" :disabled="isSubmitting">{{ isSubmitting ? 'Creating account…' : 'Register' }}</button>
     </form>
-    <p v-if="!currentUser && !isAuthLoading">Have an account? <RouterLink to="/login">Login</RouterLink></p>
+    <p v-if="!currentUser && !isAuthLoading">Have an account? <RouterLink :to="switchTo('/login')">Login</RouterLink></p>
   </AuthShell>
 </template>

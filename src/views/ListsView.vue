@@ -1,15 +1,18 @@
 <script setup>
 import { resourceErrorMessage } from '../services/apiClient.js'
 import { ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAuth } from '../composables/useAuth.js'
 import { useLists } from '../composables/useLists.js'
 import { useLibrary } from '../composables/useLibrary.js'
 import MediaArtwork from '../components/MediaArtwork.vue'
 import MediaTypeIcon from '../components/MediaTypeIcon.vue'
 import ListsHubHeader from '../components/ListsHubHeader.vue'
+import GuestAuthActions from '../components/GuestAuthActions.vue'
 import { formatListDate } from '../utils/listDisplay.js'
 
 const { currentUser, isAuthLoading, authError } = useAuth()
+const route = useRoute()
 const { lists, isListsLoaded, isListsLoading, listsError, libraryRemovalRevision,
   loadLists, createCustomList, loadMemberships, isListMember } = useLists()
 const { displayLibraryItems, isLibraryLoaded, libraryError, loadLibrary } = useLibrary()
@@ -20,6 +23,12 @@ const isCreating = ref(false)
 const formError = ref('')
 const formSuccess = ref('')
 const createPanel = ref(null)
+watch([() => route.query.create, createPanel], ([create, panel]) => {
+  if (create === '1' && panel) {
+    panel.open = true
+    panel.querySelector('summary').focus()
+  }
+}, { flush: 'post' })
 
 function cancelCreate() {
   title.value = ''
@@ -109,8 +118,7 @@ watch([() => currentUser.value?.id, isAuthLoading], () => {
     <p v-if="isAuthLoading" class="library-empty" role="status">Checking your session…</p>
     <div v-else-if="!currentUser" class="library-empty">
       <p>{{ authError || 'Log in or register to view your Custom Lists.' }}</p>
-      <RouterLink class="inline-link" to="/login">Login</RouterLink>
-      <RouterLink class="inline-link" to="/register">Register</RouterLink>
+      <GuestAuthActions :return-to="route.query.create === '1' ? '/lists?create=1' : '/lists'" />
     </div>
     <template v-else>
       <details ref="createPanel" class="list-panel list-disclosure">

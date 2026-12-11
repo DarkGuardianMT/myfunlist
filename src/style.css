@@ -109,6 +109,8 @@ input,
 select,
 textarea { background: var(--color-surface); }
 
+input[type='search']::placeholder { color: var(--color-text-muted); opacity: 1; }
+
 input:disabled,
 select:disabled,
 textarea:disabled { background: var(--color-surface-soft); cursor: not-allowed; opacity: 0.7; }
@@ -1030,6 +1032,16 @@ a:focus-visible {
 .library-add-button:hover:not(:disabled) {
   background: var(--color-primary-hover);
   color: var(--color-on-primary-hover);
+}
+
+a.library-add-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; text-align: center; text-decoration: none;
+}
+
+.discover-page [id^='result-']:focus {
+  outline: 2px solid var(--color-primary-ink);
+  outline-offset: 3px;
 }
 
 .library-add-button.library-add-button--added:disabled {

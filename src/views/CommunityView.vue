@@ -9,9 +9,12 @@ import { tierProfilesEnabled } from '../services/publicProfiles.js'
 import { communityMedia, communityRouteQuery, communitySorts, communityTabs, getCommunityPage,
   MAX_COMMUNITY_QUERY, normalizeCommunitySearch, readCommunityQuery } from '../services/community.js'
 import { moveTabFocus } from '../utils/tabFocus.js'
+import { useAuth } from '../composables/useAuth.js'
+import { authLocation } from '../router/authReturn.js'
 
 const route = useRoute()
 const router = useRouter()
+const { currentUser, isAuthLoading } = useAuth()
 const tierAvailable = ref(null)
 const tierEnabled = computed(() => tierProfilesEnabled && tierAvailable.value !== false)
 const selection = computed(() => readCommunityQuery(route.query, tierEnabled.value))
@@ -30,6 +33,16 @@ const sources = computed(() => new Set(items.value.flatMap(item => [
 ])))
 const sorts = computed(() => communitySorts.filter(sort => sort.value !== 'relevance' || selection.value.q))
 const activeLabel = computed(() => tabs.value.find(tab => tab.key === selection.value.kind).label)
+const emptyCreate = computed(() => {
+  const { kind, media, q, page } = selection.value
+  if (q || media || page > 1 || kind === 'people' || isAuthLoading.value) return null
+  const tier = kind === 'tier-lists'
+  if (tier && !tierEnabled.value) return null
+  const path = tier ? '/tier-lists/new' : '/lists?create=1'
+  const label = tier ? 'Create a tier list' : 'Create a list'
+  return currentUser.value ? { to: path, label }
+    : { to: authLocation('/login', path), label: `Log in to ${label.toLowerCase()}` }
+})
 const emptyMessage = computed(() => {
   if (selection.value.page > 1) return 'There are no results on this page.'
   if (selection.value.media) return 'No lists match the selected media filter.'
@@ -183,7 +196,11 @@ onBeforeUnmount(() => {
           <p v-else role="alert">Could not load Community results. Please try again.</p>
           <button type="button" class="text-button" @click="retry">Retry</button>
         </div>
-        <p v-else-if="!items.length" class="library-empty" role="status">{{ emptyMessage }}</p>
+        <div v-else-if="!items.length" class="library-empty">
+          <p role="status">{{ emptyMessage }}</p>
+          <RouterLink v-if="emptyCreate" class="inline-link community-empty-action" :to="emptyCreate.to">{{ emptyCreate.label }}</RouterLink>
+          <RouterLink v-else class="inline-link community-empty-action" to="/discover">Explore Discover</RouterLink>
+        </div>
         <ul v-else-if="selection.kind === 'people'" class="community-grid">
           <li v-for="person in items" :key="person.username" class="list-summary-card">
             <RouterLink class="community-person" :to="{ name: 'public-profile', params: { username: person.username } }">
@@ -259,6 +276,7 @@ onBeforeUnmount(() => {
 .community-filters { display: flex; flex-wrap: wrap; gap: 0.6rem; padding-bottom: 0.6rem; }
 .community-filters label { display: grid; gap: 0.2rem; color: var(--color-text-muted); font-size: 0.8rem; }
 .community-filters select { max-width: 100%; font-size: 0.875rem; }
+.community-empty-action { display: inline-flex; align-items: center; min-height: 44px; }
 .community-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.5rem), 1fr));
   gap: 1rem; margin: 0; padding: 0; list-style: none;

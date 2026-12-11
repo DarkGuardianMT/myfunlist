@@ -191,9 +191,11 @@ for (const type of Object.keys(identities)) {
 
 test('signed-out Login/Register are separate focusable actions before the synopsis and make no private requests', async () => {
   const { view, calls } = await detailPage('book')
-  const auth = view.get('.media-detail-library__auth')
+  const auth = view.get('.media-detail-library .guest-auth-actions')
   const links = auth.findAll('a')
-  assert.deepEqual(links.map((link) => link.attributes('href')), ['/login', '/register'])
+  const destinations = links.map(link => new URL(link.attributes('href'), 'http://localhost'))
+  assert.deepEqual(destinations.map(url => url.pathname), ['/login', '/register'])
+  assert.ok(destinations.every(url => url.searchParams.get('returnTo') === '/media/book/google-books/Book_9-x'))
   for (const link of links) {
     link.element.focus()
     assert.equal(document.activeElement, link.element)

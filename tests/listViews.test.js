@@ -35,6 +35,14 @@ async function component(path) {
           h('button', { disabled: props.busy, onClick: () => emit('remove', props.item) }, 'Remove from list'),
         ]) } }`
     }
+    if (name === 'ListDeleteConfirmation') {
+      return `const ListDeleteConfirmation = { props: ['title', 'busy'], emits: ['cancel', 'confirm'],
+        setup(props, { emit }) { return () => h('dialog', [
+          h('p', props.title),
+          h('button', { disabled: props.busy, onClick: () => emit('cancel') }, 'Cancel'),
+          h('button', { disabled: props.busy, onClick: () => emit('confirm') }, 'Delete'),
+        ]) } }`
+    }
     return `const ${name} = { render() { return h('p', '${name}') } }`
   })
   code = `import { h } from '${import.meta.resolve('vue')}'\n${code}`
@@ -230,7 +238,6 @@ test('List detail renders mixed items, adds from Library, edits, removes, and co
   }
   const navigation = await router('/lists/1')
   const view = mount(ListDetailView, { global: { plugins: [navigation] } })
-  const originalConfirm = window.confirm
   try {
     await flushPromises()
     assert.match(view.text(), /book 1/)
@@ -269,16 +276,18 @@ test('List detail renders mixed items, adds from Library, edits, removes, and co
     assert.match(view.get('h1').text(), /Updated favorites/)
     assert.match(view.text(), /List details saved/)
 
-    window.confirm = () => false
     await view.findAll('.list-actions button')[1].trigger('click')
     assert.equal(deleteCalls, 0)
-    window.confirm = () => true
+    assert.match(view.get('dialog').text(), /Updated favorites/)
+    await view.findAll('dialog button')[0].trigger('click')
+    assert.equal(view.find('dialog').exists(), false)
+    assert.equal(deleteCalls, 0)
     await view.findAll('.list-actions button')[1].trigger('click')
+    await view.findAll('dialog button')[1].trigger('click')
     await flushPromises()
     assert.equal(deleteCalls, 1)
     assert.equal(navigation.currentRoute.value.path, '/lists')
   } finally {
-    window.confirm = originalConfirm
     view.unmount()
   }
 })

@@ -1,6 +1,7 @@
 <script setup>
 import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import OpenLibraryDiscover from '../components/OpenLibraryDiscover.vue'
 import BookCard from '../components/BookCard.vue'
 import GameCard from '../components/GameCard.vue'
@@ -17,8 +18,10 @@ import { useLibrary } from '../composables/useLibrary.js'
 import { useAuth } from '../composables/useAuth.js'
 import { useDiscoverSearch } from '../composables/useDiscoverSearch.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
+import { discoverAuthLocation, discoverResultId } from '../router/authReturn.js'
 
 const props = defineProps({ openLibraryEnabled: { type: Boolean, default: openLibraryDiscoverEnabled } })
+const router = useRouter()
 
 const discoveryTypes = orderMediaCategories([
   {
@@ -122,11 +125,7 @@ watch([activeMediaType, bookProvider], loadActiveLibrary)
 watch([activeMediaType, activeSearch], () => { libraryFeedback.value = '' })
 
 async function handleAddToLibrary(media) {
-  if (!currentUser.value) {
-    libraryFeedbackType.value = 'alert'
-    libraryFeedback.value = 'Log in or register to add items to your Library.'
-    return
-  }
+  if (!currentUser.value) return
   const mediaKey = getMediaKey(media)
 
   if (!isLibraryLoaded.value || libraryError.value || !mediaKey || hasLibraryItem(media) || addingMediaKeys.value.has(mediaKey)) {
@@ -300,10 +299,6 @@ function cardProps(media) {
         :role="libraryFeedbackType"
       >
         {{ libraryFeedback }}
-        <template v-if="!currentUser">
-          <RouterLink class="inline-link" to="/login">Login</RouterLink>
-          <RouterLink class="inline-link" to="/register">Register</RouterLink>
-        </template>
         <RouterLink
           v-if="libraryFeedbackType === 'status'"
           class="inline-link"
@@ -329,16 +324,25 @@ function cardProps(media) {
           :is="activeResultPresentation.component"
           v-for="(media, index) in visibleResults"
           :key="getMediaKey(media) || index"
+          :id="discoverResultId(media)"
+          tabindex="-1"
           v-bind="cardProps(media)"
         >
+          <RouterLink
+            v-if="!currentUser && !isAuthLoading && discoverResultId(media)"
+            class="library-add-button"
+            :to="discoverAuthLocation(router, media, activeSearch.searchedQuery)"
+            :aria-label="`Log in to add: ${media.title}`"
+          >Log in to add</RouterLink>
           <LibraryAddButton
+            v-else
             :media="media"
             :is-library-loaded="isLibraryLoaded"
             :is-anonymous="!currentUser && !isAuthLoading"
             :has-load-error="Boolean(libraryError)"
             :is-added="hasLibraryItem(media)"
             :is-adding="isAdding(media)"
-            :has-identity="Boolean(getMediaKey(media))"
+            :has-identity="Boolean(discoverResultId(media))"
             @add="handleAddToLibrary"
           />
         </component>
