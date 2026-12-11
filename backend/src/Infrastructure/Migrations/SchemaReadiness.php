@@ -51,6 +51,11 @@ SQL)->fetchAll(PDO::FETCH_COLUMN);
             if ($missing !== []) {
                 throw new RuntimeException("Schema differs from applied migration $version: " . implode(', ', $missing) . '. Inspect before deployment.');
             }
+            foreach ($requirement['singletonRows'] ?? [] as $table) {
+                if ($pdo->query("SELECT id FROM $table WHERE id = 1")->fetchColumn() === false) {
+                    throw new RuntimeException("Schema differs from applied migration $version: $table (singleton row). Inspect before deployment.");
+                }
+            }
         }
     }
 }

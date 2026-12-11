@@ -218,6 +218,46 @@ test.describe('isolated custom Tier List covers', () => {
     expect(sandbox.apiCalls).not.toContain('PUT ' + custom)
   })
 
+  test('removes a private cover with uploads paused and keeps the safe fallback at capacity', async ({ page, sandbox }) => {
+    const { board, fixture } = await setup(page, sandbox, { customCoversEnabled: false, coverMode: 'custom', coverId: customId })
+    sandbox.apiResponses['GET ' + root + '/cover/' + customId] = { contentType: 'image/png', body: fixture.buffer }
+    sandbox.apiResponses['DELETE ' + custom] = request => {
+      expect(request.headers()['x-tier-list-revision']).toBe('1')
+      expect(request.headers()['x-account-id']).toBe('101')
+      Object.assign(board, { coverId: null, coverMode: 'automatic', revision: 2 })
+      return ok({ coverId: null, coverMode: 'automatic', revision: 2 })
+    }
+    sandbox.apiResponses['PUT ' + root + '/cover'] = {
+      status: 409, json: { error: { code: 'global_cover_capacity', message: 'Tier List cover storage is full.' } },
+    }
+    sandbox.apiResponses['PUT ' + root] = request => {
+      Object.assign(board, request.postDataJSON(), { revision: 3 })
+      return ok(board)
+    }
+    sandbox.apiResponses['GET /api/v1/tier-lists'] = () => ok({ boards: [{ ...board, itemCount: 0 }], nextCursor: null })
+    await page.getByRole('button', { name: 'Remove custom cover' }).click()
+    const modal = page.getByRole('dialog', { name: 'Remove custom cover' })
+    await expect(modal.getByText('Custom uploads are paused.', { exact: false })).toBeVisible()
+    await expect(modal.locator('.tier-list-cover')).toHaveJSProperty('naturalWidth', 1200)
+    await expect(modal.locator('input[type=file]')).toHaveCount(0)
+    await expect(modal.getByRole('button', { name: 'Save cover' })).toHaveCount(0)
+    await modal.getByRole('button', { name: 'Reset to automatic cover' }).click()
+    await expect(modal).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Weekend cinema' })).toBeFocused()
+    await expect(page.getByText(/Tier List cover storage is full/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Retry cover' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Edit details' }).click()
+    await page.getByLabel('Title', { exact: true }).fill('Updated board')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('All changes saved')).toBeVisible()
+    await expect(page.getByText(/Tier List cover storage is full/)).toBeVisible()
+    await page.getByRole('link', { name: /Back to Tier Lists/ }).click()
+    const card = page.getByRole('link', { name: 'Open Updated board' })
+    await expect(card.locator('.tier-board-art-empty')).toBeVisible()
+    await expect(card.locator('.tier-list-cover')).toHaveCount(0)
+    expect(sandbox.apiCalls.filter(call => call === 'PUT ' + root + '/cover')).toHaveLength(1)
+  })
+
   test('shared views show the board and safe collage without fetching any custom cover', async ({ page, sandbox }) => {
     fullApp(sandbox, false)
     const owner = { username: 'fictional_reader', displayName: 'Fictional Reader' }

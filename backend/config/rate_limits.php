@@ -13,6 +13,7 @@ return [
     'tier_list_cover_user' => ['limit' => 30, 'window' => 60],
     'tier_cover_custom_minute' => ['limit' => 5, 'window' => 60],
     'tier_cover_custom_day' => ['limit' => 50, 'window' => 86400],
+    'tier_cover_reset_minute' => ['limit' => 10, 'window' => 60],
     'tier_list_cover_download_ip' => ['limit' => 180, 'window' => 60],
     'list_share_ip' => ['limit' => 60, 'window' => 60],
     'public_profile_ip' => ['limit' => 60, 'window' => 60],

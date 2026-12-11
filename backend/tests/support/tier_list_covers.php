@@ -180,7 +180,8 @@ function checkCustomTierListCoverHttp(PDO $database, ListsHttpClient $a, ListsHt
     $custom = "$boardPath/custom-cover";
     $revision = $board['revision'];
     $png = coverPng();
-    $clearLimits = static fn () => $database->exec("DELETE FROM rate_limit_counters WHERE policy IN ('tier_cover_custom_minute', 'tier_cover_custom_day')");
+    $clearLimits = static fn () => $database->exec("DELETE FROM rate_limit_counters
+        WHERE policy IN ('tier_cover_custom_minute', 'tier_cover_custom_day', 'tier_cover_reset_minute')");
     try {
         verifyLists($board['customCoversEnabled'] === true && $board['coverMode'] === 'automatic'
             && $guest->request('PUT', $custom, $png, coverRevision: $revision)['status'] === 401
@@ -254,14 +255,18 @@ function checkCustomTierListCoverHttp(PDO $database, ListsHttpClient $a, ListsHt
             'Reset must remove the custom reference and allow only current automatic generation.');
 
         $clearLimits();
+        $uploaded = $a->request('PUT', $custom, $png, $aToken, coverRevision: $revision)['json']['data'];
+        $revision++;
+        $owned = "$boardPath/cover/{$uploaded['coverId']}";
+        $clearLimits();
         for ($attempt = 0; $attempt < 5; $attempt++) {
             verifyLists($a->request('PUT', $custom, 'bad image', $aToken, coverRevision: $revision, fixtureClient: 20)['status'] === 422,
                 'Valid authenticated attempts count even when the PNG is rejected.');
         }
-        $blocked = $a->request('DELETE', $custom, token: $aToken, coverRevision: $revision, fixtureClient: 20);
+        $blocked = $a->request('PUT', $custom, $png, $aToken, coverRevision: $revision, fixtureClient: 20);
         verifyLists($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
             && in_array('Cache-Control: private, no-store', $blocked['headers'], true),
-            'Upload and reset share a durable five-attempt minute budget.');
+            'Uploads must have a durable five-attempt minute budget.');
         $database->exec("DELETE FROM rate_limit_counters WHERE policy = 'tier_cover_custom_minute'");
         $database->exec("UPDATE rate_limit_counters SET request_count = 49 WHERE policy = 'tier_cover_custom_day'");
         verifyLists($a->request('PUT', $custom, 'bad image', $aToken, coverRevision: $revision, fixtureClient: 30)['status'] === 422,
@@ -269,6 +274,33 @@ function checkCustomTierListCoverHttp(PDO $database, ListsHttpClient $a, ListsHt
         $blocked = $a->request('PUT', $custom, $png, $aToken, coverRevision: $revision, fixtureClient: 30);
         verifyLists($blocked['status'] === 429 && array_filter($blocked['headers'], static fn ($header) =>
             preg_match('/^Retry-After: [1-9][0-9]*$/iD', $header)), 'Daily admission must block even with the minute budget available.');
+        $disabled = $a->request('GET', $boardPath, coverUploadsOff: true)['json']['data'];
+        verifyLists(!isset($disabled['customCoversEnabled']) && $disabled['coverMode'] === 'custom'
+            && $a->request('PUT', $custom, $png, $aToken, coverRevision: $revision, coverUploadsOff: true)['status'] === 405
+            && $a->request('GET', $owned, coverUploadsOff: true)['body'] === $png
+            && $b->request('GET', $owned, coverUploadsOff: true)['status'] === 404,
+            'Turning off uploads must preserve the existing owner-only cover and reject new uploads.');
+        verifyLists($guest->request('DELETE', $custom, coverRevision: $revision, coverUploadsOff: true)['status'] === 401
+            && $a->request('DELETE', $custom, coverRevision: $revision, coverUploadsOff: true)['status'] === 403
+            && $b->request('DELETE', $custom, token: $bToken, coverRevision: $revision, coverUploadsOff: true)['status'] === 404
+            && $a->request('DELETE', $custom, token: $aToken, coverRevision: $revision - 1, coverUploadsOff: true)['status'] === 409,
+            'Removal with uploads off must retain sign-in, CSRF, ownership and revision protection.');
+        $removed = $a->request('DELETE', $custom, token: $aToken, coverRevision: $revision, fixtureClient: 30, coverUploadsOff: true);
+        $revision++;
+        verifyLists($removed['status'] === 200 && $removed['json']['data']['revision'] === $revision
+            && $removed['json']['data']['coverId'] === null && $a->request('GET', $owned)['status'] === 404,
+            'Owner reset must remove the image with uploads off, exhausted daily admission and over-budget storage.');
+        $full = $a->request('PUT', "$boardPath/cover", $png, $aToken, coverRevision: $revision, coverUploadsOff: true);
+        verifyLists($full['status'] === 409 && $full['json']['error']['code'] === 'global_cover_capacity',
+            'Automatic generation must respect global capacity after reset.');
+        verifyLists($a->request('PUT', "$boardPath/cover", $png, $aToken, coverRevision: $revision)['status'] === 200,
+            'Automatic generation must recover when capacity is available.');
+        for ($attempt = 1; $attempt < 10; $attempt++) {
+            verifyLists($a->request('DELETE', $custom, token: $aToken, coverRevision: $revision, fixtureClient: 30)['status'] === 200,
+                'The separate reset window must allow its first ten attempts.');
+        }
+        verifyLists($a->request('DELETE', $custom, token: $aToken, coverRevision: $revision, fixtureClient: 30)['status'] === 429,
+            'Reset must have its own short-term abuse limit.');
         verifyLists($a->request('DELETE', $boardPath, ['revision' => $revision], $aToken)['status'] === 204,
             'Board removal must stay available when cover admission is exhausted.');
     } finally {

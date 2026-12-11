@@ -8,6 +8,8 @@ PR #36 adds a browser crop editor and preserves the existing PNG storage and aut
 
 Local verification included PHP lint, the full Composer suite against disposable loopback MariaDB 10.4.32, and a focused rerun of the database races and authorization HTTP tests. Frontend verification used Node tests, the staged-feature production build and isolated Chromium with synthetic desktop and mobile fixtures. The cover captures are retained outside Git under `screenshots/pr-36-custom-tier-list-covers/`. The GitHub PR workflow runs the broader checks with MariaDB 11.8.9.
 
+Claude Code independently reviewed `c4a6677a6e72cce54a9913444b42a4477999f37b` against `21bfca87149312bb3a22817d2dcb96deefbef749`. The follow-up addresses A1–A3 in the same PR. Owner removal remains available with uploads paused or the daily upload allowance exhausted. Migration 013 provides exact global byte admission for both cover modes without separate usage counters. The activation guide records thresholds, the disable drill and the historical limits separately from current Hostinger evidence. Activation still awaits verified capacity and a separately approved release. [Activation guide](DEPLOYMENT.md#custom-tier-list-cover-activation)
+
 ## UI/UX Refinement and Auth Continuity staging release — 11 December 2026
 
 [PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35) merged at `21bfca87149312bb3a22817d2dcb96deefbef749`. The automated Hostinger staging release completed successfully on its first attempt. [Staging workflow](https://github.com/DarkGuardianMT/myfunlist/actions/runs/48745214275)

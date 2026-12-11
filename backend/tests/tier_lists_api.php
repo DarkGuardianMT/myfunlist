@@ -339,20 +339,22 @@ namespace {
             }
             request($app, 'GET', "/api/v1/shared/tier-lists/cover/$coverId", null, 404);
             request($app, 'PUT', "$base/1/custom-cover", null, 404);
+            request($app, 'DELETE', "$base/1/custom-cover", null, 404);
             check(Database::$connection === null && session_status() === PHP_SESSION_NONE, 'Disabled routes must never open storage or a session.');
         }
 
         $_ENV['TIER_LISTS_ENABLED'] = 'true';
         $_ENV['TIER_LIST_CUSTOM_COVERS_ENABLED'] = 'false';
         $app = require dirname(__DIR__) . '/config/bootstrap.php';
-        request($app, 'PUT', "$base/1/custom-cover", null, 404);
-        request($app, 'DELETE', "$base/1/custom-cover", null, 404);
+        request($app, 'PUT', "$base/1/custom-cover", null, 405);
+        request($app, 'DELETE', "$base/1/custom-cover", null, 401);
         $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer synthetic';
         foreach ($routes as [$method, $path]) {
             request($app, $method, $path, '{broken', 401);
         }
         $_SESSION['user_id'] = '10';
         $_SESSION['user_session_version'] = 1;
+        request($app, 'DELETE', "$base/1/custom-cover", null, 403);
         foreach (array_filter($routes, static fn (array $route): bool => $route[0] !== 'GET') as [$method, $path]) {
             $error = request($app, $method, $path, '{broken', 403);
             check($error['error']['code'] === 'invalid_csrf', 'Writes must require CSRF before parsing or storage.');

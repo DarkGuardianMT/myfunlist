@@ -85,7 +85,8 @@ function endDrag(event) {
 
 function uploadError(problem) {
   if (problem.status === 429) return rateLimitMessage(problem, 'cover changes')
-  if (['custom_cover_limit', 'invalid_cover', 'revision_exhausted'].includes(problem.code)) return problem.message
+  if (['custom_cover_limit', 'global_cover_capacity', 'cover_storage_unavailable', 'invalid_cover', 'revision_exhausted'].includes(problem.code)) return problem.message
+  if (problem.status === 405) return 'Custom cover uploads are disabled. You can still remove your custom cover.'
   if (problem.status === 413) return 'This cover exceeds the upload limit. Choose a simpler image or zoom in.'
   if (problem.status === 409 || problem.status === 404) return 'The saved board changed. Reopen it before editing its cover.'
   if (problem.status === 403) return 'Your session token changed. Sign in again before trying again.'
@@ -93,7 +94,7 @@ function uploadError(problem) {
 }
 
 async function submit(reset = false) {
-  if (phase.value || (reset ? !custom.value : !source.value)) return
+  if (phase.value || (reset ? !custom.value : !props.board.customCoversEnabled || !source.value)) return
   const controller = new AbortController()
   operation = controller
   error.value = ''
@@ -116,15 +117,16 @@ async function submit(reset = false) {
 </script>
 
 <template>
-  <TierDialog title="Edit cover" wide :busy="uploading" @close="emit('close')">
+  <TierDialog :title="board.customCoversEnabled ? 'Edit cover' : 'Remove custom cover'" wide :busy="uploading" @close="emit('close')">
     <p>Custom covers are visible only to you, including on Public and Unlisted lists.</p>
+    <p v-if="!board.customCoversEnabled">Custom uploads are paused. Resetting removes this image and returns the board to automatic covers.</p>
     <div class="cover-editor-grid" :class="{ 'cover-editor-cropping': source }">
       <section class="cover-editor-current">
         <h3>Current cover · {{ custom ? 'Custom' : 'Automatic' }}</h3>
         <TierListCover :board-id="board.id" :cover-id="board.coverId">
           <div class="cover-editor-placeholder">Cover preview unavailable</div>
         </TierListCover>
-        <div class="cover-editor-file">
+        <div v-if="board.customCoversEnabled" class="cover-editor-file">
           <button type="button" class="tl-button" :disabled="!!phase" :aria-describedby="descriptionId"
             @click="fileInput.click()">{{ custom || source ? 'Replace image' : 'Choose image' }}</button>
           <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp,.jpeg,.jpg,.png,.webp"
@@ -148,14 +150,14 @@ async function submit(reset = false) {
         </div>
       </section>
     </div>
-    <p class="tier-muted">Use images you have the right to use. Illegal content, sexually explicit material,
+    <p v-if="board.customCoversEnabled" class="tier-muted">Use images you have the right to use. Illegal content, sexually explicit material,
       graphic abuse, harassment and other content prohibited by the usage policy are forbidden.</p>
     <p v-if="phase" role="status">{{ phase }}</p>
     <p v-if="error" class="tier-error" role="alert">{{ error }}</p>
     <template #footer>
       <button v-if="custom" class="tl-button" type="button" :disabled="!!phase" @click="submit(true)">Reset to automatic cover</button>
       <button class="tl-button" type="button" :disabled="uploading" @click="emit('close')">Cancel</button>
-      <button class="tl-button tl-primary" type="button" :disabled="!source || !!phase" @click="submit()">Save cover</button>
+      <button v-if="board.customCoversEnabled" class="tl-button tl-primary" type="button" :disabled="!source || !!phase" @click="submit()">Save cover</button>
     </template>
   </TierDialog>
 </template>

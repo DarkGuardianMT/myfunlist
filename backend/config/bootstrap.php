@@ -188,14 +188,15 @@ if ($tierListsEnabled) {
         $middleware->csrf($middleware->releaseSession($limits->user('tier_list_cover_user', [$covers, 'upload']))),
     ), $id);
     if ($customCoversEnabled) {
-        foreach (['PUT' => 'uploadCustom', 'DELETE' => 'resetCustom'] as $method => $action) {
-            $router->add($method, $details . '/custom-cover', $middleware->requireUser(
-                $middleware->csrf($middleware->releaseSession($limits->userAdmission(
-                    ['tier_cover_custom_minute', 'tier_cover_custom_day'], [$covers, $action],
-                ))),
-            ), $id);
-        }
+        $router->add('PUT', $details . '/custom-cover', $middleware->requireUser(
+            $middleware->csrf($middleware->releaseSession($limits->userAdmission(
+                ['tier_cover_custom_minute', 'tier_cover_custom_day'], [$covers, 'uploadCustom'],
+            ))),
+        ), $id);
     }
+    $router->add('DELETE', $details . '/custom-cover', $middleware->requireUser(
+        $middleware->csrf($middleware->releaseSession($limits->user('tier_cover_reset_minute', [$covers, 'resetCustom']))),
+    ), $id);
     $router->add('GET', $details . '/cover/{coverId}', $middleware->requireUser(
         $limits->ip('tier_list_cover_download_ip', [$covers, 'owned']),
     ), $id + $coverId);

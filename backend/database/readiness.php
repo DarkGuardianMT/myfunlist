@@ -46,4 +46,9 @@ return [
         'columns' => ['users.session_version'],
         'unsignedIntegerDefaults' => ['users.session_version' => 1],
     ],
+    '013_add_tier_list_cover_quota' => [
+        'columns' => ['tier_list_covers.png_bytes', 'tier_list_cover_quota.id'],
+        'objects' => ['tier_list_covers.idx_tier_list_cover_mode_bytes', 'tier_list_cover_quota.chk_tier_list_cover_quota_singleton'],
+        'singletonRows' => ['tier_list_cover_quota'],
+    ],
 ];

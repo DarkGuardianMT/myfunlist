@@ -17,7 +17,7 @@ final class ListsHttpClient
 
     public function request(string $method, string $path, array|string|null $body = null, ?string $token = null,
         ?string $shareToken = null, ?int $coverRevision = null, string $imageType = 'image/png',
-        ?string $expectedAccount = null, ?int $fixtureClient = null): array
+        ?string $expectedAccount = null, ?int $fixtureClient = null, bool $coverUploadsOff = false): array
     {
         $headers = ['Accept: application/json'];
         if (is_string($body)) {
@@ -36,6 +36,7 @@ final class ListsHttpClient
         }
         if ($expectedAccount !== null) $headers[] = 'X-Account-ID: ' . $expectedAccount;
         if ($fixtureClient !== null) $headers[] = 'X-Fixture-Client: ' . $fixtureClient;
+        if ($coverUploadsOff) $headers[] = 'X-Fixture-Cover-Uploads: off';
         if ($this->cookies !== []) {
             $pairs = [];
             foreach ($this->cookies as $name => $value) {

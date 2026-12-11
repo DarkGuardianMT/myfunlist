@@ -38,24 +38,22 @@ final class TierListCoverRepository
         }
     }
 
-    public function insert(string $id, int $revision, string $hash, array $sources, string $png): string
+    public function storedSize(string $id): ?array
     {
-        $coverId = bin2hex(random_bytes(16));
-        $this->run("INSERT INTO tier_list_covers (list_id, cover_id, mode, revision, content_hash, sources, png)
-            VALUES (?, ?, 'automatic', ?, ?, ?, ?)", [$id, $coverId, $revision, $hash, implode(',', $sources), $png]);
-        return $coverId;
+        $row = $this->run('SELECT mode, png_bytes FROM tier_list_covers WHERE list_id = ?', [$id])->fetch();
+        return $row === false ? null : ['mode' => $row['mode'], 'bytes' => (int) $row['png_bytes']];
     }
 
-    public function replaceWithCustom(string $id, int $revision, string $png): string
+    public function store(string $id, string $mode, int $revision, string $hash, array $sources, string $png, bool $replace): string
     {
         $coverId = bin2hex(random_bytes(16));
-        $hash = hash('sha256', $png, true);
-        $updated = $this->run("UPDATE tier_list_covers SET cover_id = ?, mode = 'custom',
-            revision = ?, content_hash = ?, sources = '', png = ? WHERE list_id = ?",
-            [$coverId, $revision, $hash, $png, $id])->rowCount();
-        if ($updated === 0) {
-            $this->run("INSERT INTO tier_list_covers (list_id, cover_id, mode, revision, content_hash, sources, png)
-                VALUES (?, ?, 'custom', ?, ?, '', ?)", [$id, $coverId, $revision, $hash, $png]);
+        $values = [$coverId, $mode, $revision, $hash, implode(',', $sources), $png, $id];
+        if ($replace) {
+            $this->run('UPDATE tier_list_covers SET cover_id = ?, mode = ?, revision = ?,
+                content_hash = ?, sources = ?, png = ? WHERE list_id = ?', $values);
+        } else {
+            $this->run('INSERT INTO tier_list_covers (cover_id, mode, revision, content_hash, sources, png, list_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?)', $values);
         }
         return $coverId;
     }
