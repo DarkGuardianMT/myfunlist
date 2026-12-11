@@ -54,6 +54,11 @@ namespace {
     require dirname(__DIR__, 2) . '/config/environment.php';
     require __DIR__ . '/database.php';
     assertSafeTestDatabase(Config::database(), $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV'));
+    if (($_SERVER['HTTP_X_FIXTURE_COVER_UPLOADS'] ?? '') === 'off') {
+        $_ENV['TIER_LIST_CUSTOM_COVERS_ENABLED'] = 'false';
+        $_ENV['TIER_LIST_COVER_TOTAL_BYTES'] = '0';
+        $_ENV['TIER_LIST_COVER_CUSTOM_BYTES'] = '0';
+    }
     $client = $_SERVER['HTTP_X_FIXTURE_CLIENT'] ?? '';
     if (preg_match('/^[1-8][0-9]$/D', $client)) {
         $_SERVER['REMOTE_ADDR'] = '192.0.2.' . $client;

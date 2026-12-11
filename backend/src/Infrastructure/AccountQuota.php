@@ -18,7 +18,7 @@ final class AccountQuota
         }
     }
 
-    public static function requireCapacity(PDO $connection, string $resource, string $userId): void
+    public static function requireCapacity(PDO $connection, string $resource, string $userId, bool $customCover = false): void
     {
         $limits = require dirname(__DIR__, 2) . '/config/resource_limits.php';
         [$sql, $label] = match ($resource) {
@@ -33,11 +33,35 @@ final class AccountQuota
         $limit = $limits[$resource];
         if ((int) $statement->fetchColumn() >= $limit) {
             if ($resource === 'covers') {
+                if ($customCover) {
+                    throw new ApiException(409, 'custom_cover_limit',
+                        'Tier List cover storage is full. Reset another custom cover to make room.');
+                }
                 throw new ApiException(409, 'cover_limit',
                     'Automatic cover storage is full. You can still save this board and download a PNG.');
             }
             throw new ApiException(409, 'resource_limit',
                 "This account has reached its limit of $limit $label. Remove an existing one to make room.");
+        }
+    }
+
+    public static function requireCustomCoverCapacity(
+        PDO $connection, string $userId, int $countDelta, int $bytesDelta,
+    ): void {
+        if ($countDelta <= 0 && $bytesDelta <= 0) return;
+
+        $limits = require dirname(__DIR__, 2) . '/config/resource_limits.php';
+        $statement = $connection->prepare(<<<'SQL'
+SELECT COUNT(*), COALESCE(SUM(c.png_bytes), 0)
+FROM tier_lists l JOIN tier_list_covers c ON c.list_id = l.id
+WHERE l.user_id = ? AND c.mode = 'custom'
+SQL);
+        $statement->execute([$userId]);
+        [$count, $storedBytes] = $statement->fetch(PDO::FETCH_NUM);
+        if (($countDelta > 0 && $count + $countDelta > $limits['custom_covers'])
+            || ($bytesDelta > 0 && $storedBytes + $bytesDelta > $limits['custom_cover_bytes'])) {
+            throw new ApiException(409, 'custom_cover_limit',
+                'Custom cover storage is full. Reset another custom cover to make room.');
         }
     }
 }

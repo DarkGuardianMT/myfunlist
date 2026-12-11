@@ -10,7 +10,8 @@ export class ApiError extends Error {
 
 export function rateLimitMessage(error, noun = 'requests') {
   const seconds = error.retryAfter
-  const wait = seconds >= 60 ? Math.ceil(seconds / 60) + ' min' : seconds + ' sec'
+  const wait = seconds >= 3600 ? Math.ceil(seconds / 3600) + ' hr'
+    : seconds >= 60 ? Math.ceil(seconds / 60) + ' min' : seconds + ' sec'
   const reason = error.code === 'provider_capacity' ? 'The provider is busy.' : 'Too many ' + noun + '.'
   return reason + (seconds > 0 ? ' Try again in ' + wait + '.' : ' Try again later.')
 }
@@ -126,8 +127,8 @@ export async function request(path, options = {}) {
         error?.fields ?? null,
       )
       const retryAfter = response.headers?.get?.('Retry-After')
-      if (typeof retryAfter === 'string' && /^[0-9]{1,4}$/.test(retryAfter)) {
-        apiError.retryAfter = Math.min(3600, Math.max(1, Number(retryAfter)))
+      if (typeof retryAfter === 'string' && /^[0-9]{1,5}$/.test(retryAfter)) {
+        apiError.retryAfter = Math.min(86400, Math.max(1, Number(retryAfter)))
       }
       if (response.status === 401 && handleUnauthorized && requestEpoch === authEpoch) {
         sessionExpired?.()

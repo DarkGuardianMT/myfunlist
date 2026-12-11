@@ -27,7 +27,12 @@ function fixture(context, { migrationChange = false } = {}) {
   git('config', 'user.name', 'Synthetic fixture')
   git('config', 'user.email', 'fixture@example.test')
   put('checkout/backend/code.php', '<?php // previous code')
-  put('checkout/backend/bin/verify-schema.php', '<?php exit(0);')
+  put('checkout/backend/bin/verify-schema.php', `<?php
+    if (in_array(getenv('FAIL_ACTIVATION'), ['cover-budget', 'cover-binlog'], true)) {
+        fwrite(STDERR, 'Candidate cover prerequisite failed.');
+        exit(1);
+    }
+  `)
   put('checkout/backend/database/migrations/001_fixture.php', '<?php return ["fixture"];')
   git('add', 'backend')
   git('commit', '-qm', 'previous')
@@ -202,6 +207,20 @@ test('obsolete staging candidates are rejected before writes to the live applica
   assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active')))
   f.verifyPrivateAndPublicFiles()
 })
+
+for (const prerequisite of ['cover-budget', 'cover-binlog']) {
+  test(`an incompatible ${prerequisite} prerequisite aborts before maintenance and cutover`, linuxOnly, context => {
+    const f = fixture(context)
+    const result = f.deploy(f.release, prerequisite)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /Candidate cover prerequisite failed/)
+    assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
+    assert.equal(f.read('web/index.html'), 'old application')
+    assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active')))
+    assert.ok(!existsSync(join(f.home, 'web/assets/main-87654321.js')))
+    f.verifyPrivateAndPublicFiles()
+  })
+}
 
 for (const component of ['frontend', 'backend']) {
   test(`a mismatched ${component} identity restores compatible application files under maintenance`, linuxOnly, context => {

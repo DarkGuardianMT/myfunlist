@@ -4,6 +4,7 @@ import { PALETTE, MAX_TIERS, lanes } from '../../prototypes/tier-lists/board.js'
 
 export const MAX_BOARD_ITEMS = 100
 export const TIER_LIST_TYPES = ['movie', 'tv', 'book', 'game']
+export const TIER_LIST_COVER = Object.freeze({ width: 960, height: 540, maxBytes: 1024 * 1024 })
 const MAX_ID = '18446744073709551615'
 const rankedKey = /^[a-z][a-z0-9_-]{0,39}$(?![\s\S])/
 
@@ -76,6 +77,8 @@ export function boardSummary(value) {
   try {
     if (value.coverId != null && !isTierListCoverId(value.coverId)) return null
     const cover = value.coverId === undefined ? {} : { coverId: value.coverId, coverSources: value.coverSources }
+    if (value.coverMode === 'automatic' || (value.coverMode === 'custom' && cover.coverId)) cover.coverMode = value.coverMode
+    if (value.customCoversEnabled === true) cover.customCoversEnabled = true
     return { id: value.id, revision: value.revision, ...boardSettings(value), createdAt: value.createdAt, updatedAt: value.updatedAt, ...cover }
   } catch { return null }
 }

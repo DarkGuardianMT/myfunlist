@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { isTierListCoverId } from '../domain/tierLists.js'
+import { isTierListCoverId, TIER_LIST_COVER } from '../domain/tierLists.js'
 import { isShareToken } from '../services/listSharing.js'
 import { ownerTierListCoverUrl } from '../services/tierListRepository.js'
 
@@ -72,7 +72,8 @@ watch(() => [frame.value, props.coverId, props.boardId, props.shareToken], ([ele
 <template>
   <div ref="frame" :class="{ 'tier-cover-frame': hasCover }" aria-hidden="true">
     <img v-if="image && hasCover" :key="image" class="tier-list-cover" :src="image"
-      width="960" height="540" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="failed = true" />
+      :width="TIER_LIST_COVER.width" :height="TIER_LIST_COVER.height" alt="" loading="lazy" decoding="async"
+      referrerpolicy="no-referrer" @error="failed = true" />
     <slot v-else-if="!hasCover" />
   </div>
 </template>

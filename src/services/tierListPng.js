@@ -1,5 +1,6 @@
 import { lanes, UNRANKED } from '../../prototypes/tier-lists/board.js'
 import { CUSTOM_MEDIA_SOURCE, CUSTOM_MEDIA_TYPES } from '../domain/tierListCustomMedia.js'
+import { TIER_LIST_COVER } from '../domain/tierLists.js'
 
 const WIDTH = 1280
 const MARGIN = 32
@@ -244,12 +245,10 @@ export async function downloadTierListPng(board, root, signal) {
 }
 
 const THUMBNAIL = {
-  width: 960, height: 540, margin: 24, rail: 164, gap: 7, maxLanes: 6, maxCards: 10,
+  margin: 24, rail: 164, gap: 7, maxLanes: 6, maxCards: 10,
   colors: { background: '#191d24', surface: '#272d37', artwork: '#353e4b', text: '#1e252e', muted: '#c4ccd8' },
   accents: { Lime: '#bed77a', Amber: '#e9b161', Coral: '#f19a91', Teal: '#81c9b9', Violet: '#b8aceb', Slate: '#a0b2bd' },
 }
-const MAX_THUMBNAIL_BYTES = 1024 * 1024
-
 function thumbnailArtwork(item) {
   if (item.source === 'tmdb') {
     return item.artworkImage?.replace(/^(https:\/\/image\.tmdb\.org\/t\/p\/)w[0-9]+\//, '$1w185/')
@@ -291,7 +290,8 @@ function simplifyArtwork(context, cards, width, height) {
 }
 
 export async function renderTierListCover(board, signal) {
-  const { width, height, margin, rail, gap, maxCards, colors, accents } = THUMBNAIL
+  const { width, height, maxBytes } = TIER_LIST_COVER
+  const { margin, rail, gap, maxCards, colors, accents } = THUMBNAIL
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -362,11 +362,11 @@ export async function renderTierListCover(board, signal) {
   const encode = () => new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
   let png = await encode()
   if (signal.aborted) return null
-  if (png?.size > MAX_THUMBNAIL_BYTES && artworkCards.length) {
+  if (png?.size > maxBytes && artworkCards.length) {
     simplifyArtwork(context, artworkCards, cardWidth, cardHeight)
     png = await encode()
     if (signal.aborted) return null
   }
-  if (!png || png.size > MAX_THUMBNAIL_BYTES) throw new Error('Could not encode a cover within the size limit.')
+  if (!png || png.size > maxBytes) throw new Error('Could not encode a cover within the size limit.')
   return png
 }

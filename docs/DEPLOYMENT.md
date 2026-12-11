@@ -35,6 +35,83 @@ Community discovery requires migration 010. The migration establishes a shared p
 
 Automatic Tier List covers require migration 011 before deploying with Tier Lists enabled. Include the InnoDB cover table in the private database backup. Ensure PHP zlib is available, the host accepts 1 MiB raw PNG request bodies, and the database packet limit leaves room for a 1 MiB BLOB plus statement overhead. Preserve the same-origin API headers and exclude cover responses from CDN caching. An enforced image CSP needs `blob:` for token-authenticated previews. [Cover limits and privacy](TIER_LISTS_DESIGN.md#automatic-covers)
 
+### Custom Tier List cover activation
+
+Keep the private `TIER_LIST_CUSTOM_COVERS_ENABLED` switch off until the owner separately approves custom uploads. The quota-aware release enforces the total PNG budget on automatic covers even with that switch off. The provisional pilot budgets are **64 MiB total PNG bytes** and **32 MiB custom PNG bytes within that total**. Account limits allow 50 Tier Lists and 50 active covers, of which up to 20 covers and 20 MiB may be custom. Each board has one cover of up to 1 MiB. Capacity is allocated first come, first served within those limits. Early users can consume the available shared space. Keep this pilot trade-off pending measured usage and owner approval. [Resource defaults](../backend/config/resource_limits.php)
+
+The private settings `TIER_LIST_COVER_TOTAL_BYTES` and `TIER_LIST_COVER_CUSTOM_BYTES` use the defaults when unset. Each explicit value must be `0` or 1–15 decimal digits with no leading zero, sign, surrounding whitespace or unit. Empty values are invalid. The effective custom budget must be at most the effective total. Zero blocks growth in the corresponding budget. Set both to zero to block all growth. The deployment gate uses the runtime parser and rejects invalid settings before switching releases.
+
+**Historical staging evidence, 3 December 2026.** The automatic-cover release verified CLI zlib, a database session packet ceiling of at least 2 MiB and a private filesystem check with a 512 MiB minimum. Migration 011 created an empty cover table. Staging accepted an exact 1 MiB synthetic PNG over authenticated HTTPS. A separate verified private archive was restored into a disposable MariaDB 11.8.9 instance. [Migration run](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47135303543) · [HTTPS acceptance](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47137057605) · [Restore record](PROJECT_HISTORY.md#ci-and-deployment-reliability-staging-release--3-december-2026)
+
+**Current measurements are outstanding.** Confirm the actual subscription and version, enforced database quota, billable allocation, private disk capacity, current aggregate cover usage, backup size and retention, restore headroom and effective worker settings. Record `@@session.max_allowed_packet` on the application connection, and effective web-worker `memory_limit`, `post_max_size`, zlib and proxy or web-server raw PUT body ceilings. Under separate approval, verify a synthetic 1 MiB PNG through the staging HTTPS path and measure overlapping worker load. Published v6 Web figures vary by plan and cannot establish this account's capacity. [Hostinger plan limits](https://www.hostinger.com/support/6976044-parameters-and-limits-of-hosting-plans-in-hostinger/)
+
+#### First deployment sequence
+
+1. Verify current host capacity and compatibility with separately authorized read-only access. Reserve space for migration 013 to rebuild the cover table, as well as for the retained backup and isolated restore. With the reviewed candidate, run `php backend/bin/verify-schema.php --cover-prerequisites <verified-identity-file> <private-environment-directory>` against the independently pinned target. This checks effective budgets and reads `@@log_bin`, `@@session.binlog_format` and `@@session.sql_log_bin` when the server exposes it. Verify the effective web-worker connection as well. Active `STATEMENT` logging is incompatible with the cover write transactions at `READ COMMITTED`. `ROW` and `MIXED` are compatible with that isolation level. If session control is unavailable, the gate assumes logging follows the global setting. Stop on incompatibility or an inconclusive check. Verify the runtime database account has permission to lock the singleton row. On MySQL, `SELECT ... FOR UPDATE` requires `SELECT` and an additional table privilege such as `UPDATE`. [MySQL binary-log formats](https://dev.mysql.com/doc/refman/8.0/en/binary-log-setting.html) · [MariaDB error 1665](https://mariadb.com/docs/server/reference/error-codes/mariadb-error-codes-1600-to-1699/e1665) · [MySQL locking-read privileges](https://dev.mysql.com/doc/refman/8.0/en/innodb-locking-reads.html)
+2. Obtain separate owner approval for the exact reviewed candidate, database maintenance, squash-merge and staging deployment. Confirm the access posture, recovery plan and maintenance window.
+3. Create and verify a fresh private backup with its target identity, archive integrity, dump completion and table coverage, including the cover table. [Backup procedure](#database-backup-and-rollback)
+4. Verify an isolated restore of that archive. Inspect the restored ledger, cover schema and aggregate cover count and raw PNG bytes by mode. Use the resulting size and timings to verify restore headroom.
+5. Enter the approved maintenance window. Save and gate normal access, drain older web requests and other writers, and reverify target identity, ledger through 012 and baseline cover counts and raw PNG bytes by mode on the drained target. If writers changed the data beyond the approved recovery coverage, stop and obtain a fresh verified backup and isolated restore before proceeding.
+6. Apply only the reviewed migration 013 with approved CLI credentials. Keep the write gate active. Use the partial migration procedure below if any step fails.
+7. Run `php backend/bin/verify-schema.php <verified-identity-file> <private-environment-directory>` with the reviewed candidate. Check the full migration ledger, the stored byte expression, its covering index and the InnoDB quota row. Verify preserved cover counts and both raw and indexed PNG byte totals with the aggregate query below.
+8. Restore the normal private staging access rules immediately before the authorized squash-merge so the deploy script captures the correct baseline. Keep registration restricted and limit traffic in this handoff. Squash-merge and deploy the reviewed candidate without intervening merges. The deployment script repeats the compatibility, config and schema checks before activation, then gates access and drains older workers again for the release switch. If the handoff is interrupted, stop and recheck usage and access before retrying. Older writers can bypass the global budget while they are still active.
+9. Verify both release identities, HTTPS health, readiness and aggregate usage on the quota-aware release. Confirm automatic covers still use the total budget. Exercise approved synthetic cover checks where authorized. Use disposable fixtures for failure paths.
+10. Keep custom uploads disabled until separately approved. Repeat the capacity and recovery checks as required by the activation decision.
+
+#### Partial migration 013 recovery
+
+Migration 013 has separate DDL and seed statements. Completed DDL may persist even when the migration ledger has no 013 entry. Keep the maintenance gate and writer drain active. Never rerun the whole migration blindly.
+
+1. Reconfirm the independently pinned target identity, approved migration credentials and the verified pre-migration archive and isolated restore record. Confirm the baseline counts and raw PNG byte totals from the drained target. Keep the evidence private.
+2. Inspect `schema_migrations` and the candidate status with `composer migrate:status`. Confirm the expected ledger through 012. If 013 is recorded while any of its requirements are incomplete, or if the ledger contains unexpected versions, stop for owner-approved recovery.
+3. Inspect `SHOW CREATE TABLE tier_list_covers` and the cover table's column and index metadata. Check whether `tier_list_cover_quota` exists and inspect its definition, InnoDB engine, primary key, singleton constraint and rows if present. A valid byte column is unsigned `INT`, stored generated from `OCTET_LENGTH(png)` (equivalent `LENGTH(png)` metadata on a BLOB), with the visible ordered BTREE index on `(mode, png_bytes)`. The quota table must contain exactly `id = 1`.
+4. Rehearse recovery on an isolated copy. Under the approved maintenance procedure, apply only the missing clauses or statements from the reviewed migration, in their original dependency order. For example, add just the index if the byte column already matches, or seed `id = 1` if the intact lock table is empty. Stop on a conflicting definition, unexpected row or data mismatch for a reviewed forward repair. Preserve all existing cover rows, PNG bytes and identifiers. Avoid dropping objects, overwriting data or restoring into the target as an automatic response.
+5. Reinspect the complete schema and quota row. Compare counts and both byte totals below with the pre-migration baseline by cover mode. With an absent 013 ledger entry, an owner-authorized operator may record the exact version `013_add_tier_list_cover_quota` only after independently confirming every migration step and preserved totals. Run full readiness and recheck the ledger and totals before resuming the deployment sequence. If any check fails, keep the gate active and escalate.
+
+```sql
+SELECT mode, COUNT(*) AS covers,
+       COALESCE(SUM(OCTET_LENGTH(png)), 0) AS raw_png_bytes,
+       COALESCE(SUM(png_bytes), 0) AS indexed_png_bytes
+FROM tier_list_covers GROUP BY mode;
+```
+
+#### Rollback
+
+Prefer recovery on a quota-aware build with uploads disabled. Older revision-matching readers cannot expose a custom row. An older automatic writer can fail on a board occupied by a custom cover. Existing application SQL can coexist with the additive schema, while an older deployment verifier will reject the newer migration ledger. Plan any older-code rollback under the maintenance procedure and preserve the cover table and ledger. Do not remove schema objects or restore the active database as part of an application rollback. [Backup and recovery procedure](#database-backup-and-rollback)
+
+#### Measurement and operating thresholds
+
+With separately approved access to the verified host or a current isolated restore, capture the timestamp and aggregate results only. Example queries after migration 013 are below. On migration 012 use `SUM(OCTET_LENGTH(png))` during an approved low-load period or on the restore. Compare SQL allocation with the provider's billable allocation and use the verified host quota for the decision.
+
+```sql
+SELECT COUNT(*) AS accounts FROM users;
+SELECT COUNT(*) AS accounts_with_covers
+FROM (SELECT DISTINCT l.user_id FROM tier_lists l JOIN tier_list_covers c ON c.list_id = l.id) owners;
+SELECT mode, COUNT(*) AS covers, COALESCE(SUM(png_bytes), 0) AS stored_bytes
+FROM tier_list_covers GROUP BY mode;
+SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) AS allocated_bytes
+FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE';
+```
+
+- Record the baseline before activation, then check daily during the pilot and after any material traffic or configuration change. Track account and cover counts, total and custom bytes and growth rate. Verify the registration posture and forecast the intended cohort using the account limits and observed growth.
+- Monitor the private PHP error log for `Tier List cover:` followed by `global_cover_capacity`, `cover_storage_failure`, `cover_quota_lock_timeout` or `cover_binlog_incompatible`. Each label can be logged once per minute per shared private session directory. Ensure all workers can write and lock files in that directory and the PHP error log has normal rotation. Logging is best effort, and the sampled events show occurrences rather than request counts. The messages contain only the fixed labels.
+- **45 MiB total** triggers a growth review. **54 MiB total** triggers priority review of forecast, backup size and restore headroom. Monitor the custom budget separately. At the applicable hard limit, new growth receives a capacity error. Stored covers, reset, deletion, and replacements that do not increase an exceeded budget remain available. Automatic previews fall back to the existing collage or placeholder. The editor suppresses repeated automatic attempts in the current view session for five minutes after a global capacity response.
+- Treat projected database allocation below **70% of the verified quota** and the projected restore input below **75% of the verified applicable import or restore limit** as conservative planning thresholds. Include existing allocation, non-cover growth, InnoDB overhead, retained archives, the next backup and peak restore workspace. Hex-encoded PNG values can use roughly twice their binary size before compression. Obtain a fresh verified backup and an isolated restore under the applicable limits before first activation.
+- Raise budgets only with owner approval, sustained measurements and a verified recovery path at the new projection. Lower budgets or pause custom uploads when growth threatens the measured margin, backups miss retention or recovery objectives, or storage errors persist. A lower budget preserves existing rows. Record the change and recalculate warning and priority levels for the new budget.
+
+#### Disable custom uploads and verify removal
+
+After separate authorization, set `TIER_LIST_CUSTOM_COVERS_ENABLED=false` and refresh the relevant workers. Leave Tier Lists enabled. Using approved synthetic fixtures, confirm the owner can still read a saved custom cover, that **Remove custom cover** offers reset, and that custom PUT returns 405. A second account, a guest, and valid Public and Unlisted share tokens must still have no access to the custom reference or bytes. With the uploader's daily quota exhausted, verify owner reset succeeds and removes the old reference. Check automatic regeneration or the safe fallback if the global budget is full. Verify no stale automatic upload can replace a newer saved custom cover.
+
+Android Motion Photos, large phone images, compression quality and slow mobile uploads remain deferred. Physical-device and screen-reader acceptance, the backup retention and privacy policy for uploaded images, and moderation for any future public custom covers also remain open.
+
+#### Operator-assisted removal
+
+1. Use a private case record with the owner's explicit authorization, the operator and reason, and the exact environment, account, board and active cover reference. Keep the image, original complaint material, tokens and account credentials out of operational logs.
+2. Verify the database identity and the exact board and custom reference from metadata only. Use a narrowly authorized transaction and the same lock order as cover uploads. Lock the owner row, then the owned board row, and match the cover row on board ID, the authorized cover reference and custom mode.
+3. If the reference has changed or any identity differs, roll back and revalidate the case. Delete only the matched custom row, advance the locked board revision, and preserve the board's editorial timestamp. Verify one row changed for each operation before committing. The next owner visit can generate its automatic cover.
+4. Confirm the specific removed reference is absent and record the time, operation result and any backup retention implications in the restricted case record. Handle retained private backups under the existing retention policy and revisit the removal record if a backup is restored.
+
 ## Layout and prerequisites
 
 - Serve the output of `npm run build` at the root of one HTTPS origin, planned as `https://myfunlist.app`. Route `/api/*` on that same origin to `backend/public/index.php`; the current API lives under `/api/v1/*`. No separate API host or CORS configuration is needed.
@@ -57,6 +134,8 @@ Set backend values through private server environment or an unreadable-from-web 
 | `APP_ENV` | `production` for real staging and production |
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | Correct environment-specific database; verify target before migrations |
 | `TMDB_API_TOKEN`, `RAWG_API_KEY` | Server-side discovery and Library resolution |
+| `TIER_LIST_CUSTOM_COVERS_ENABLED` | Default false. Enables owner custom uploads when backend Tier Lists are enabled. Owners can remove existing custom covers with uploads paused. |
+| `TIER_LIST_COVER_TOTAL_BYTES`, `TIER_LIST_COVER_CUSTOM_BYTES` | Pilot defaults are 67108864 and 33554432 bytes when unset. Explicit values must follow the [cover budget contract](#custom-tier-list-cover-activation). Verify storage and recovery headroom before changing them. |
 | `GOOGLE_BOOKS_API_KEY` | Optional server-side Library resolution key |
 | `RATE_LIMIT_SECRET` | Unique random backend-only value of at least 32 characters; keep stable across PHP workers and deployments |
 | `SESSION_SAVE_PATH` | Absolute path to a private, persistent, PHP-writable session directory outside the web root |

@@ -8,6 +8,10 @@ return [
     'memberships' => 20000,
     'boards' => 50,
     'covers' => 50,
+    'custom_covers' => 20,
+    'custom_cover_bytes' => 20 * 1024 * 1024,
+    'global_cover_bytes' => 64 * 1024 * 1024,
+    'global_custom_cover_bytes' => 32 * 1024 * 1024,
     'import' => ['batch_items' => 50, 'outbound_starts' => 4, 'processing_ms' => 8000],
     'rates' => [
         'library_add_user' => ['limit' => 60, 'window' => 60],

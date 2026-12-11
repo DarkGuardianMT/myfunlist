@@ -9,11 +9,15 @@ use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\AccountQuota;
 use MyFunList\Infrastructure\Database;
+use MyFunList\Infrastructure\DatabaseUnavailable;
 use MyFunList\Infrastructure\MediaRepository;
+use MyFunList\Infrastructure\TierListCoverDiagnostics;
+use MyFunList\Infrastructure\TierListCoverQuota;
 use MyFunList\Infrastructure\TierListCoverRepository;
 use MyFunList\Infrastructure\TierListRepository;
 use MyFunList\RateLimit\RateLimiter;
 use PDO;
+use PDOException;
 use RuntimeException;
 use Throwable;
 
@@ -22,8 +26,11 @@ final class TierListService
     private ?PDO $connection = null;
     private ?TierListRepository $boards = null;
 
-    public function __construct(private readonly Database $database, private readonly ?RateLimiter $limiter = null)
-    {
+    public function __construct(
+        private readonly Database $database,
+        private readonly ?RateLimiter $limiter = null,
+        private readonly bool $customCoversEnabled = false,
+    ) {
     }
 
     public function all(AuthenticatedUser $user, array $query): array
@@ -68,9 +75,7 @@ final class TierListService
             $board = $this->owned($user, $id, true);
             $draft = TierListDraft::save($readBody());
             self::requireRevision($board, $draft['revision']);
-            if ($board['revision'] === TierListDraft::MAX_REVISION) {
-                throw new ApiException(409, 'revision_exhausted', 'This board has reached its revision limit.');
-            }
+            self::requireNextRevision($board);
 
             $lanes = $this->boards()->lanes($id);
             $this->retainRemovedTierItems($draft, $lanes);
@@ -95,16 +100,21 @@ final class TierListService
 
     public function saveCover(AuthenticatedUser $user, string $id, int $revision, string $png): array
     {
-        return $this->transaction(function () use ($user, $id, $revision, $png): array {
-            $covers = new TierListCoverRepository($this->connection());
-            AccountQuota::lockOwner($this->connection(), $user->id);
-            $board = $this->owned($user, $id, true);
+        return $this->coverTransaction(function (PDO $connection) use ($user, $id, $revision, $png): array {
+            $boards = new TierListRepository($connection);
+            $covers = new TierListCoverRepository($connection);
+            AccountQuota::lockOwner($connection, $user->id);
+            $board = $this->owned($user, $id, true, $boards);
             self::requireRevision($board, $revision);
+            if ($board['coverMode'] === 'custom') {
+                throw new ApiException(409, 'revision_conflict', 'This board already has a custom cover.');
+            }
             if ($board['coverId'] !== null) {
                 return ['coverId' => $board['coverId']];
             }
-            AccountQuota::requireCapacity($this->connection(), 'covers', $user->id);
-            $lanes = $this->boards()->lanes($id);
+            $existing = $covers->storedSize($id);
+            if ($existing === null) AccountQuota::requireCapacity($connection, 'covers', $user->id);
+            $lanes = $boards->lanes($id);
             $sources = [];
             foreach ($lanes as $lane) {
                 foreach ($lane['items'] as $item) {
@@ -113,7 +123,49 @@ final class TierListService
                     }
                 }
             }
-            return ['coverId' => $covers->insert($id, $revision, self::coverHash($lanes), array_keys($sources), $png)];
+            TierListCoverQuota::requireCapacity($connection, strlen($png) - ($existing['bytes'] ?? 0), 0);
+            return ['coverId' => $covers->store($id, 'automatic', $revision, self::coverHash($lanes),
+                array_keys($sources), $png, $existing !== null)];
+        });
+    }
+
+    public function updateCustomCover(AuthenticatedUser $user, string $id, int $revision, ?string $png): array
+    {
+        if ($png !== null) {
+            return $this->coverTransaction(function (PDO $connection) use ($user, $id, $revision, $png): array {
+                $boards = new TierListRepository($connection);
+                $covers = new TierListCoverRepository($connection);
+                AccountQuota::lockOwner($connection, $user->id);
+                $board = $this->owned($user, $id, true, $boards);
+                self::requireRevision($board, $revision);
+                self::requireNextRevision($board);
+                $existing = $covers->storedSize($id);
+                if ($existing === null) AccountQuota::requireCapacity($connection, 'covers', $user->id, customCover: true);
+                $replacingCustom = ($existing['mode'] ?? null) === 'custom';
+                $bytes = strlen($png);
+                $customDelta = $bytes - ($replacingCustom ? $existing['bytes'] : 0);
+                AccountQuota::requireCustomCoverCapacity($connection, $user->id, (int) !$replacingCustom, $customDelta);
+                TierListCoverQuota::requireCapacity($connection, $bytes - ($existing['bytes'] ?? 0), $customDelta);
+                // De lagere revisie houdt de privécover weg uit lezers van vóór deze functie.
+                $coverId = $covers->store($id, 'custom', $revision, hash('sha256', $png, true), [], $png, $existing !== null);
+                $boards->advanceCoverRevision($user->id, $id);
+                return ['revision' => $revision + 1, 'coverMode' => 'custom', 'coverId' => $coverId];
+            });
+        }
+
+        return $this->transaction(function () use ($user, $id, $revision): array {
+            $board = $this->owned($user, $id, true);
+            self::requireRevision($board, $revision);
+            if ($board['coverMode'] !== 'custom') {
+                return ['revision' => $revision, 'coverMode' => 'automatic', 'coverId' => $board['coverId']];
+            }
+            (new TierListCoverRepository($this->connection()))->removeCustom($id);
+            // Ook bij een uitgeputte revisie blijft verwijderen mogelijk; het bord kan dan niet meer wijzigen.
+            if ($revision < TierListDraft::MAX_REVISION) {
+                $this->boards()->advanceCoverRevision($user->id, $id);
+                $revision++;
+            }
+            return ['revision' => $revision, 'coverMode' => 'automatic', 'coverId' => null];
         });
     }
 
@@ -168,6 +220,13 @@ final class TierListService
         }
     }
 
+    private static function requireNextRevision(array $board): void
+    {
+        if ($board['revision'] === TierListDraft::MAX_REVISION) {
+            throw new ApiException(409, 'revision_exhausted', 'This board has reached its revision limit.');
+        }
+    }
+
     private static function coverHash(array $lanes): string
     {
         return hash('sha256', json_encode($lanes, JSON_THROW_ON_ERROR), true);
@@ -181,18 +240,39 @@ final class TierListService
         }
         $unranked = $lanes[TierListDraft::UNRANKED]['items'];
         unset($lanes[TierListDraft::UNRANKED]);
-        return $board + ['tiers' => array_values($lanes), 'unranked' => $unranked];
+        return $board + ['tiers' => array_values($lanes), 'unranked' => $unranked]
+            + ($this->customCoversEnabled ? ['customCoversEnabled' => true] : []);
     }
 
-    private function owned(AuthenticatedUser $user, string $id, bool $write = false): array
+    private function owned(AuthenticatedUser $user, string $id, bool $write = false, ?TierListRepository $boards = null): array
     {
-        return $this->boards()->findForUser($user->id, $id, $write)
+        return ($boards ?? $this->boards())->findForUser($user->id, $id, $write)
             ?? throw new ApiException(404, 'tier_list_not_found', 'Tier list not found.');
     }
 
     private function transaction(Closure $operation): mixed
     {
-        $connection = $this->connection();
+        return self::inTransaction($this->connection(), $operation);
+    }
+
+    private function coverTransaction(Closure $operation): array
+    {
+        try {
+            // Gebruik een eigen verbinding zodat time-outs en isolatie niet op andere bewerkingen doorwerken.
+            $connection = $this->database->connect(2);
+            $connection->exec('SET SESSION innodb_lock_wait_timeout = 2, lock_wait_timeout = 2');
+            $connection->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            return self::inTransaction($connection, fn () => $operation($connection));
+        } catch (PDOException|DatabaseUnavailable $error) {
+            $event = $error instanceof PDOException && (int) ($error->errorInfo[1] ?? 0) === 1665
+                ? TierListCoverDiagnostics::BINLOG
+                : TierListCoverDiagnostics::STORAGE;
+            throw TierListCoverQuota::unavailable($event);
+        }
+    }
+
+    private static function inTransaction(PDO $connection, Closure $operation): mixed
+    {
         $connection->beginTransaction();
         try {
             $result = $operation();

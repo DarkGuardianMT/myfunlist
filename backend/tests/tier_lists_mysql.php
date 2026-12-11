@@ -102,6 +102,26 @@ if (($argv[1] ?? null) === '--race-cover') {
     exit;
 }
 
+if (($argv[1] ?? null) === '--race-custom-cover') {
+    [$script, $mode, $userId, $id, $barrier, $side, $left, $right] = $argv;
+    awaitRelease($barrier, $side);
+    [$action, $revision, $targetId, $targetOwner] = array_pad(explode(':', $side === 'Left' ? $left : $right), 4, $userId);
+    $user = new AuthenticatedUser($targetOwner);
+    try {
+        match ($action) {
+            'auto' => $service->saveCover($user, $targetId, (int) $revision, coverPng()),
+            'upload' => $service->updateCustomCover($user, $targetId, (int) $revision, coverPng()),
+            'reset' => $service->updateCustomCover($user, $targetId, (int) $revision, null),
+            'save' => $service->save($user, $targetId, static fn (): array => draft((int) $revision, title: 'Raced Save')),
+            'delete' => $service->delete($user, $targetId, static fn (): array => ['revision' => (int) $revision]),
+        };
+        echo $action;
+    } catch (ApiException $error) {
+        echo $error->errorCode;
+    }
+    exit;
+}
+
 $checks = 0;
 function verify(bool $condition, string $message): void
 {
@@ -118,6 +138,18 @@ function rejected(callable $write, string $message): void
         return;
     }
     throw new RuntimeException($message);
+}
+
+function expectCoverError(string $code, callable $operation): void
+{
+    try {
+        $operation();
+    } catch (ApiException $error) {
+        verify($error->errorCode === $code && $error->status === ($code === 'cover_storage_unavailable' ? 503 : 409),
+            'Cover write must report the expected controlled quota or storage error.');
+        return;
+    }
+    throw new RuntimeException("Cover write unexpectedly succeeded instead of $code.");
 }
 
 function race(string $action, string $user, string $board, string $barrier, array $extra = []): array
@@ -169,6 +201,7 @@ $processes = [];
 $barrier = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'mfl-tier-list-race-' . $suffix;
 $prepareBarrier = $barrier . '-prepare';
 $coverBarrier = $barrier . '-cover';
+$customBarriers = [];
 $raceSourceId = 'Preparation-' . $suffix;
 $badSourceId = 'Invalid-' . $suffix;
 $editionId = 'OL' . random_int(100000000, 999999999) . 'M';
@@ -244,8 +277,8 @@ try {
     $raceId = $service->create($owner, ['title' => 'Race'], null)['board']['id'];
     $outcomes = race('--race-save', $owner->id, $raceId, $barrier);
     sort($outcomes);
-    $winner = $service->get($owner, $raceId);
-    verify($outcomes === ['revision_conflict', 'saved:' . $winner['title']] && $winner['revision'] === 2,
+    $saveRaceWinner = $service->get($owner, $raceId);
+    verify($outcomes === ['revision_conflict', 'saved:' . $saveRaceWinner['title']] && $saveRaceWinner['revision'] === 2,
         'Exactly one concurrent save may write the aggregate at the same revision.');
     $coverRaceId = $service->create($owner, ['title' => 'Cover race'], null)['board']['id'];
     [$saveResult, $uploadResult] = race('--race-cover', $owner->id, $coverRaceId, $coverBarrier);
@@ -254,6 +287,171 @@ try {
         && $current['revision'] === 2 && $current['coverId'] === null,
         'An overlapping upload of the older ranking must not survive the newer save.');
     $baseChecks = $checks;
+
+    $runCoverRace = static function (string $left, string $right) use ($owner, $barrier, &$customBarriers): array {
+        $raceBarrier = $barrier . '-custom-cover-' . count($customBarriers);
+        $customBarriers[] = $raceBarrier;
+        $outcomes = race('--race-custom-cover', $owner->id, '0', $raceBarrier, [$left, $right]);
+        sort($outcomes);
+        return $outcomes;
+    };
+    $coverBoard = $service->create($owner, ['title' => 'Private cover races'], null)['board']['id'];
+    $first = $runCoverRace("upload:1:$coverBoard", "upload:1:$coverBoard");
+    $current = $service->get($owner, $coverBoard);
+    verify($first === ['revision_conflict', 'upload'] && $current['revision'] === 2 && $current['coverMode'] === 'custom',
+        'Concurrent custom uploads from one revision must commit one cover.');
+    $save = $service->save($owner, $coverBoard, static function () use ($identities): array {
+        $change = draft(2, title: 'Retitled');
+        $change['description'] = 'Edited description';
+        $change['tiers'][0]->items = [(object) $identities[0]];
+        return $change;
+    });
+    verify($save['revision'] === 3 && $save['coverId'] === $current['coverId'] && $save['coverMode'] === 'custom',
+        'Ranking, tier and details changes must keep the custom cover.');
+    $legacy = $connection->prepare('SELECT c.cover_id FROM tier_list_covers c JOIN tier_lists l
+        ON l.id = c.list_id AND l.revision = c.revision WHERE l.id = ?');
+    $legacy->execute([$coverBoard]);
+    verify($legacy->fetchColumn() === false, 'Older revision-matching readers must never expose the custom reference.');
+    $resetRace = $runCoverRace("upload:3:$coverBoard", "reset:3:$coverBoard");
+    $current = $service->get($owner, $coverBoard);
+    verify(in_array($resetRace, [['reset', 'revision_conflict'], ['revision_conflict', 'upload']], true)
+        && $current['revision'] === 4 && $current['coverMode'] === (in_array('reset', $resetRace, true) ? 'automatic' : 'custom'),
+        'A reset racing an upload must have one revision winner and the matching mode.');
+    $autoRace = $runCoverRace("auto:4:$coverBoard", "upload:4:$coverBoard");
+    $current = $service->get($owner, $coverBoard);
+    verify(in_array($autoRace, [['auto', 'upload'], ['revision_conflict', 'upload']], true)
+        && $current['revision'] === 5 && $current['coverMode'] === 'custom', 'Automatic work must yield to the custom cover.');
+    $boardSaveRace = $runCoverRace("save:5:$coverBoard", "upload:5:$coverBoard");
+    $current = $service->get($owner, $coverBoard);
+    verify(in_array($boardSaveRace, [['revision_conflict', 'save'], ['revision_conflict', 'upload']], true)
+        && $current['revision'] === 6 && $current['coverMode'] === 'custom'
+        && ($current['title'] === 'Raced Save') === in_array('save', $boardSaveRace, true),
+        'Board Save and custom replacement must respect the same revision.');
+    $deleteRace = $runCoverRace("delete:6:$coverBoard", "upload:6:$coverBoard");
+    if ($deleteRace === ['revision_conflict', 'upload']) {
+        $service->delete($owner, $coverBoard, static fn (): array => ['revision' => 7]);
+    } else {
+        verify($deleteRace === ['delete', 'tier_list_not_found'], 'An upload after board deletion must return missing.');
+    }
+    $gone = $connection->prepare('SELECT COUNT(*) FROM tier_list_covers WHERE list_id = ?');
+    $gone->execute([$coverBoard]);
+    verify((int) $gone->fetchColumn() === 0, 'Deletion must cascade the custom PNG in either ordering.');
+
+    $limits = require dirname(__DIR__) . '/config/resource_limits.php';
+    $maximumPng = maximumSizeCoverPng();
+    $quotaBoards = [];
+    for ($index = 0; $index <= $limits['custom_covers']; $index++) {
+        $quotaBoards[] = $service->create($owner, ['title' => "Cover quota board $index"], null)['board']['id'];
+    }
+    foreach (array_slice($quotaBoards, 0, $limits['custom_covers'] - 1) as $quotaBoard) {
+        $service->updateCustomCover($owner, $quotaBoard, 1, $maximumPng);
+    }
+    [$left, $right] = array_slice($quotaBoards, -2);
+    $quotaRace = $runCoverRace("upload:1:$left", "upload:1:$right");
+    verify($quotaRace === ['custom_cover_limit', 'upload'], 'Two boards must serialize admission to the last custom slot.');
+    $total = $connection->prepare("SELECT COUNT(*), SUM(OCTET_LENGTH(c.png)) FROM tier_list_covers c
+        JOIN tier_lists l ON l.id = c.list_id WHERE l.user_id = ? AND c.mode = 'custom'");
+    $total->execute([$owner->id]);
+    verify(array_map('intval', $total->fetch(PDO::FETCH_NUM)) ===
+        [$limits['custom_covers'], $limits['custom_cover_bytes'] - strlen($maximumPng) + strlen(coverPng())],
+        'The quota race must store only one additional PNG.');
+    $last = $service->get($owner, $left)['coverMode'] === 'custom' ? $left : $right;
+    $otherBoard = $last === $left ? $right : $left;
+    $result = $service->updateCustomCover($owner, $last, 2, $maximumPng);
+    $total->execute([$owner->id]);
+    verify($result['revision'] === 3 && array_map('intval', $total->fetch(PDO::FETCH_NUM)) ===
+        [$limits['custom_covers'], $limits['custom_cover_bytes']], 'Replacement may reach both exact quotas without consuming a second slot.');
+    $seed = $connection->prepare("INSERT INTO tier_list_covers (list_id, cover_id, mode, revision, content_hash, sources, png)
+        VALUES (?, ?, 'custom', 1, ?, '', ?)");
+    $seed->execute([$otherBoard, bin2hex(random_bytes(16)), hash('sha256', $maximumPng, true), $maximumPng]);
+    verify($service->updateCustomCover($owner, $otherBoard, 1, null)['coverMode'] === 'automatic'
+        && $service->updateCustomCover($owner, $last, 3, null)['coverId'] === null,
+        'Reset must remain available at and above both storage limits.');
+    $customCoverChecks = $checks - $baseChecks;
+
+    $globalBefore = $checks;
+    $baseline = $connection->query("SELECT COALESCE(SUM(png_bytes), 0),
+        COALESCE(SUM(CASE WHEN mode = 'custom' THEN png_bytes ELSE 0 END), 0) FROM tier_list_covers")->fetch(PDO::FETCH_NUM);
+    $small = coverPng();
+    $size = strlen($small);
+    $setGlobal = static function (int $total, int $custom) use ($baseline): void {
+        putenv('TIER_LIST_COVER_TOTAL_BYTES=' . ($baseline[0] + $total));
+        putenv('TIER_LIST_COVER_CUSTOM_BYTES=' . ($baseline[1] + $custom));
+    };
+    $left = $service->create($owner, ['title' => 'Global cover left'], null)['board']['id'];
+    $right = $service->create($other, ['title' => 'Global cover right'], null)['board']['id'];
+    $spare = $service->create($other, ['title' => 'Global cover spare'], null)['board']['id'];
+    $setGlobal($size, $size);
+    try {
+        $raceResult = $runCoverRace("auto:1:$left", "auto:1:$right:{$other->id}");
+        verify($raceResult === ['auto', 'global_cover_capacity'], 'Only one of two accounts may use the last total bytes.');
+        $winnerIsLeft = $service->get($owner, $left)['coverId'] !== null;
+        [$winner, $winnerBoard, $loser, $loserBoard] = $winnerIsLeft ? [$owner, $left, $other, $right] : [$other, $right, $owner, $left];
+        $original = $service->get($winner, $winnerBoard)['coverId'];
+        verify($service->saveCover($winner, $winnerBoard, 1, $small)['coverId'] === $original,
+            'An automatic retry must reuse the current cover at the exact global ceiling.');
+        $converted = $service->updateCustomCover($winner, $winnerBoard, 1, $small);
+        verify($converted['coverId'] !== $original && $converted['revision'] === 2,
+            'Automatic to custom conversion at the total cap must count only the net change and exact custom bytes.');
+
+        $setGlobal(2 * $size, $size);
+        expectCoverError('global_cover_capacity', fn () => $service->updateCustomCover($loser, $loserBoard, 1, $small));
+        $service->saveCover($loser, $loserBoard, 1, $small);
+        expectCoverError('global_cover_capacity', fn () => $service->saveCover($other, $spare, 1, $small));
+        $setGlobal(0, 0);
+        expectCoverError('global_cover_capacity', fn () => $service->updateCustomCover($winner, $winnerBoard, 2, $maximumPng));
+        verify($service->get($winner, $winnerBoard)['coverId'] === $converted['coverId'],
+            'Rejecting growth above a reduced budget must keep the previous reference.');
+        $sameSize = $service->updateCustomCover($winner, $winnerBoard, 2, $small);
+        verify($sameSize['revision'] === 3 && $sameSize['coverId'] !== $converted['coverId'],
+            'Equal-byte replacements must work while both budgets are exceeded.');
+
+        $setGlobal(2 * $size, $size);
+        $release = $runCoverRace("reset:3:$winnerBoard:{$winner->id}", "upload:1:$loserBoard:{$loser->id}");
+        verify(in_array($release, [['global_cover_capacity', 'reset'], ['reset', 'upload']], true)
+            && $service->get($winner, $winnerBoard)['coverId'] === null,
+            'A reset racing another account replacement must always free its own bytes safely.');
+        if (in_array('global_cover_capacity', $release, true)) {
+            $service->updateCustomCover($loser, $loserBoard, 1, $small);
+        }
+        verify($service->get($loser, $loserBoard)['coverMode'] === 'custom',
+            'A committed reset must free custom headroom for another board on retry.');
+
+        $locker = $database->connect();
+        $locker->beginTransaction();
+        try {
+            $locker->query('SELECT id FROM tier_list_cover_quota WHERE id = 1 FOR UPDATE')->fetchColumn();
+            expectCoverError('cover_storage_unavailable', fn () => $service->saveCover($other, $spare, 1, $small));
+            verify($service->get($other, $spare)['coverId'] === null, 'A lock timeout must leave the board unmodified.');
+        } finally {
+            $locker->rollBack();
+        }
+        $connection->exec('DELETE FROM tier_list_cover_quota WHERE id = 1');
+        try {
+            expectCoverError('cover_storage_unavailable', fn () => $service->saveCover($other, $spare, 1, $small));
+            $service->delete($loser, $loserBoard, static fn (): array => ['revision' => 2]);
+            verify($service->get($other, $spare)['coverId'] === null, 'Deletion must remain available when growth fails closed.');
+        } finally {
+            $connection->exec('INSERT INTO tier_list_cover_quota (id) VALUES (1)');
+        }
+        $after = $service->saveCover($other, $spare, 1, $small);
+        verify($after['coverId'] !== null && (int) $connection->query('SELECT SUM(png_bytes) FROM tier_list_covers')->fetchColumn()
+            === (int) $baseline[0] + $size, 'A recovered quota lock must see exact cascade and replacement bytes.');
+        $customLeft = $service->create($owner, ['title' => 'Global custom left'], null)['board']['id'];
+        $customRight = $service->create($other, ['title' => 'Global custom right'], null)['board']['id'];
+        $setGlobal(3 * $size, $size);
+        $customRace = $runCoverRace("upload:1:$customLeft", "upload:1:$customRight:{$other->id}");
+        verify($customRace === ['global_cover_capacity', 'upload'],
+            'Only one account may use the last global custom bytes even with total capacity available.');
+        putenv('TIER_LIST_COVER_TOTAL_BYTES=invalid');
+        expectCoverError('cover_storage_unavailable', fn () =>
+            $service->updateCustomCover($other, $spare, 1, $small));
+    } finally {
+        putenv('TIER_LIST_COVER_TOTAL_BYTES');
+        putenv('TIER_LIST_COVER_CUSTOM_BYTES');
+    }
+    $globalCoverChecks = $checks - $globalBefore;
+    $preparationBefore = $checks;
 
     $entry->execute([$other->id, $mediaIds[0]]);
     $entryId = $connection->lastInsertId();
@@ -329,11 +527,11 @@ try {
         'A freshly trusted exact Edition must persist and expose only independent catalogue detail.');
     $budget->now = 1110;
     verify($preparation->prepare($owner, $raceId, static fn (): array => $identity) === $card
-        && $service->get($owner, $raceId) === $winner, 'Persisted Edition reuse must leave the board unchanged.');
+        && $service->get($owner, $raceId) === $saveRaceWinner, 'Persisted Edition reuse must leave the board unchanged.');
     foreach ($personal as $table => $expectedRows) {
         verify($connection->query("SELECT * FROM $table")->fetchAll() === $expectedRows, 'Preparation changed personal records.');
     }
-    $preparationChecks = $checks - $baseChecks;
+    $preparationChecks = $checks - $preparationBefore;
     $beforeCustom = $checks;
     $customBoard = $service->create($owner, ['title' => 'Custom placement fixture'], null)['board']['id'];
     $privateTables = ['media', 'user_media', 'list_items'];
@@ -398,7 +596,7 @@ try {
         fclose($pipes[2]);
         proc_close($proc);
     }
-    foreach ([$barrier, $prepareBarrier, $coverBarrier] as $root) {
+    foreach ([$barrier, $prepareBarrier, $coverBarrier, ...$customBarriers] as $root) {
         foreach ([$root, $root . '-Left', $root . '-Right'] as $path) {
             if (is_file($path)) unlink($path);
         }
@@ -412,5 +610,7 @@ try {
 }
 
 echo "Tier Lists database checks passed ({$baseChecks} assertions; {$target}; isolated test database).\n";
+echo "Tier Lists custom cover database checks passed ({$customCoverChecks} assertions; {$target}; isolated test database).\n";
+echo "Tier Lists global cover database checks passed ({$globalCoverChecks} assertions; {$target}; isolated test database).\n";
 echo "Tier Lists preparation database checks passed ({$preparationChecks} assertions; {$target}; isolated test database).\n";
 echo 'Tier Lists custom media database checks passed (', $checks - $beforeCustom, " assertions; {$target}; isolated test database).\n";

@@ -171,7 +171,9 @@ $router->add('GET', '/api/v1/profile/preview', $middleware->requireUser([$public
 $router->add('GET', '/api/v1/public-profiles/{username}', $limits->ip('public_profile_ip', [$publicProfiles, 'show']),
     ['username' => static fn (string $segment): bool => $segment !== '']);
 if ($tierListsEnabled) {
-    $boards = new TierListService($database, $limiter);
+    $customCoversEnabled = ($_ENV['TIER_LIST_CUSTOM_COVERS_ENABLED'] ?? $_SERVER['TIER_LIST_CUSTOM_COVERS_ENABLED']
+        ?? getenv('TIER_LIST_CUSTOM_COVERS_ENABLED')) === 'true';
+    $boards = new TierListService($database, $limiter, $customCoversEnabled);
     $tierLists = new TierListController($boards, new TierListMediaPreparation($database, $providers, $openLibraryAccess));
     $covers = new TierListCoverController($database, $boards);
     $details = $tierListsPath . '/{id}';
@@ -184,6 +186,16 @@ if ($tierListsEnabled) {
     $coverId = ['coverId' => TierListCoverController::validId(...)];
     $router->add('PUT', $details . '/cover', $middleware->requireUser(
         $middleware->csrf($middleware->releaseSession($limits->user('tier_list_cover_user', [$covers, 'upload']))),
+    ), $id);
+    if ($customCoversEnabled) {
+        $router->add('PUT', $details . '/custom-cover', $middleware->requireUser(
+            $middleware->csrf($middleware->releaseSession($limits->userAdmission(
+                ['tier_cover_custom_minute', 'tier_cover_custom_day'], [$covers, 'uploadCustom'],
+            ))),
+        ), $id);
+    }
+    $router->add('DELETE', $details . '/custom-cover', $middleware->requireUser(
+        $middleware->csrf($middleware->releaseSession($limits->user('tier_cover_reset_minute', [$covers, 'resetCustom']))),
     ), $id);
     $router->add('GET', $details . '/cover/{coverId}', $middleware->requireUser(
         $limits->ip('tier_list_cover_download_ip', [$covers, 'owned']),

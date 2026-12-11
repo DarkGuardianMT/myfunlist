@@ -1,5 +1,5 @@
 <script setup>
-import { resourceErrorMessage } from '../services/apiClient.js'
+import { getAuthEpoch, resourceErrorMessage } from '../services/apiClient.js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { lanes, moveMedia, removeMedia, UNRANKED } from '../../prototypes/tier-lists/board.js'
@@ -16,6 +16,7 @@ import ListsHubHeader from '../components/ListsHubHeader.vue'
 import TierListCustomMediaForm from '../components/TierListCustomMediaForm.vue'
 import TierListPicker from '../components/TierListPicker.vue'
 import TierListCover from '../components/TierListCover.vue'
+import TierListCoverEditor from '../components/TierListCoverEditor.vue'
 import RawgAttribution from '../components/RawgAttribution.vue'
 import TmdbAttribution from '../components/TmdbAttribution.vue'
 import { useAuth } from '../composables/useAuth.js'
@@ -58,11 +59,14 @@ const pngError = ref('')
 const coverError = ref('')
 const coverMessage = ref('')
 const coverRetry = ref(0)
+const customCoverStatus = ref('')
 const root = ref(null)
 let departure
 let trigger
 let interval
 let pngRequest
+let autoCoverBlockedUntil = 0
+const autoCoverCapacityMessage = 'Tier List cover storage is full. This board can still use its preview and PNG download.'
 const now = ref(Date.now())
 const waitSeconds = computed(() => Math.max(0, Math.ceil((mutationCooldownUntil.value - now.value) / 1000)))
 const busy = computed(() => saving.value || deleting.value)
@@ -78,6 +82,11 @@ watch([account, () => route.name, () => route.params.id, () => saved.value?.revi
   coverError.value = ''
   coverMessage.value = ''
   if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing) return
+  if (Date.now() < autoCoverBlockedUntil) {
+    coverError.value = 'capacity'
+    coverMessage.value = autoCoverCapacityMessage
+    return
+  }
   const snapshot = saved.value
   const request = new AbortController()
   cleanup(() => request.abort())
@@ -87,9 +96,17 @@ watch([account, () => route.name, () => route.params.id, () => saved.value?.revi
   async function generate() {
     try {
       const png = await renderTierListCover(snapshot, request.signal)
-      if (png && isCurrent()) await tierListApi.saveCover(id, revision, png, isCurrent)
+      if (!png || !isCurrent()) return
+      const generated = await tierListApi.saveCover(id, revision, png, isCurrent)
+      if (isCurrent()) applyCover({ coverId: generated, coverMode: 'automatic' })
     } catch (error) {
       if (isCurrent()) {
+        if (error.code === 'global_cover_capacity') {
+          autoCoverBlockedUntil = Date.now() + 5 * 60 * 1000
+          coverError.value = 'capacity'
+          coverMessage.value = autoCoverCapacityMessage
+          return
+        }
         coverError.value = error.code === 'revision_conflict' ? 'conflict'
           : error.code === 'cover_limit' ? 'capacity' : 'failed'
         coverMessage.value = resourceErrorMessage(error, 'The tier list cover could not be updated.')
@@ -111,6 +128,7 @@ watch([() => route.fullPath, account], () => {
   detailsOpen.value = false
   activeItem.value = null
   announcement.value = ''
+  customCoverStatus.value = ''
   stopDrag()
   if (departure) confirmDeparture(false)
   else overlay.value = ''
@@ -175,6 +193,25 @@ async function exportBoard() {
 function openOverlay(name, opener) {
   trigger = opener
   overlay.value = name
+}
+function applyCover(cover) {
+  saved.value = { ...saved.value, ...cover }
+  Object.assign(draft.value, cover)
+}
+
+async function updateCustomCover(png, signal) {
+  if (!saved.value || !account.value || overlay.value !== 'cover') return
+  const { id, revision } = saved.value
+  const owner = account.value
+  const authEpoch = getAuthEpoch()
+  const isCurrent = () => !signal.aborted && getAuthEpoch() === authEpoch && owner === account.value
+    && overlay.value === 'cover' && route.params.id === id && saved.value?.revision === revision
+  const cover = await tierListApi.updateCustomCover(id, revision, owner, png, isCurrent, signal)
+  if (!isCurrent()) return
+  if (png === null) autoCoverBlockedUntil = 0
+  applyCover(cover)
+  customCoverStatus.value = png === null ? 'Cover reset to automatic.' : 'Custom cover saved.'
+  closeOverlay()
 }
 function closeOverlay(focus = trigger) {
   overlay.value = ''
@@ -352,10 +389,16 @@ function drop(event) {
     <template v-else-if="route.name === 'tier-lists-board' && draft">
       <div class="tier-board-navigation">
         <RouterLink class="tier-back" :to="overview">← Back to Tier Lists</RouterLink>
-        <button class="tl-button" type="button" :disabled="exportingPng" :aria-busy="exportingPng" @click="exportBoard">
-          {{ exportingPng ? 'Preparing PNG…' : 'Download PNG' }}
-        </button>
+        <div class="tier-actions">
+          <button v-if="saved?.customCoversEnabled || saved?.coverMode === 'custom'" class="tl-button" type="button" aria-haspopup="dialog"
+            :disabled="editingLocked || conflictFound || !!pendingSave"
+            @click="openOverlay('cover', $event.currentTarget)">{{ saved.customCoversEnabled ? 'Edit cover' : 'Remove custom cover' }}</button>
+          <button class="tl-button" type="button" :disabled="exportingPng" :aria-busy="exportingPng" @click="exportBoard">
+            {{ exportingPng ? 'Preparing PNG…' : 'Download PNG' }}
+          </button>
+        </div>
       </div>
+      <p :class="customCoverStatus ? 'tier-muted' : 'tier-screen-reader'" role="status">{{ customCoverStatus }}</p>
       <p v-if="pngError" class="tier-error" role="alert">{{ pngError }}</p>
       <div v-if="coverError" class="tier-cover-status">
         <p v-if="coverError === 'conflict'" role="status">The saved board changed. Reopen it to update its cover.</p>
@@ -444,6 +487,8 @@ function drop(event) {
     <TierListPicker v-if="overlay === 'picker' && draft" :allowed-types="draft.allowedTypes" :discover-types="discoverTypes"
       :included-keys="includedKeys" :add-library="addToDraft" :add-custom="addCustom" :prepare="prepare" :preparing="preparing"
       :prepare-cooldown-until="prepareCooldownUntil" :open-library-enabled="openLibraryEnabled" @close="closeOverlay()" />
+    <TierListCoverEditor v-if="overlay === 'cover' && saved" :board="saved"
+      :update-cover="updateCustomCover" @close="closeOverlay()" />
     <TierConfiguration v-if="overlay === 'tiers' && draft" :board="draft" :saved-keys="savedKeys" :name-limit="40"
       @announce="announcement = $event" @close="closeOverlay()" />
     <TierMoveDialog v-if="overlay === 'move' && activeItem" :item="activeItem.item" :origin="activeItem.tier" :lanes="boardLanes"
@@ -484,7 +529,7 @@ function drop(event) {
 
 <style scoped>
 .tier-overview { padding-top: 0; }
-.tier-board-navigation { display: flex; justify-content: space-between; align-items: center; gap: 0.55rem; margin-bottom: 0.65rem; }
+.tier-board-navigation { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.55rem; margin-bottom: 0.65rem; }
 .tier-board-navigation .tier-back { margin-bottom: 0; }
 .tier-inline-form > .sharing-panel { grid-column: 1 / -1; margin-bottom: 0; }
 .tier-summary-types { display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 0.65rem 0.85rem; padding: 1rem; }
