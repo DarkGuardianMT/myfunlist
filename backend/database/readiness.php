@@ -49,6 +49,12 @@ return [
     '013_add_tier_list_cover_quota' => [
         'columns' => ['tier_list_covers.png_bytes', 'tier_list_cover_quota.id'],
         'objects' => ['tier_list_covers.idx_tier_list_cover_mode_bytes', 'tier_list_cover_quota.chk_tier_list_cover_quota_singleton'],
+        'storedByteLengths' => ['tier_list_covers.png_bytes' => 'png'],
+        'coveringIndexes' => [
+            'tier_list_covers.idx_tier_list_cover_mode_bytes' => ['mode', 'png_bytes'],
+            'tier_list_cover_quota.PRIMARY' => ['id'],
+        ],
+        'innodbTables' => ['tier_list_covers', 'tier_list_cover_quota'],
         'singletonRows' => ['tier_list_cover_quota'],
     ],
 ];

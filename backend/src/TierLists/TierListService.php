@@ -9,7 +9,9 @@ use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\AccountQuota;
 use MyFunList\Infrastructure\Database;
+use MyFunList\Infrastructure\DatabaseUnavailable;
 use MyFunList\Infrastructure\MediaRepository;
+use MyFunList\Infrastructure\TierListCoverDiagnostics;
 use MyFunList\Infrastructure\TierListCoverQuota;
 use MyFunList\Infrastructure\TierListCoverRepository;
 use MyFunList\Infrastructure\TierListRepository;
@@ -261,8 +263,11 @@ final class TierListService
             $connection->exec('SET SESSION innodb_lock_wait_timeout = 2, lock_wait_timeout = 2');
             $connection->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             return self::inTransaction($connection, fn () => $operation($connection));
-        } catch (PDOException) {
-            throw TierListCoverQuota::unavailable();
+        } catch (PDOException|DatabaseUnavailable $error) {
+            $event = $error instanceof PDOException && (int) ($error->errorInfo[1] ?? 0) === 1665
+                ? TierListCoverDiagnostics::BINLOG
+                : TierListCoverDiagnostics::STORAGE;
+            throw TierListCoverQuota::unavailable($event);
         }
     }
 

@@ -262,6 +262,34 @@ try {
     $connection->exec('INSERT INTO tier_list_cover_quota (id) VALUES (1)');
 }
 $verifyReadiness();
+$replaceByteLength = static function (string $definition) use ($connection): void {
+    $connection->exec('ALTER TABLE tier_list_covers DROP INDEX idx_tier_list_cover_mode_bytes, DROP COLUMN png_bytes');
+    $connection->exec("ALTER TABLE tier_list_covers ADD COLUMN png_bytes $definition,
+        ADD INDEX idx_tier_list_cover_mode_bytes (mode, png_bytes)");
+};
+$storedByteLength = 'INT UNSIGNED GENERATED ALWAYS AS (OCTET_LENGTH(png)) STORED';
+foreach ([
+    'INT UNSIGNED',
+    'INT UNSIGNED GENERATED ALWAYS AS (OCTET_LENGTH(png)) VIRTUAL',
+    'INT UNSIGNED GENERATED ALWAYS AS (OCTET_LENGTH(content_hash)) STORED',
+    'INT UNSIGNED GENERATED ALWAYS AS (OCTET_LENGTH(png) + 1) STORED',
+] as $wrongDefinition) {
+    $replaceByteLength($wrongDefinition);
+    try {
+        $expectUnready('tier_list_covers.png_bytes (stored byte length)');
+    } finally {
+        $replaceByteLength($storedByteLength);
+    }
+}
+$connection->exec('ALTER TABLE tier_list_covers DROP INDEX idx_tier_list_cover_mode_bytes,
+    ADD INDEX idx_tier_list_cover_mode_bytes (png_bytes, mode)');
+try {
+    $expectUnready('tier_list_covers.idx_tier_list_cover_mode_bytes (covering index)');
+} finally {
+    $connection->exec('ALTER TABLE tier_list_covers DROP INDEX idx_tier_list_cover_mode_bytes,
+        ADD INDEX idx_tier_list_cover_mode_bytes (mode, png_bytes)');
+}
+$verifyReadiness();
 $connection->exec("INSERT INTO schema_migrations (version) VALUES ('999_fixture_unknown')");
 try {
     $expectUnready('contains versions this release does not recognize');
