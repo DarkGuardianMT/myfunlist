@@ -24,7 +24,7 @@ final class TierListRepository
 
     public function listForUser(string $userId, ?string $beforeId): array
     {
-        $sql = 'SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists')
+        $sql = 'SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists', owner: true)
             . ', (SELECT COUNT(*) FROM tier_list_items WHERE list_id = tier_lists.id) AS item_count'
             . ' FROM tier_lists WHERE user_id = ?';
         $values = [$userId];
@@ -42,7 +42,7 @@ final class TierListRepository
     public function findForUser(string $userId, string $id, bool $write = false): ?array
     {
         // Zoek onder de eigenaar, zodat een vreemde bord-ID geen rij van die eigenaar vergrendelt.
-        $row = $this->run('SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists')
+        $row = $this->run('SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists', owner: true)
             . ' FROM tier_lists FORCE INDEX (uq_tier_lists_user_id)'
             . ' WHERE user_id = ? AND id = ?' . ($write ? ' FOR UPDATE' : ' LOCK IN SHARE MODE'), [$userId, $id])->fetch();
         return $row === false ? null : self::board($row);
@@ -73,7 +73,7 @@ final class TierListRepository
 
     public function findCreation(string $userId, string $key): ?array
     {
-        $row = $this->run('SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists') . ', creation_hash FROM tier_lists'
+        $row = $this->run('SELECT ' . self::BOARD . ', ' . TierListCoverRepository::referenceSql('tier_lists', owner: true) . ', creation_hash FROM tier_lists'
             . ' WHERE user_id = ? AND creation_key = ? LOCK IN SHARE MODE', [$userId, $key])->fetch();
         return $row === false ? null : ['board' => self::board($row), 'hash' => $row['creation_hash']];
     }
@@ -140,6 +140,11 @@ SQL, [$id])->fetchAll();
         $this->run('DELETE FROM tier_lists WHERE user_id = ? AND id = ?', [$userId, $id]);
     }
 
+    public function advanceCoverRevision(string $userId, string $id): void
+    {
+        $this->run('UPDATE tier_lists SET revision = revision + 1, updated_at = updated_at WHERE user_id = ? AND id = ?', [$userId, $id]);
+    }
+
     private function run(string $sql, array $values): \PDOStatement
     {
         $statement = $this->connection->prepare($sql);
@@ -158,6 +163,7 @@ SQL, [$id])->fetchAll();
         return [
             'id' => (string) $row['id'], 'title' => $row['title'], 'description' => $row['description'],
             'allowedTypes' => explode(',', $row['allowed_types']), 'revision' => (int) $row['revision'],
+            'coverMode' => $row['cover_mode'] ?? 'automatic',
             'createdAt' => self::date($row['created_at']), 'updatedAt' => self::date($row['updated_at']),
         ] + TierListCoverRepository::reference($row);
     }

@@ -13,10 +13,14 @@ final class TierListCoverRepository
     {
     }
 
-    public static function referenceSql(string $board, bool $withSources = true): string
+    public static function referenceSql(string $board, bool $withSources = true, bool $owner = false): string
     {
-        $match = "FROM tier_list_covers c WHERE c.list_id = $board.id AND c.revision = $board.revision";
-        return "(SELECT c.cover_id $match) AS cover_id" . ($withSources ? ", (SELECT c.sources $match) AS cover_sources" : '');
+        $revision = $owner ? "(c.mode = 'custom' OR c.revision = $board.revision)"
+            : "c.mode = 'automatic' AND c.revision = $board.revision";
+        $match = "FROM tier_list_covers c WHERE c.list_id = $board.id AND $revision";
+        return "(SELECT c.cover_id $match) AS cover_id"
+            . ($withSources ? ", (SELECT c.sources $match) AS cover_sources" : '')
+            . ($owner ? ", (SELECT c.mode $match) AS cover_mode" : '');
     }
 
     public static function reference(array $row): array
@@ -42,16 +46,37 @@ final class TierListCoverRepository
         return $coverId;
     }
 
+    public function replaceWithCustom(string $id, int $revision, string $png): string
+    {
+        $coverId = bin2hex(random_bytes(16));
+        $hash = hash('sha256', $png, true);
+        $updated = $this->run("UPDATE tier_list_covers SET cover_id = ?, mode = 'custom',
+            revision = ?, content_hash = ?, sources = '', png = ? WHERE list_id = ?",
+            [$coverId, $revision, $hash, $png, $id])->rowCount();
+        if ($updated === 0) {
+            $this->run("INSERT INTO tier_list_covers (list_id, cover_id, mode, revision, content_hash, sources, png)
+                VALUES (?, ?, 'custom', ?, ?, '', ?)", [$id, $coverId, $revision, $hash, $png]);
+        }
+        return $coverId;
+    }
+
+    public function removeCustom(string $id): void
+    {
+        $this->run("DELETE FROM tier_list_covers WHERE list_id = ? AND mode = 'custom'", [$id]);
+    }
+
     public function owned(string $userId, string $id, string $coverId): string|false
     {
-        return $this->run('SELECT c.png FROM tier_list_covers c JOIN tier_lists l ON l.id = c.list_id AND l.revision = c.revision
-            WHERE c.cover_id = ? AND l.id = ? AND l.user_id = ?', [$coverId, $id, $userId])->fetchColumn();
+        return $this->run("SELECT c.png FROM tier_list_covers c JOIN tier_lists l ON l.id = c.list_id
+            WHERE c.cover_id = ? AND l.id = ? AND l.user_id = ?
+              AND (c.mode = 'custom' OR c.revision = l.revision)", [$coverId, $id, $userId])->fetchColumn();
     }
 
     public function shared(string $token, string $coverId): string|false
     {
         return $this->run("SELECT c.png FROM tier_list_covers c JOIN tier_lists l ON l.id = c.list_id AND l.revision = c.revision
-            WHERE c.cover_id = ? AND l.share_token = ? AND l.visibility IN ('unlisted', 'public')", [$coverId, $token])->fetchColumn();
+            WHERE c.cover_id = ? AND c.mode = 'automatic'
+              AND l.share_token = ? AND l.visibility IN ('unlisted', 'public')", [$coverId, $token])->fetchColumn();
     }
 
     private function run(string $sql, array $values): PDOStatement

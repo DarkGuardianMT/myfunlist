@@ -40,4 +40,30 @@ final class AccountQuota
                 "This account has reached its limit of $limit $label. Remove an existing one to make room.");
         }
     }
+
+    public static function requireCustomCoverCapacity(
+        PDO $connection, string $userId, string $boardId, bool $replacing, int $bytes,
+    ): void {
+        $limits = require dirname(__DIR__, 2) . '/config/resource_limits.php';
+        $statement = $connection->prepare(<<<'SQL'
+SELECT COUNT(*), COALESCE(SUM(OCTET_LENGTH(c.png)), 0)
+FROM tier_lists l JOIN tier_list_covers c ON c.list_id = l.id
+WHERE l.user_id = ? AND l.id <> ? AND c.mode = 'custom'
+SQL);
+        $statement->execute([$userId, $boardId]);
+        [$count, $storedBytes] = $statement->fetch(PDO::FETCH_NUM);
+        if ($count >= $limits['custom_covers'] || $storedBytes + $bytes > $limits['custom_cover_bytes']) {
+            throw new ApiException(409, 'custom_cover_limit',
+                'Custom cover storage is full. Reset another custom cover to make room.');
+        }
+        if (!$replacing) {
+            $statement = $connection->prepare('SELECT COUNT(*) FROM tier_lists l'
+                . ' JOIN tier_list_covers c ON c.list_id = l.id WHERE l.user_id = ?');
+            $statement->execute([$userId]);
+            if ((int) $statement->fetchColumn() >= $limits['covers']) {
+                throw new ApiException(409, 'custom_cover_limit',
+                    'Tier List cover storage is full. Reset another custom cover to make room.');
+            }
+        }
+    }
 }

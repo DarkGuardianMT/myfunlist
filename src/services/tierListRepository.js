@@ -53,6 +53,20 @@ export function tierListRepository(requestImpl = request) {
       if (!isTierListCoverId(result?.coverId)) throw invalid()
       return result.coverId
     },
+    async updateCustomCover(id, revision, account, png, isCurrent, signal) {
+      if (!isRevision(revision) || !isBoardId(account)) throw new Error('Invalid cover context.')
+      const headers = { 'X-Tier-List-Revision': String(revision), 'X-Account-ID': account }
+      if (png !== null) headers['Content-Type'] = 'image/png'
+      const result = await send(`${path(id)}/custom-cover`, {
+        method: png === null ? 'DELETE' : 'PUT', ...(png === null ? {} : { rawBody: png }),
+        headers, isCurrent, signal,
+      })
+      if (!isRevision(result?.revision) || (result.coverId !== null && !isTierListCoverId(result.coverId))) throw invalid()
+      if (png === null ? (result.coverMode !== 'automatic' || (result.revision !== revision
+        && (result.revision !== revision + 1 || result.coverId !== null)))
+        : (result.coverMode !== 'custom' || result.revision !== revision + 1 || result.coverId === null)) throw invalid()
+      return { revision: result.revision, coverId: result.coverId, coverMode: result.coverMode, coverSources: [] }
+    },
     async remove(id, revision, isCurrent) {
       if (!isRevision(revision)) throw new Error('Invalid board revision.')
       if (await send(path(id), { method: 'DELETE', body: { revision }, isCurrent }) !== null) throw invalid()

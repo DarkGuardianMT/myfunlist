@@ -15,6 +15,9 @@ final class TierListCoverPng
 
     public static function read(): string
     {
+        if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > self::MAX_BYTES) {
+            throw new ApiException(413, 'request_too_large', 'The cover exceeds 1 MiB.');
+        }
         if (($_SERVER['CONTENT_TYPE'] ?? '') !== 'image/png') {
             throw new ApiException(415, 'unsupported_image', 'Send a PNG cover.');
         }
@@ -55,7 +58,7 @@ final class TierListCoverPng
                 $compressed .= $data;
             } elseif ($header !== null && $type === 'IEND' && $length === 0 && $offset === $size) {
                 self::validatePixels($header, $compressed);
-                // Bewaar alleen de beeldgegevens. Verwijder metadata, profielen en eventuele animatiechunks.
+                // Bewaar alleen gevalideerde beeldgegevens. Metadata en profielen worden verwijderd.
                 return self::SIGNATURE . self::chunk('IHDR', $header) . self::chunk('IDAT', $compressed) . self::chunk('IEND', '');
             } elseif ($header !== null && ctype_lower($type[0]) && !in_array($type, ['acTL', 'fcTL', 'fdAT', 'tRNS'], true)) {
                 $dataEnded = $hasData;

@@ -11,6 +11,23 @@ function coverPng(int $width = 960, int $height = 540, int $filter = 0, bool $tr
         . $chunk('IDAT', $pixels . ($trailingDeflate ? $pixels : '')) . $chunk('IEND', '');
 }
 
+function maximumSizeCoverPng(): string
+{
+    $maximum = \MyFunList\TierLists\TierListCoverPng::MAX_BYTES;
+    for ($variedPixels = 1; $variedPixels <= 64; $variedPixels++) {
+        $scanline = "\0" . str_repeat("\x77", $variedPixels) . str_repeat("\x22", 2880 - $variedPixels);
+        $deflate = gzcompress(str_repeat($scanline, 540));
+        $padding = $maximum - 57 - strlen($deflate);
+        if ($padding % 5 !== 0) continue;
+        // Geldige lege deflate-blokken vullen de fixture zonder metadata of extra pixels.
+        $data = substr_replace($deflate, str_repeat("\0\0\0\xff\xff", intdiv($padding, 5)), 2, 0);
+        $png = substr(coverPng(), 0, 33) . pack('N', strlen($data)) . 'IDAT' . $data
+            . hash('crc32b', 'IDAT' . $data, true) . substr(coverPng(), -12);
+        return \MyFunList\TierLists\TierListCoverPng::validate($png);
+    }
+    throw new RuntimeException('Could not construct an exact-limit synthetic PNG.');
+}
+
 function checkTierListCovers(PDO $database, ListsHttpClient $a, ListsHttpClient $b, ListsHttpClient $guest,
     string $aToken, string $bToken, string $email, string $password, string $suffix, string $baseUrl): void
 {
@@ -151,5 +168,110 @@ function checkCoverDownloadLimit(PDO $database, Closure $shared, Closure $owned,
         }
     } finally {
         $database->prepare('DELETE FROM rate_limit_counters WHERE policy = ?')->execute([$policy]);
+    }
+}
+
+function checkCustomTierListCoverHttp(PDO $database, ListsHttpClient $a, ListsHttpClient $b, ListsHttpClient $guest,
+    string $aToken, string $bToken, string $suffix): void
+{
+    $board = $a->request('POST', '/api/v1/tier-lists', ['title' => 'Private cover fixture'], $aToken)['json']['data'];
+    $id = $board['id'];
+    $boardPath = "/api/v1/tier-lists/$id";
+    $custom = "$boardPath/custom-cover";
+    $revision = $board['revision'];
+    $png = coverPng();
+    $clearLimits = static fn () => $database->exec("DELETE FROM rate_limit_counters WHERE policy IN ('tier_cover_custom_minute', 'tier_cover_custom_day')");
+    try {
+        verifyLists($board['customCoversEnabled'] === true && $board['coverMode'] === 'automatic'
+            && $guest->request('PUT', $custom, $png, coverRevision: $revision)['status'] === 401
+            && $a->request('PUT', $custom, $png, coverRevision: $revision)['status'] === 403
+            && $b->request('PUT', $custom, $png, $bToken, coverRevision: $revision)['status'] === 404
+            && $a->request('PUT', $custom, $png, $aToken, coverRevision: $revision, expectedAccount: '999999999999')['status'] === 401
+            && $b->request('DELETE', $custom, token: $bToken, coverRevision: $revision)['status'] === 404,
+            'Custom cover writes must enforce authentication, CSRF, ownership and expected account.');
+        $automatic = $a->request('PUT', "$boardPath/cover", $png, $aToken, coverRevision: $revision)['json']['data']['coverId'];
+        $clearLimits();
+        $text = "fixture\0metadata";
+        $metadata = pack('N', strlen($text)) . 'tEXt' . $text . hash('crc32b', 'tEXt' . $text, true);
+        $animation = pack('NN', 1, 0);
+        $animationChunk = pack('N', strlen($animation)) . 'acTL' . $animation . hash('crc32b', 'acTL' . $animation, true);
+        $upload = $a->request('PUT', $custom, substr_replace($png, $metadata, 33, 0), $aToken, coverRevision: $revision);
+        verifyLists($upload['status'] === 200 && in_array('X-Fixture-Session-Released: yes', $upload['headers'], true),
+            'Valid custom PNG uploads must release the session.');
+        $saved = $upload['json']['data'];
+        $firstId = $saved['coverId'];
+        $revision++;
+        $owned = "$boardPath/cover/$firstId";
+        verifyLists($saved['revision'] === $revision && $saved['coverMode'] === 'custom' && $firstId !== $automatic
+            && $a->request('GET', $owned)['body'] === $png
+            && $a->request('GET', "$boardPath/cover/$automatic")['status'] === 404
+            && $b->request('GET', $owned)['status'] === 404 && $guest->request('GET', $owned)['status'] === 401,
+            'A custom PNG must atomically replace the automatic cover, normalize its bytes, and remain owner-only.');
+        foreach ([
+            ['image/svg+xml', $png, 415], ['image/png', 'GIF89a', 422],
+            ['image/png', coverPng(959), 422], ['image/png', $png . 'extra', 422],
+            ['image/png', substr_replace($png, $animationChunk, 33, 0), 422],
+            ['image/png', str_repeat('x', 1048577), 413],
+        ] as [$type, $body, $status]) {
+            $clearLimits();
+            verifyLists($a->request('PUT', $custom, $body, $aToken, coverRevision: $revision, imageType: $type)['status'] === $status
+                && $a->request('GET', $owned)['body'] === $png, 'Invalid replacement must preserve the previous image.');
+        }
+        $clearLimits();
+        $profile = ['displayName' => null, 'username' => 'private_cover_' . substr($suffix, 0, 10), 'biography' => null,
+            'avatarUrl' => null, 'visibility' => 'public'];
+        verifyLists($a->request('PATCH', '/api/v1/profile', $profile, $aToken)['status'] === 200, 'Fixture profile must be public.');
+        foreach (['unlisted', 'public'] as $visibility) {
+            $settings = $a->request('PUT', "/api/v1/list-sharing/tier-lists/$id", ['visibility' => $visibility], $aToken);
+            $token = $settings['json']['data']['shareToken'];
+            $shared = $guest->request('GET', '/api/v1/shared/tier-lists', shareToken: $token);
+            verifyLists($shared['status'] === 200 && $shared['json']['data']['coverId'] === null
+                && !str_contains($shared['body'], $firstId)
+                && $guest->request('GET', "/api/v1/shared/tier-lists/cover/$firstId", shareToken: $token)['status'] === 404,
+                'Valid Public and Unlisted tokens must return no private cover reference or bytes.');
+        }
+        foreach (['/api/v1/public-profiles/' . $profile['username'] . '?kind=tier-lists',
+            '/api/v1/community?kind=tier-lists&q=Private%20cover%20fixture'] as $discovery) {
+            $result = $guest->request('GET', $discovery);
+            $card = array_values(array_filter($result['json']['data']['items'],
+                static fn ($item) => $item['title'] === 'Private cover fixture'))[0] ?? null;
+            verifyLists($result['status'] === 200 && is_array($card) && $card['coverId'] === null
+                && $card['coverSources'] === [] && !array_key_exists('coverMode', $card),
+                'Public discovery must keep the board discoverable while excluding private cover metadata.');
+        }
+
+        $replacement = $a->request('PUT', $custom, $png, $aToken, coverRevision: $revision)['json']['data'];
+        $revision++;
+        verifyLists($replacement['coverId'] !== $firstId && $a->request('GET', $owned)['status'] === 404
+            && $a->request('PUT', "$boardPath/cover", $png, $aToken, coverRevision: $revision - 1)['status'] === 409
+            && $a->request('PUT', "$boardPath/cover", $png, $aToken, coverRevision: $revision)['status'] === 409,
+            'Old references and delayed automatic writes must be rejected after replacement.');
+        $reset = $a->request('DELETE', $custom, token: $aToken, coverRevision: $revision);
+        $revision++;
+        verifyLists($reset['json']['data'] === ['revision' => $revision, 'coverMode' => 'automatic', 'coverId' => null]
+            && $a->request('PUT', "$boardPath/cover", $png, $aToken, coverRevision: $revision - 1)['status'] === 409
+            && $a->request('PUT', "$boardPath/cover", $png, $aToken, coverRevision: $revision)['status'] === 200,
+            'Reset must remove the custom reference and allow only current automatic generation.');
+
+        $clearLimits();
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            verifyLists($a->request('PUT', $custom, 'bad image', $aToken, coverRevision: $revision, fixtureClient: 20)['status'] === 422,
+                'Valid authenticated attempts count even when the PNG is rejected.');
+        }
+        $blocked = $a->request('DELETE', $custom, token: $aToken, coverRevision: $revision, fixtureClient: 20);
+        verifyLists($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
+            && in_array('Cache-Control: private, no-store', $blocked['headers'], true),
+            'Upload and reset share a durable five-attempt minute budget.');
+        $database->exec("DELETE FROM rate_limit_counters WHERE policy = 'tier_cover_custom_minute'");
+        $database->exec("UPDATE rate_limit_counters SET request_count = 49 WHERE policy = 'tier_cover_custom_day'");
+        verifyLists($a->request('PUT', $custom, 'bad image', $aToken, coverRevision: $revision, fixtureClient: 30)['status'] === 422,
+            'The final daily attempt must be admitted in a later minute.');
+        $blocked = $a->request('PUT', $custom, $png, $aToken, coverRevision: $revision, fixtureClient: 30);
+        verifyLists($blocked['status'] === 429 && array_filter($blocked['headers'], static fn ($header) =>
+            preg_match('/^Retry-After: [1-9][0-9]*$/iD', $header)), 'Daily admission must block even with the minute budget available.');
+        verifyLists($a->request('DELETE', $boardPath, ['revision' => $revision], $aToken)['status'] === 204,
+            'Board removal must stay available when cover admission is exhausted.');
+    } finally {
+        $clearLimits();
     }
 }

@@ -28,11 +28,29 @@ final class TierListCoverController
 
     public function upload(AuthenticatedUser $user, string $id): JsonResponse
     {
+        return JsonResponse::data($this->boards->saveCover($user, $id, self::revision(), TierListCoverPng::read()));
+    }
+
+    public function uploadCustom(AuthenticatedUser $user, string $id): JsonResponse
+    {
+        return JsonResponse::data($this->boards->updateCustomCover($user, $id, self::revision(), TierListCoverPng::read()));
+    }
+
+    public function resetCustom(AuthenticatedUser $user, string $id): JsonResponse
+    {
+        if (file_get_contents('php://input', false, null, 0, 1) !== '') {
+            throw new ApiException(422, 'validation_error', 'Reset the cover with an empty request body.');
+        }
+        return JsonResponse::data($this->boards->updateCustomCover($user, $id, self::revision(), null));
+    }
+
+    private static function revision(): int
+    {
         $revision = $_SERVER['HTTP_X_TIER_LIST_REVISION'] ?? '';
         if (preg_match('/^[1-9][0-9]{0,9}$/D', $revision) !== 1 || (int) $revision > TierListDraft::MAX_REVISION) {
             throw new ApiException(422, 'validation_error', 'Supply the saved tier list revision.');
         }
-        return JsonResponse::data($this->boards->saveCover($user, $id, (int) $revision, TierListCoverPng::read()));
+        return (int) $revision;
     }
 
     public function owned(AuthenticatedUser $user, string $id, string $coverId): PngResponse

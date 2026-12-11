@@ -22,8 +22,11 @@ final class TierListService
     private ?PDO $connection = null;
     private ?TierListRepository $boards = null;
 
-    public function __construct(private readonly Database $database, private readonly ?RateLimiter $limiter = null)
-    {
+    public function __construct(
+        private readonly Database $database,
+        private readonly ?RateLimiter $limiter = null,
+        private readonly bool $customCoversEnabled = false,
+    ) {
     }
 
     public function all(AuthenticatedUser $user, array $query): array
@@ -68,9 +71,7 @@ final class TierListService
             $board = $this->owned($user, $id, true);
             $draft = TierListDraft::save($readBody());
             self::requireRevision($board, $draft['revision']);
-            if ($board['revision'] === TierListDraft::MAX_REVISION) {
-                throw new ApiException(409, 'revision_exhausted', 'This board has reached its revision limit.');
-            }
+            self::requireNextRevision($board);
 
             $lanes = $this->boards()->lanes($id);
             $this->retainRemovedTierItems($draft, $lanes);
@@ -100,6 +101,9 @@ final class TierListService
             AccountQuota::lockOwner($this->connection(), $user->id);
             $board = $this->owned($user, $id, true);
             self::requireRevision($board, $revision);
+            if ($board['coverMode'] === 'custom') {
+                throw new ApiException(409, 'revision_conflict', 'This board already has a custom cover.');
+            }
             if ($board['coverId'] !== null) {
                 return ['coverId' => $board['coverId']];
             }
@@ -114,6 +118,32 @@ final class TierListService
                 }
             }
             return ['coverId' => $covers->insert($id, $revision, self::coverHash($lanes), array_keys($sources), $png)];
+        });
+    }
+
+    public function updateCustomCover(AuthenticatedUser $user, string $id, int $revision, ?string $png): array
+    {
+        return $this->transaction(function () use ($user, $id, $revision, $png): array {
+            $connection = $this->connection();
+            if ($png !== null) AccountQuota::lockOwner($connection, $user->id);
+            $board = $this->owned($user, $id, true);
+            self::requireRevision($board, $revision);
+            if ($png === null && $board['coverMode'] !== 'custom') {
+                return ['revision' => $revision, 'coverMode' => 'automatic', 'coverId' => $board['coverId']];
+            }
+            self::requireNextRevision($board);
+            $covers = new TierListCoverRepository($connection);
+            // Een nieuwe bordrevisie stopt eerder gestarte automatische uploads, ook na een reset.
+            if ($png !== null) {
+                AccountQuota::requireCustomCoverCapacity($connection, $user->id, $id, $board['coverId'] !== null, strlen($png));
+                // De lagere revisie houdt de privécover ook weg uit lezers van vóór deze functie.
+                $coverId = $covers->replaceWithCustom($id, $revision, $png);
+            } else {
+                $covers->removeCustom($id);
+                $coverId = null;
+            }
+            $this->boards()->advanceCoverRevision($user->id, $id);
+            return ['revision' => $revision + 1, 'coverMode' => $png === null ? 'automatic' : 'custom', 'coverId' => $coverId];
         });
     }
 
@@ -168,6 +198,13 @@ final class TierListService
         }
     }
 
+    private static function requireNextRevision(array $board): void
+    {
+        if ($board['revision'] === TierListDraft::MAX_REVISION) {
+            throw new ApiException(409, 'revision_exhausted', 'This board has reached its revision limit.');
+        }
+    }
+
     private static function coverHash(array $lanes): string
     {
         return hash('sha256', json_encode($lanes, JSON_THROW_ON_ERROR), true);
@@ -181,7 +218,8 @@ final class TierListService
         }
         $unranked = $lanes[TierListDraft::UNRANKED]['items'];
         unset($lanes[TierListDraft::UNRANKED]);
-        return $board + ['tiers' => array_values($lanes), 'unranked' => $unranked];
+        return $board + ['tiers' => array_values($lanes), 'unranked' => $unranked]
+            + ($this->customCoversEnabled ? ['customCoversEnabled' => true] : []);
     }
 
     private function owned(AuthenticatedUser $user, string $id, bool $write = false): array

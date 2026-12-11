@@ -51,6 +51,14 @@ final class RateLimitMiddleware
         };
     }
 
+    public function userAdmission(array $policies, callable $next): Closure
+    {
+        return function (AuthenticatedUser $user, ...$arguments) use ($policies, $next): JsonResponse {
+            $this->limiter->admit(array_fill_keys($policies, $user->id));
+            return $next($user, ...$arguments);
+        };
+    }
+
     private static function blocked(int $seconds): JsonResponse
     {
         return JsonResponse::error(429, 'rate_limited', 'Too many requests. Please try again later.',

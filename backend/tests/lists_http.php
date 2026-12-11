@@ -16,7 +16,8 @@ final class ListsHttpClient
     }
 
     public function request(string $method, string $path, array|string|null $body = null, ?string $token = null,
-        ?string $shareToken = null, ?int $coverRevision = null, string $imageType = 'image/png'): array
+        ?string $shareToken = null, ?int $coverRevision = null, string $imageType = 'image/png',
+        ?string $expectedAccount = null, ?int $fixtureClient = null): array
     {
         $headers = ['Accept: application/json'];
         if (is_string($body)) {
@@ -33,6 +34,8 @@ final class ListsHttpClient
         if ($coverRevision !== null) {
             $headers[] = 'X-Tier-List-Revision: ' . $coverRevision;
         }
+        if ($expectedAccount !== null) $headers[] = 'X-Account-ID: ' . $expectedAccount;
+        if ($fixtureClient !== null) $headers[] = 'X-Fixture-Client: ' . $fixtureClient;
         if ($this->cookies !== []) {
             $pairs = [];
             foreach ($this->cookies as $name => $value) {
@@ -116,6 +119,7 @@ if (!is_dir(dirname($serverLog))) {
 }
 $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
     'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test', 'TIER_LISTS_ENABLED' => 'true',
+    'TIER_LIST_CUSTOM_COVERS_ENABLED' => 'true',
     'OPEN_LIBRARY_PILOT_ENABLED' => 'false',
 ]);
 $process = proc_open(
@@ -545,6 +549,7 @@ try {
         'Profile, Library status, and rating must persist across logout and login.');
 
     checkTierListCovers($database, $a, $b, $anonymous, $aToken, token($b), $emails[0], $passwords[0], $suffix, $baseUrl);
+    checkCustomTierListCoverHttp($database, $a, $b, $anonymous, $aToken, token($b), $suffix);
     echo "Lists and Tier List cover HTTP checks passed.\n";
 } finally {
     if ($emails !== []) {

@@ -35,6 +35,25 @@ Community discovery requires migration 010. The migration establishes a shared p
 
 Automatic Tier List covers require migration 011 before deploying with Tier Lists enabled. Include the InnoDB cover table in the private database backup. Ensure PHP zlib is available, the host accepts 1 MiB raw PNG request bodies, and the database packet limit leaves room for a 1 MiB BLOB plus statement overhead. Preserve the same-origin API headers and exclude cover responses from CDN caching. An enforced image CSP needs `blob:` for token-authenticated previews. [Cover limits and privacy](TIER_LISTS_DESIGN.md#automatic-covers)
 
+### Custom Tier List cover activation
+
+Keep the private `TIER_LIST_CUSTOM_COVERS_ENABLED` switch off until the owner approves activation and verifies storage headroom. The implementation uses migration 011 and the existing InnoDB table. Source preflight found 50 Tier Lists and 50 combined cover rows per account, one row per board, a 1 MiB image limit, 30 automatic upload attempts per account per minute, and 180 cover reads per IP per minute. [Resource defaults](../backend/config/resource_limits.php) · [Rate limits](../backend/config/rate_limits.php)
+
+Hostinger publishes plan-specific limits. Current v6 Web plans list 3 GB per database and a 16 MB packet ceiling. The staging subscription version, actual database allocation and usage, stored cover count and bytes, session packet size, and effective web-worker body and memory limits have not been verified. Local CLI PHP reports 40M for `post_max_size` and 512M for `memory_limit`. [Hostinger plan limits](https://www.hostinger.com/support/6976044-parameters-and-limits-of-hosting-plans-in-hostinger/)
+
+With separately approved access to the verified host or isolated restore, record total database table and index allocation, total cover rows, and sums of `OCTET_LENGTH(png)` for all covers and for custom covers. Where available, record the largest per-account aggregate and counts near the quotas. Keep individual identities and images private. Confirm the contracted database ceiling, available disk/backup space, `@@session.max_allowed_packet`, PHP web-worker `post_max_size`, `memory_limit` and zlib, and any web-server or proxy body ceiling. Confirm a synthetic 1 MiB raw PNG request through the normal approved staging path and verify worker headroom under overlap.
+
+The provisional feature adds up to 20 MiB of custom PNG bytes per account within the 50 MiB total PNG ceiling. Capacity and restore planning must include table overhead, transaction and backup retention, and dump encoding such as roughly twice the binary size for hex-encoded BLOBs before compression. Measure a private backup and verify a restore under the applicable import limits. Review usage and growth before wider activation and plan a separate storage decision if the database or backups approach the agreed headroom.
+
+The switch disables new uploads and resets while existing custom data retains its owner-only access. The custom row keeps its creation revision, and the board advances in the same transaction. Older revision-matching readers cannot discover that row. An older build can still fail automatic cover insertion on an occupied board, so use the switch for normal recovery and plan any older-code rollback under the approved maintenance procedure. The deployment requires no new database migration.
+
+#### Operator-assisted removal
+
+1. Use a private case record with the owner's explicit authorization, the operator and reason, and the exact environment, account, board and active cover reference. Keep the image, original complaint material, tokens and account credentials out of operational logs.
+2. Verify the database identity and the exact board and custom reference from metadata only. Use a narrowly authorized transaction and the same lock order as cover uploads. Lock the owner row, then the owned board row, and match the cover row on board ID, the authorized cover reference and custom mode.
+3. If the reference has changed or any identity differs, roll back and revalidate the case. Delete only the matched custom row, advance the locked board revision, and preserve the board's editorial timestamp. Verify one row changed for each operation before committing. The next owner visit can generate its automatic cover.
+4. Confirm the specific removed reference is absent and record the time, operation result and any backup retention implications in the restricted case record. Handle retained private backups under the existing retention policy and revisit the removal record if a backup is restored.
+
 ## Layout and prerequisites
 
 - Serve the output of `npm run build` at the root of one HTTPS origin, planned as `https://myfunlist.app`. Route `/api/*` on that same origin to `backend/public/index.php`; the current API lives under `/api/v1/*`. No separate API host or CORS configuration is needed.
@@ -57,6 +76,7 @@ Set backend values through private server environment or an unreadable-from-web 
 | `APP_ENV` | `production` for real staging and production |
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | Correct environment-specific database; verify target before migrations |
 | `TMDB_API_TOKEN`, `RAWG_API_KEY` | Server-side discovery and Library resolution |
+| `TIER_LIST_CUSTOM_COVERS_ENABLED` | Default false. Enables owner cover editing when backend Tier Lists are enabled. Verify the custom cover activation gates before setting true. |
 | `GOOGLE_BOOKS_API_KEY` | Optional server-side Library resolution key |
 | `RATE_LIMIT_SECRET` | Unique random backend-only value of at least 32 characters; keep stable across PHP workers and deployments |
 | `SESSION_SAVE_PATH` | Absolute path to a private, persistent, PHP-writable session directory outside the web root |

@@ -4,15 +4,14 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging successfully released [PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34) at `bdc6b74f06a48a7ad083a31d130209211363bd2d` on 10 December 2026. Required PR verification passed before merge, and staging deployment passed on its second attempt at the same release commit. The release unifies Lists navigation and retains the provider and account protections from PR #33. Public launch at `myfunlist.app` remains a separate decision. [Release evidence](docs/PROJECT_HISTORY.md#navigation-and-lists-hub-staging-release--10-december-2026) · [Independent UI/UX audit](docs/PROJECT_HISTORY.md#independent-uiux-audit--10-december-2026)
+Hostinger staging released [PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35) at `21bfca87149312bb3a22817d2dcb96deefbef749` on 11 December 2026. The automated deployment succeeded on its first attempt. The release improves authentication return paths and refines the Lists and Discover interfaces. Public launch at `myfunlist.app` remains a separate decision. [Release evidence](docs/PROJECT_HISTORY.md#uiux-refinement-and-auth-continuity-staging-release--11-december-2026)
 
 ## Development sequence
 
 | State | Work |
 | --- | --- |
-| Completed | Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)), Navigation & Lists Hub ([PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34)) |
-| Current | #35 UI/UX Refinement & Auth Continuity |
-| Next | #36 Custom Tier List Covers |
+| Completed | Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)), Navigation & Lists Hub ([PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34)), UI/UX Refinement & Auth Continuity ([PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35)) |
+| Current | #36 Custom Tier List Covers |
 | Then | #37 Library Statistics |
 | Then | #38 Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
 | Then | #39 Account Recovery & Email Verification |
@@ -24,6 +23,7 @@ Future PR numbers are provisional. Credential-specific longer-window budgets and
 - Vue 3, Vue Router, Vite, JavaScript and plain CSS live in `src/`. The frontend calls the same-origin `/api/v1` on staging and uses Vite's PHP proxy locally. Only `backend/public/` is PHP web-facing.
 - PHP 8.2+, PDO and MySQL/MariaDB serve a JSON REST API. Shared provider metadata is keyed by source, media type and source ID. Personal tracking is account-owned, and Custom List memberships refer to `userMedia.id`. API IDs are opaque strings. [API contracts](docs/DEVELOPMENT.md#api-conventions)
 - Tier Lists use revision-checked aggregate saves and in-memory drafts. PNG export uses the current draft. Automatic covers use the saved revision and bounded storage. List visibility, share tokens, opt-in public profiles and Community discovery have distinct ownership and visibility checks. [Tier Lists](docs/TIER_LISTS_DESIGN.md) · [Sharing](docs/DEVELOPMENT.md#list-sharing) · [Community](docs/DEVELOPMENT.md#community-discovery)
+- PR #36 adds owner-only PNG covers to the existing cover table behind a default-off backend switch. Activation requires verified storage, backup and worker headroom. [Custom covers](docs/TIER_LISTS_DESIGN.md#custom-covers) · [Activation gates](docs/DEPLOYMENT.md#custom-tier-list-cover-activation)
 
 ## Account and Library reliability
 

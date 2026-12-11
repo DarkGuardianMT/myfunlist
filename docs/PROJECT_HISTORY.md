@@ -2,6 +2,16 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Custom Tier List covers review candidate
+
+PR #36 adds a browser crop editor and preserves the existing PNG storage and automatic generation. Owner-only custom covers use a private, default-off backend switch. Shared boards and discovery retain the existing safe fallback. The operator removal procedure needs specific authorization, and first activation still needs verified host capacity and recovery evidence. [Custom cover contracts](TIER_LISTS_DESIGN.md#custom-covers) · [Activation gates](DEPLOYMENT.md#custom-tier-list-cover-activation)
+
+Local verification included PHP lint, the full Composer suite against disposable loopback MariaDB 10.4.32, and a focused rerun of the database races and authorization HTTP tests. Frontend verification used Node tests, the staged-feature production build and isolated Chromium with synthetic desktop and mobile fixtures. The cover captures are retained outside Git under `screenshots/pr-36-custom-tier-list-covers/`. The GitHub PR workflow runs the broader checks with MariaDB 11.8.9.
+
+## UI/UX Refinement and Auth Continuity staging release — 11 December 2026
+
+[PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35) merged at `21bfca87149312bb3a22817d2dcb96deefbef749`. The automated Hostinger staging release completed successfully on its first attempt. [Staging workflow](https://github.com/DarkGuardianMT/myfunlist/actions/runs/48745214275)
+
 ## PR #35 independent review and performance follow-up
 
 Claude Code independently reviewed [PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35) at head `882128010976919ae66d2c81568b257c9bc9085f` against base `bdc6b74f06a48a7ad083a31d130209211363bd2d` on 10 December 2026. Its source review and synthetic Chromium probes found the Discover scroll restoration and list confirmation issues addressed in this PR. The full report is retained outside Git at `reports/claude/pr-35-ui-ux-auth-review.md`, relative to the parent of the canonical clone. Physical-device, screen-reader and cross-browser acceptance remain open.
