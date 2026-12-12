@@ -159,9 +159,9 @@ SQL);
         $statement->execute([$newHash, $id, $version, $oldHash]);
     }
 
-    public function replacePassword(string $id, int $version, string $newHash): bool
+    public function replacePassword(string $id, int $version, string $newHash, ?PDO $connection = null): bool
     {
-        $statement = $this->connection()->prepare(
+        $statement = ($connection ?? $this->connection())->prepare(
             'UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ? AND session_version = ?',
         );
         $statement->execute([$newHash, $id, $version]);
