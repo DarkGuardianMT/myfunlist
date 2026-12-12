@@ -7,6 +7,7 @@ namespace MyFunList\Http\Controllers;
 use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Http\JsonRequest;
 use MyFunList\Http\JsonResponse;
+use MyFunList\Library\LibraryDeleteDiagnostics;
 use MyFunList\Library\LibraryService;
 use MyFunList\Library\LibraryImportService;
 use MyFunList\RateLimit\OpenLibraryClientLimitExceeded;
@@ -54,9 +55,9 @@ final class LibraryController
         );
     }
 
-    public function delete(AuthenticatedUser $user, string $entryId): JsonResponse
+    public function delete(AuthenticatedUser $user, string $entryId, ?LibraryDeleteDiagnostics $diagnostics = null): JsonResponse
     {
-        $this->library->delete($user, $entryId);
+        $this->library->delete($user, $entryId, $diagnostics);
 
         return JsonResponse::noContent();
     }

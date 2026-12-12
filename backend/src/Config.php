@@ -8,6 +8,13 @@ use MyFunList\Infrastructure\DatabaseUnavailable;
 
 final class Config
 {
+    public static function release(): ?string
+    {
+        $path = dirname(__DIR__) . '/.release';
+        $release = is_file($path) ? trim((string) @file_get_contents($path, length: 42)) : '';
+        return preg_match('/^[a-f0-9]{40}$/D', $release) === 1 ? $release : null;
+    }
+
     public static function database(): array
     {
         $values = [];

@@ -286,6 +286,12 @@ For `open-library/book`, first add resolves only an unexpired trusted search sna
 New entries return 201 with `added: true`; duplicates return 200 with `added: false`.
 Use `userMedia.id` from responses as `entryId` for updates and deletion.
 
+Matched Library DELETE requests write a private PHP diagnostic with a server-generated request ID, UTC time,
+release when available, route template, application status, allowlisted error code, and the last observed phase
+and transaction outcome. A confirmed commit records PDO success. The application status records the response
+PHP prepared. An absent event is inconclusive unless gateway evidence establishes that it never forwarded the
+request. After an ambiguous response, use fresh authenticated Library and Custom List reads to check persisted state.
+
 Statuses are media-specific; personal ratings are nullable values from 0.5 to 10 in 0.5-point increments.
 Provider ratings are separate from personal ratings.
 

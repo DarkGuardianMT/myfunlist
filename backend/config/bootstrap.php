@@ -25,8 +25,9 @@ use MyFunList\Http\JsonResponse;
 use MyFunList\Http\Middleware\AuthMiddleware;
 use MyFunList\Http\Middleware\RateLimitMiddleware;
 use MyFunList\Http\Router;
-use MyFunList\Library\LibraryService;
+use MyFunList\Library\LibraryDeleteDiagnostics;
 use MyFunList\Library\LibraryImportService;
+use MyFunList\Library\LibraryService;
 use MyFunList\Lists\ListService;
 use MyFunList\Lists\ListSharingService;
 use MyFunList\Provider\CurlProviderHttpClient;
@@ -139,9 +140,22 @@ $router->add('POST', '/api/v1/library/import', $middleware->requireUser(
 $router->add('PATCH', '/api/v1/library/{entryId}', $middleware->requireUser(
     $middleware->csrf([$library, 'update']),
 ));
-$router->add('DELETE', '/api/v1/library/{entryId}', $middleware->requireUser(
-    $middleware->csrf([$library, 'delete']),
-));
+$libraryDelete = new LibraryDeleteDiagnostics();
+$deleteWithCsrf = $middleware->csrf(
+    static fn (AuthenticatedUser $user, string $entryId): JsonResponse => $library->delete($user, $entryId, $libraryDelete),
+);
+$deleteWithAuth = $middleware->requireUser(
+    static function (AuthenticatedUser $user, string $entryId) use ($deleteWithCsrf, $libraryDelete): JsonResponse {
+        $libraryDelete->phase('csrf');
+        return $deleteWithCsrf($user, $entryId);
+    },
+);
+$router->add('DELETE', LibraryDeleteDiagnostics::ROUTE,
+    static function (string $entryId) use ($deleteWithAuth, $libraryDelete): JsonResponse {
+        $libraryDelete->start();
+        return $deleteWithAuth($entryId);
+    },
+);
 $router->add('GET', '/api/v1/lists', $middleware->requireUser([$lists, 'all']));
 $router->add('GET', '/api/v1/lists/memberships', $middleware->requireUser([$lists, 'memberships']));
 $router->add('POST', '/api/v1/lists', $middleware->requireUser(
@@ -227,4 +241,4 @@ foreach ($tierListsEnabled ? ['lists', 'tier-lists'] : ['lists'] as $kind) {
 
 return new Application($router, [
     $tierListsPath, '/api/v1/list-sharing', '/api/v1/shared', '/api/v1/profile', '/api/v1/public-profiles', '/api/v1/community',
-]);
+], $libraryDelete);

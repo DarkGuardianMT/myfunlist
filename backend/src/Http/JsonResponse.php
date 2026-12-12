@@ -44,6 +44,11 @@ final class JsonResponse
         return new self($this->status, $this->payload, array_replace($this->headers, $headers));
     }
 
+    public function errorCode(): ?string
+    {
+        return $this->payload['error']['code'] ?? null;
+    }
+
     public function body(): string
     {
         return $this->payload === null

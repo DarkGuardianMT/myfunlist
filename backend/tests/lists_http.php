@@ -17,7 +17,8 @@ final class ListsHttpClient
 
     public function request(string $method, string $path, array|string|null $body = null, ?string $token = null,
         ?string $shareToken = null, ?int $coverRevision = null, string $imageType = 'image/png',
-        ?string $expectedAccount = null, ?int $fixtureClient = null, bool $coverUploadsOff = false): array
+        ?string $expectedAccount = null, ?int $fixtureClient = null, bool $coverUploadsOff = false,
+        ?string $libraryFixture = null): array
     {
         $headers = ['Accept: application/json'];
         if (is_string($body)) {
@@ -37,6 +38,7 @@ final class ListsHttpClient
         if ($expectedAccount !== null) $headers[] = 'X-Account-ID: ' . $expectedAccount;
         if ($fixtureClient !== null) $headers[] = 'X-Fixture-Client: ' . $fixtureClient;
         if ($coverUploadsOff) $headers[] = 'X-Fixture-Cover-Uploads: off';
+        if ($libraryFixture !== null) $headers[] = 'X-Fixture-Library-Outcome: ' . $libraryFixture;
         if ($this->cookies !== []) {
             $pairs = [];
             foreach ($this->cookies as $name => $value) {
@@ -124,7 +126,7 @@ $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
     'OPEN_LIBRARY_PILOT_ENABLED' => 'false',
 ]);
 $process = proc_open(
-    [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', 'public', 'tests/support/resource_http_router.php'],
+    [PHP_BINARY, '-d', 'error_log=', '-S', '127.0.0.1:' . $port, '-t', 'public', 'tests/support/resource_http_router.php'],
     [0 => ['pipe', 'r'], 1 => ['file', $serverLog, 'a'], 2 => ['file', $serverLog, 'a']],
     $pipes,
     dirname(__DIR__),
@@ -460,11 +462,58 @@ try {
     $beforeCascade = $a->request('GET', '/api/v1/lists/' . $listId)['json']['data']['list'];
     $unrelatedA = $a->request('GET', '/api/v1/lists/' . $unrelatedListId)['json']['data']['list'];
     $unrelatedBefore = $b->request('GET', '/api/v1/lists/' . $otherListId)['json']['data']['list'];
+    $readLibraryState = static function () use ($a, $listId, $secondListId): array {
+        return array_map(static function (string $path) use ($a): array {
+            $response = $a->request('GET', $path);
+            verifyLists($response['status'] === 200, 'Library and membership checks require fresh successful reads.');
+            return $response['json']['data'];
+        }, ['/api/v1/library', '/api/v1/lists/' . $listId, '/api/v1/lists/' . $secondListId, '/api/v1/lists/memberships']);
+    };
+    $beforeFailure = $readLibraryState();
+    clearstatcache(true, $serverLog);
+    $logOffset = filesize($serverLog);
+    verifyLists($logOffset !== false, 'Expected a private HTTP fixture log.');
+    $entryPath = '/api/v1/library/' . $entryIds['book'];
+    $failure = $a->request('DELETE', $entryPath, null, $aToken, libraryFixture: 'database-unavailable');
+    verifyLists($failure['status'] === 503 && $failure['json'] === [
+        'error' => ['code' => 'service_unavailable', 'message' => 'Service unavailable.'],
+    ], 'A database initialization failure must keep the existing Library DELETE error response.');
+    verifyLists($readLibraryState() === $beforeFailure,
+        'A pre-delete failure must preserve the Library, memberships, and list counts and timestamps.');
+
     usleep(2000);
-    verifyLists($a->request('DELETE', '/api/v1/library/' . $entryIds['book'], null, $aToken)['status'] === 204,
-        'Library removal must still work.');
-    $afterLibraryRemoval = $a->request('GET', '/api/v1/lists/' . $listId)['json']['data'];
-    $secondAfterCascade = $a->request('GET', '/api/v1/lists/' . $secondListId)['json']['data'];
+    $ambiguous = $a->request('DELETE', $entryPath, null, $aToken, libraryFixture: 'replace-after-commit');
+    verifyLists($ambiguous['status'] === 503 && $ambiguous['json']['error']['code'] === 'fixture_gateway_unavailable',
+        'The fixture must replace the committed response with a 503.');
+    $failedRead = $a->request('GET', '/api/v1/library', libraryFixture: 'database-unavailable');
+    verifyLists($failedRead['status'] === 503, 'A failed follow-up read must leave the result unconfirmed.');
+    [$libraryAfterRetry, $afterLibraryRemoval, $secondAfterCascade, $membershipsAfterRetry] = $readLibraryState();
+    verifyLists(!in_array($entryIds['book'], array_column(array_column($libraryAfterRetry, 'userMedia'), 'id'), true)
+        && !in_array($entryIds['book'], array_column($membershipsAfterRetry['memberships'], 'userMediaId'), true),
+        'Read-only recovery must see the actual deletion and all membership cascades after a replaced response.');
+
+    $diagnostics = file_get_contents($serverLog, offset: $logOffset);
+    preg_match_all('/Library DELETE: (\{[^\r\n]+\})/', (string) $diagnostics, $events);
+    verifyLists(count($events[1]) === 2, 'The fixture must log both DELETEs and no follow-up reads.');
+    [$failedEvent, $committedEvent] = array_map(
+        static fn (string $json): array => json_decode($json, true, flags: JSON_THROW_ON_ERROR),
+        $events[1],
+    );
+    foreach ([$failedEvent, $committedEvent] as $event) {
+        verifyLists(array_keys($event) === [
+            'request_id', 'time_utc', 'release', 'route', 'status', 'error_code', 'phase', 'transaction_outcome',
+        ] && preg_match('/^[a-f0-9]{32}$/D', $event['request_id']) === 1
+            && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D', $event['time_utc']) === 1
+            && $event['release'] === Config::release()
+            && $event['route'] === '/api/v1/library/{entryId}',
+            'DELETE diagnostics must contain only the allowlisted fields and fixed route template.');
+    }
+    verifyLists($failedEvent['request_id'] !== $committedEvent['request_id']
+        && $failedEvent['status'] === 503 && $failedEvent['error_code'] === 'service_unavailable'
+        && $failedEvent['phase'] === 'auth' && $failedEvent['transaction_outcome'] === 'not_started'
+        && $committedEvent['status'] === 204 && $committedEvent['error_code'] === null
+        && $committedEvent['phase'] === 'commit' && $committedEvent['transaction_outcome'] === 'confirmed',
+        'Private diagnostics must distinguish pre-delete failure from a committed DELETE with a replaced response.');
     $unrelatedAAfter = $a->request('GET', '/api/v1/lists/' . $unrelatedListId)['json']['data']['list'];
     $unrelatedAfter = $b->request('GET', '/api/v1/lists/' . $otherListId)['json']['data']['list'];
     verifyLists($afterLibraryRemoval['list']['itemCount'] === 3
