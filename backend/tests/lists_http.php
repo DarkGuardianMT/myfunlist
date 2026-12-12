@@ -529,6 +529,22 @@ try {
     $countById->execute([$entryIds['book']]);
     verifyLists((int) $countById->fetchColumn() === 0,
         'Library deletion must remove user_media.');
+
+    clearstatcache(true, $serverLog);
+    $rollbackLogOffset = filesize($serverLog);
+    verifyLists($rollbackLogOffset !== false, 'Expected a separate log checkpoint for the missing entry DELETE.');
+    $missingEntry = $a->request('DELETE', $entryPath, null, $aToken);
+    verifyLists($missingEntry['status'] === 404 && $missingEntry['json'] === [
+        'error' => ['code' => 'entry_not_found', 'message' => 'Library entry not found.'],
+    ], 'Deleting the now-absent Library entry must return the existing 404 response.');
+    $rollbackLog = file_get_contents($serverLog, offset: $rollbackLogOffset);
+    preg_match_all('/Library DELETE: (\{[^\r\n]+\})/', (string) $rollbackLog, $rollbackEvents);
+    verifyLists(count($rollbackEvents[1]) === 1, 'The missing entry DELETE must emit exactly one diagnostic.');
+    $rollbackEvent = json_decode($rollbackEvents[1][0], true, flags: JSON_THROW_ON_ERROR);
+    verifyLists($rollbackEvent['status'] === 404 && $rollbackEvent['error_code'] === 'entry_not_found'
+        && $rollbackEvent['phase'] === 'transaction' && $rollbackEvent['transaction_outcome'] === 'rolled_back',
+        'The missing entry diagnostic must record a rollback after the transaction started.');
+
     $countById = $database->prepare('SELECT COUNT(*) FROM list_items WHERE user_media_id = ?');
     $countById->execute([$entryIds['book']]);
     verifyLists((int) $countById->fetchColumn() === 0,
