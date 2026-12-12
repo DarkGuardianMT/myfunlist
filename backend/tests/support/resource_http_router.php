@@ -65,5 +65,25 @@ namespace {
         $_ENV['TMDB_API_TOKEN'] = 'synthetic-only';
         $GLOBALS['fixtureAdmissionTime'] = (int) $client < 30 ? 2000000000 : 2000000060;
     }
+    $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+    $libraryDelete = $method === 'DELETE' && preg_match('~^/api/v1/library/[0-9]+$~D', (string) $path) === 1;
+    $libraryRead = $method === 'GET' && $path === '/api/v1/library';
+    $libraryFixture = $_SERVER['HTTP_X_FIXTURE_LIBRARY_OUTCOME'] ?? '';
+    if (($libraryDelete || $libraryRead) && $libraryFixture === 'database-unavailable') {
+        $_ENV['DB_PORT'] = 'fixture-invalid';
+    }
+
+    $replaceResponse = $libraryDelete && $libraryFixture === 'replace-after-commit';
+    if ($replaceResponse) ob_start();
     require dirname(__DIR__, 2) . '/public/index.php';
+    if ($replaceResponse) {
+        $body = ob_get_clean();
+        if (http_response_code() !== 204 || $body !== '') {
+            throw new \RuntimeException('Expected an empty 204 before replacing the fixture response.');
+        }
+        http_response_code(503);
+        header('Content-Type: application/json; charset=utf-8');
+        echo '{"error":{"code":"fixture_gateway_unavailable","message":"Fixture response replaced."}}';
+    }
 }

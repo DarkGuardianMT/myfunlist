@@ -203,10 +203,14 @@ final class LibraryService
         }
     }
 
-    public function delete(AuthenticatedUser $user, string $entryId): void
+    public function delete(AuthenticatedUser $user, string $entryId, ?LibraryDeleteDiagnostics $diagnostics = null): void
     {
+        $diagnostics?->phase('library_database');
         $connection = $this->connection();
+        $diagnostics?->phase('begin_transaction');
+        $diagnostics?->transactionOutcome('unknown');
         $connection->beginTransaction();
+        $diagnostics?->phase('transaction');
         try {
             if ($this->entries()->findById($user->id, $entryId, true) === null) {
                 throw self::missingEntry();
@@ -216,10 +220,13 @@ final class LibraryService
             if (!$this->entries()->delete($user->id, $entryId)) {
                 throw self::missingEntry();
             }
-            $connection->commit();
+            $diagnostics?->phase('commit');
+            if ($connection->commit()) {
+                $diagnostics?->transactionOutcome('confirmed');
+            }
         } catch (Throwable $exception) {
-            if ($connection->inTransaction()) {
-                $connection->rollBack();
+            if ($connection->inTransaction() && $connection->rollBack()) {
+                $diagnostics?->transactionOutcome('rolled_back');
             }
             throw $exception;
         }

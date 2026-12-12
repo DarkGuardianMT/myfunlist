@@ -273,6 +273,50 @@ test('API failure restores visibility, announces the uncertain outcome and suppo
   assert.equal(deletes(state).length, 2)
 })
 
+test('a replaced commit response converges after refreshing and retrying a failed Library read', async (t) => {
+  const state = backend()
+  state.handlers.set('DELETE /api/v1/library/100', () => {
+    state.items = state.items.filter((item) => item.userMedia.id !== '100')
+    return fail(503, 'fixture_gateway_unavailable')
+  })
+  const { view } = await page()
+  await useLists().loadMemberships()
+  await view.get('#remove-library-100').trigger('click')
+  t.mock.timers.tick(7999)
+  await flushPromises()
+  assert.equal(deletes(state).length, 0)
+  assert.equal(undo(view).exists(), true)
+  t.mock.timers.tick(1)
+  await flushPromises()
+  assert.equal(deletes(state).length, 1)
+  assert.equal(cards(view).length, 4)
+  assert.match(view.findComponent(Notices).get('[role="alert"]').text(), /could not be confirmed.*Refresh/)
+  assert.equal(panel(view).find('button[aria-label^="Undo"]').exists(), false)
+
+  // Simuleer een browserrefresh met een schone app terwijl de serverstaat behouden blijft.
+  view.unmount()
+  mounted.splice(mounted.indexOf(view), 1)
+  resetLibrary()
+  resetLists()
+  state.handlers.set('GET /api/v1/library', () => fail(503, 'service_unavailable'))
+  const fresh = await page()
+  const alert = fresh.view.get('.library-empty[role="alert"]')
+  assert.match(alert.text(), /Your Library could not be loaded/)
+  assert.equal(library.isLibraryLoaded.value, false)
+
+  state.handlers.delete('GET /api/v1/library')
+  await alert.get('button').trigger('click')
+  await flushPromises()
+  await useLists().loadMemberships()
+  assert.equal(cards(fresh.view).length, 3)
+  assert.equal(fresh.view.find('#remove-library-100').exists(), false)
+  assert.equal(useLists().isListMember('1', '100'), false)
+  assert.equal(useLists().isListMember('1', '101'), true)
+  assert.deepEqual(state.calls.filter(({ method }) => method !== 'GET'), [
+    { path: '/api/v1/library/100', method: 'DELETE' },
+  ])
+})
+
 test('Light and Dark use theme tokens and Undo retains a 44px keyboard-focusable target', async () => {
   backend()
   const { view } = await page()

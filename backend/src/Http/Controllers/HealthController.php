@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MyFunList\Http\Controllers;
 
+use MyFunList\Config;
 use MyFunList\Http\JsonResponse;
 use MyFunList\Infrastructure\Database;
 
@@ -18,9 +19,8 @@ final class HealthController
         $this->database->check();
 
         $data = ['status' => 'ok'];
-        $path = dirname(__DIR__, 3) . '/.release';
-        $release = is_file($path) ? trim((string) file_get_contents($path, length: 42)) : '';
-        if (preg_match('/^[a-f0-9]{40}$/D', $release) === 1) {
+        $release = Config::release();
+        if ($release !== null) {
             $data['release'] = $release;
         }
         return JsonResponse::data($data, headers: ['Cache-Control' => 'no-store']);
