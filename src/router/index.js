@@ -10,6 +10,7 @@ import RegisterView from '../views/RegisterView.vue'
 import MediaDetailView from '../views/MediaDetailView.vue'
 import { browsingScrollBehavior, rememberBrowsingPosition, rememberDetailOrigin } from './browsingContext.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
+import { accountRecoveryEnabled } from '../services/accountRecovery.js'
 
 const tierListSection = { render: () => null }
 const router = createRouter({
@@ -37,6 +38,11 @@ const router = createRouter({
     { path: '/profile', component: ProfileView },
     { path: '/login', component: LoginView },
     { path: '/register', component: RegisterView },
+    ...(accountRecoveryEnabled ? [
+      { path: '/forgot-password', component: () => import('../views/ForgotPasswordView.vue') },
+      { path: '/reset-password', component: () => import('../views/ResetPasswordView.vue') },
+      { path: '/verify-email', component: () => import('../views/VerifyEmailView.vue') },
+    ] : []),
   ],
 })
 

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use MyFunList\Http\Application;
+use MyFunList\Auth\AccountRecoveryService;
 use MyFunList\Auth\AuthService;
 use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Auth\PasswordHasher;
@@ -10,6 +11,7 @@ use MyFunList\Auth\ProfileService;
 use MyFunList\Auth\PublicProfileService;
 use MyFunList\Community\CommunityService;
 use MyFunList\Domain\MediaRules;
+use MyFunList\Http\Controllers\AccountRecoveryController;
 use MyFunList\Http\Controllers\AuthController;
 use MyFunList\Http\Controllers\DiscoverController;
 use MyFunList\Http\Controllers\HealthController;
@@ -123,6 +125,24 @@ $router->add('GET', '/api/v1/profile/username-availability', $middleware->requir
 $router->add('POST', '/api/v1/account/password', $middleware->requireUser(
     $middleware->csrf($limits->user('password_user', [$profile, 'changePassword'])),
 ));
+$recoveryPath = '/api/v1/auth/recovery';
+$verificationPath = '/api/v1/account/email-verification';
+if (($_ENV['ACCOUNT_RECOVERY_ENABLED'] ?? $_SERVER['ACCOUNT_RECOVERY_ENABLED'] ?? getenv('ACCOUNT_RECOVERY_ENABLED')) === 'true') {
+    $recovery = new AccountRecoveryController(new AccountRecoveryService($database, $users, $passwords, $limiter));
+    $router->add('POST', $recoveryPath . '/request', $middleware->csrf(
+        $middleware->releaseSession($limits->ip('reset_request_ip', [$recovery, 'requestReset'])),
+    ));
+    $router->add('POST', $recoveryPath . '/reset', $middleware->csrf(
+        $middleware->releaseSession($limits->ip('reset_submit_ip', [$recovery, 'resetPassword'])),
+    ));
+    $router->add('GET', $verificationPath, $middleware->requireUser([$recovery, 'verificationStatus']));
+    $router->add('POST', $verificationPath . '/request', $middleware->requireUser($middleware->csrf(
+        $middleware->releaseSession($limits->user('verify_request_user', [$recovery, 'requestVerification'])),
+    )));
+    $router->add('POST', $verificationPath . '/confirm', $middleware->requireUser($middleware->csrf(
+        $middleware->releaseSession($limits->user('verify_submit_user', [$recovery, 'confirmVerification'])),
+    )));
+}
 $router->add('GET', '/api/v1/library', $middleware->requireUser([$library, 'list']));
 $router->add('POST', '/api/v1/library', $middleware->requireUser(
     $middleware->csrf($middleware->releaseSession(
@@ -241,4 +261,5 @@ foreach ($tierListsEnabled ? ['lists', 'tier-lists'] : ['lists'] as $kind) {
 
 return new Application($router, [
     $tierListsPath, '/api/v1/list-sharing', '/api/v1/shared', '/api/v1/profile', '/api/v1/public-profiles', '/api/v1/community',
+    $recoveryPath, $verificationPath,
 ], $libraryDelete);

@@ -2,6 +2,12 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Account recovery review candidate — 12 December 2026
+
+The first slice adds Forgot Password for verified addresses and lets existing users verify their current address from Profile. The migration preserves legacy login and sessions. Reset replaces the password and revokes sessions for that account in one transaction. Email-first registration is a follow-up.
+
+Guarded loopback MariaDB 10.4.32 checks covered migration, existing auth, rate limits and recovery HTTP with a fake transport. Isolated headless Chromium passed the recovery flows on desktop and mobile. Live sender configuration, Hostinger delivery and the controlled staging walkthrough remain pending. [Recovery contract and verification](DEVELOPMENT.md#account-recovery-and-email-verification)
+
 ## Custom Tier List covers review candidate
 
 PR #36 adds a browser crop editor and preserves the existing PNG storage and automatic generation. Owner-only custom covers use a private, default-off backend switch. Shared boards and discovery retain the existing safe fallback. The operator removal procedure needs specific authorization, and first activation still needs verified host capacity and recovery evidence. [Custom cover contracts](TIER_LISTS_DESIGN.md#custom-covers) · [Activation gates](DEPLOYMENT.md#custom-tier-list-cover-activation)
