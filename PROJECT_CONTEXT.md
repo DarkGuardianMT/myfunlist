@@ -29,6 +29,8 @@ Future PR numbers are provisional. Credential-specific longer-window budgets and
 
 PHP sessions and CSRF protect private state. Password changes revoke older sessions through the migration 012 session version. Private work stays account-scoped, including legacy import continuations. Library loading and retry are independent of sign-in. Deferred Remove/Undo keeps memberships intact until deletion commits, then reconciles open Custom Lists. [Account and Library contracts](docs/DEVELOPMENT.md#account-and-library-reliability) · [Removal and Undo](docs/LIBRARY_REMOVE_UNDO.md)
 
+The Account Recovery review candidate adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 preserves current sign-in and session versions. The feature ships disabled and uses fake mail for local acceptance. Staging delivery and email-first registration are separate follow-ups. [Account recovery](docs/DEVELOPMENT.md#account-recovery-and-email-verification)
+
 ## Search, navigation and caching
 
 Desktop navigation is Discover, Library, Lists and Community, with Home on the logo. Mobile adds Home to the same destinations in its bottom bar. Lists opens My Lists at `/lists`, with Custom Lists preselected and a Tier Lists tab at `/tier-lists` when enabled. Each type retains its own creation flow, details, editor and sharing links. [Navigation and Lists hub](docs/DEVELOPMENT.md#navigation-and-lists-hub)

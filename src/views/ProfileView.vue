@@ -3,7 +3,9 @@ import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuth } from '../composables/useAuth.js'
 import PublicProfileSettings from '../components/PublicProfileSettings.vue'
+import EmailVerificationSettings from '../components/EmailVerificationSettings.vue'
 import { getProfilePreview } from '../services/publicProfiles.js'
+import { accountRecoveryEnabled } from '../services/accountRecovery.js'
 
 const router = useRouter()
 const { currentUser, isAuthLoading, logout, changePassword } = useAuth()
@@ -112,6 +114,7 @@ async function savePassword() {
             <div><dt>Email</dt><dd>{{ currentUser.email }}</dd></div>
             <div><dt>Member since</dt><dd>{{ memberSince }}</dd></div>
           </dl>
+          <EmailVerificationSettings v-if="accountRecoveryEnabled" :key="currentUser.id" :account-id="currentUser.id" />
           <h3 class="profile-password-heading">Change password</h3>
           <form @submit.prevent="savePassword">
             <label for="profile-current-password">Current password</label>

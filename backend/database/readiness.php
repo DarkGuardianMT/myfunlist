@@ -57,4 +57,20 @@ return [
         'innodbTables' => ['tier_list_covers', 'tier_list_cover_quota'],
         'singletonRows' => ['tier_list_cover_quota'],
     ],
+    '014_add_account_recovery' => [
+        'columns' => ['users.email_verified_at', 'users.password_reset_at',
+            'account_recovery_tokens.digest', 'account_recovery_tokens.email_digest',
+            'account_recovery_tokens.session_version', 'account_recovery_tokens.purpose', 'account_recovery_tokens.expires_at',
+            'account_mail_queue.requested_email', 'account_mail_queue.purpose', 'account_mail_queue.session_version',
+            'account_mail_queue.queued_at', 'account_mail_queue.available_at', 'account_mail_queue.expires_at'],
+        'objects' => ['account_recovery_tokens.fk_recovery_token_owner', 'account_mail_queue.fk_account_mail_owner',
+            'account_mail_queue.chk_account_mail_queue_fields'],
+        'coveringIndexes' => [
+            'account_recovery_tokens.PRIMARY' => ['digest'],
+            'account_recovery_tokens.idx_recovery_token_owner' => ['user_id', 'purpose'],
+            'account_recovery_tokens.idx_recovery_token_expiry' => ['expires_at'],
+            'account_mail_queue.idx_account_mail_queue_expiry' => ['expires_at'],
+        ],
+        'innodbTables' => ['account_mail_queue', 'account_recovery_tokens'],
+    ],
 ];
