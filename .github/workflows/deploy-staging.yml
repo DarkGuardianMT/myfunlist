@@ -7,6 +7,7 @@ on:
     paths-ignore:
       - '.github/workflows/deploy-staging.yml'
       - '.github/workflows/staging-migration-014-preflight.yml'
+      - '.github/workflows/staging-migration-014-restore.yml'
       - 'scripts/diagnostics/staging-migration-014.php'
       - 'scripts/deploy/staging-release.sh'
       - 'scripts/deploy/staging-migration-014.sh'
