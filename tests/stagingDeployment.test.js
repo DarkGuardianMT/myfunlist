@@ -73,10 +73,15 @@ prepare_migration_014() {
 migrate_014_under_gate() {
   gate_is_live
   test "$(git -C "$checkout" rev-parse HEAD)" = "$previous"
-  test "$FAIL_ACTIVATION" != coverage || { say_error 'Fixture restore does not cover drained staging'; return 1; }
+  case "$FAIL_ACTIVATION" in
+    coverage|drift) say_error 'Fixture restore does not cover drained staging'; return 1 ;;
+  esac
   printf 'started' > "$state/migration-014-started"
   test "$FAIL_ACTIVATION" != migration || { say_error 'Fixture migration failed'; return 1; }
   printf 'verified' > "$state/migration-014-verified"
+}
+probe_pending_migration_014() {
+  test "$FAIL_ACTIVATION" != drift
 }
 `)
   }
@@ -301,11 +306,23 @@ test('a failed manual backup does not enter maintenance or activate files', linu
   f.verifyPrivateAndPublicFiles()
 })
 
-test('a restore coverage mismatch stops before DDL and leaves maintenance active', linuxOnly, context => {
+test('a coverage mismatch stops before DDL and restores access after verifying the old release and ledger', linuxOnly, context => {
   const f = fixture(context, { migrationRollout: true })
   const result = f.deploy(f.release, 'coverage', f.previous)
   assert.equal(result.status, 1, result.stderr)
   assert.match(result.stderr, /Fixture restore does not cover drained staging/)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
+  assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active')))
+  assert.ok(!existsSync(join(f.home, 'myfunlist-incoming-1-1/recovered/migration-014-started')))
+  assert.match(result.stdout, /Original access rules restored/)
+  f.verifyPrivateAndPublicFiles()
+})
+
+test('database drift before DDL leaves maintenance active for recovery', linuxOnly, context => {
+  const f = fixture(context, { migrationRollout: true })
+  const result = f.deploy(f.release, 'drift', f.previous)
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Migration rollout stopped/)
   assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
   assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active/migration-014-started')))
   assert.match(f.read('web/.htaccess'), /staged activation/)

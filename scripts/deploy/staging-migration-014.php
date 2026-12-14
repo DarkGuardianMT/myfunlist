@@ -132,7 +132,7 @@ try {
         $db->exec("SET SESSION time_zone = '+00:00', collation_connection = 'utf8mb4_unicode_ci'");
         verifyOriginalSchema($db, 'myfunlist_test', $live);
         $schema = layout($db);
-        requireCheck(implode("\n", array_keys($schema)) . "\n" === file_get_contents("$private/tables"));
+        requireCheck($schema === json_decode(file_get_contents("$private/schema.json"), true, flags: JSON_THROW_ON_ERROR));
         privateWrite("$backup/restore.json", json_encode([
             'layout' => $schema,
             'rows' => snapshot($db, $schema),
@@ -167,6 +167,7 @@ try {
         privateWrite("$private/database", "$name\n");
         privateWrite("$private/identity.sql", SchemaReadiness::TARGET_IDENTITY_QUERY . ";\n");
         privateWrite("$private/tables", implode("\n", array_keys($existing)) . "\n");
+        privateWrite("$private/schema.json", json_encode($existing, JSON_THROW_ON_ERROR));
         $allocated = (int) $db->query('SELECT COALESCE(SUM(data_length + index_length), 0)
             FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn();
         privateWrite("$private/required-kib", max(524288, (int) ceil(4 * $allocated / 1024)) . "\n");

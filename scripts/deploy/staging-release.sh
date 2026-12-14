@@ -92,8 +92,11 @@ on_exit() {
     return "$status"
   fi
   if [[ -n "$migration_previous" && -f "$state/guard" ]]; then
-    say_error 'Migration rollout stopped. Preserve the access gate and inspect the private rollout state, migration ledger and schema before retrying.'
-    return "$status"
+    if [[ -e "$state/migration-014-started" || -e "$state/activating" ]] ||
+      ! gate_is_live || ! probe_pending_migration_014 || ! verify_https release "$previous" private no; then
+      say_error 'Migration rollout stopped. Preserve the access gate and inspect the private rollout state, migration ledger and schema before retrying.'
+      return "$status"
+    fi
   fi
   if [[ -f "$state/activating" ]]; then
     if ! restore_files; then
@@ -110,7 +113,8 @@ on_exit() {
     fi
     echo 'Previous application files were restored and verified. Database was untouched.'
   fi
-  if restore_access && wait_for_access 401; then
+  if restore_access && wait_for_access 401 &&
+    { [[ -z "$migration_previous" ]] || verify_https release "$previous" public no; }; then
     mv -T "$state" "$input/recovered"
     echo 'Original access rules restored.'
   else
