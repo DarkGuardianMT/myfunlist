@@ -3,6 +3,11 @@ name: Deploy staging
 on:
   push:
     branches: [main]
+    # Een wijziging die alleen de migratiecontrole toevoegt of wijzigt, activeert geen release.
+    paths-ignore:
+      - '.github/workflows/deploy-staging.yml'
+      - '.github/workflows/staging-migration-014-preflight.yml'
+      - 'scripts/diagnostics/staging-migration-014.php'
 
 permissions:
   contents: read

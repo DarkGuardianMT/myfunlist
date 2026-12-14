@@ -1,0 +1,112 @@
+name: Staging migration 014 preflight (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_reviewed:
+        description: Confirm owner approval for the read-only staging preflight
+        type: boolean
+        required: true
+        default: false
+      expected_staging_sha:
+        description: Full SHA of the currently deployed staging release
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_reviewed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      EXPECTED_STAGING_SHA: ${{ inputs.expected_staging_sha }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out reviewed preflight
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure pinned staging SSH
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_PORT: ${{ secrets.STAGING_PORT }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_HOST_KEY: ${{ secrets.STAGING_SSH_HOST_KEY }}
+        run: |
+          umask 077
+          node scripts/diagnostics/configure-preflight-ssh.mjs
+
+      - name: Check staging identity, ledger and migration 014 objects
+        run: |
+          set -euo pipefail
+          if [[ ! "$EXPECTED_STAGING_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'A full expected staging release SHA is required.'
+            exit 1
+          fi
+
+          versions=()
+          for file in backend/database/migrations/*.php; do
+            version=${file##*/}
+            version=${version%.php}
+            [[ "$version" =~ ^[0-9]{3}_[a-z0-9_]+$ ]] || exit 1
+            versions+=("$version")
+          done
+
+          remote='cd "$HOME/myfunlist-stage/backend" && test "$(git rev-parse HEAD)" = '
+          remote+="'$EXPECTED_STAGING_SHA' || exit 3; "
+          remote+='pin="$HOME/myfunlist-staging-database.identity"; '
+          remote+='if [ ! -f "$pin" ] || [ -L "$pin" ] || [ "$(stat -c "%u:%a" "$pin")" != "$(id -u):600" ]; then echo pin_unavailable; exit 0; fi; '
+          remote+='exec timeout --kill-after=5s 40s php -d display_errors=0 -d log_errors=0 /dev/stdin "$pin" '
+          remote+="${versions[*]}"
+          result=0
+          report=$(timeout --kill-after=5s 70s ssh -F "$RUNNER_TEMP/staging-preflight/config" staging "$remote" \
+            < scripts/diagnostics/staging-migration-014.php 2>/dev/null) || result=$?
+          if [[ "$result" == 3 ]]; then
+            echo 'The expected staging checkout SHA could not be verified.'
+            exit 1
+          fi
+          if [[ "$result" != 0 ]]; then
+            echo 'The pinned SSH inspection did not complete.'
+            exit 1
+          fi
+
+          case "$report" in
+            pin_unavailable) echo 'The established staging database identity pin is unavailable or invalid.'; exit 1 ;;
+            pin_mismatch) echo 'The live database identity differs from the staging pin.'; exit 1 ;;
+            identity_unverified) echo 'The staging database identity could not be verified.'; exit 1 ;;
+            metadata_unavailable) echo 'Database identity matches the staging pin. Ledger or schema metadata could not be verified.'; exit 1 ;;
+            inventory_invalid) echo 'The reviewed migration inventory is incompatible with the migration 014 preflight.'; exit 1 ;;
+          esac
+          # Toon uitsluitend gevalideerde statussen, nooit de ruwe uitvoer van de host.
+          if [[ ! "$report" =~ ^(yes|no)(\ (yes|no)){6}$ ]]; then
+            echo 'The preflight returned an unrecognized response.'
+            exit 1
+          fi
+          read -r exact_ledger sole_pending partial email_verified password_reset tokens mail_queue <<< "$report"
+          printf '%s\n' \
+            'Database identity matches the staging pin.' \
+            "Ledger contains exactly 001–013: $exact_ledger" \
+            "014 is the sole pending migration: $sole_pending" \
+            "Partial 014 changes detected: $partial" \
+            "users.email_verified_at present: $email_verified" \
+            "users.password_reset_at present: $password_reset" \
+            "account_recovery_tokens present: $tokens" \
+            "account_mail_queue present: $mail_queue"
+          [[ "$exact_ledger" == yes && "$sole_pending" == yes && "$partial" == no ]]
+
+      - name: Remove runner SSH credentials
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/staging-preflight"
