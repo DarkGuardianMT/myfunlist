@@ -122,15 +122,16 @@ jobs:
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$release_run" =~ ^[0-9]+-[0-9]+$ ]]
           [[ "$OPEN_LIBRARY_EXPECTED_ACCESS_MODE" =~ ^(public|tester-only|disabled)$ ]]
           incoming="/home/u403470553/myfunlist-incoming-$release_run"
-          sources=(dist scripts/deploy/verify-https.php scripts/deploy/staging-release.sh)
+          migration_sources=()
           migration=''
           if [[ "${GITHUB_EVENT_NAME:-push}" == workflow_dispatch ]]; then
             [[ "$APPROVED_MAIN_SHA" == "$GITHUB_SHA" && "$APPROVED_STAGING_SHA" =~ ^[a-f0-9]{40}$ ]]
-            sources+=(scripts/deploy/staging-migration-014.sh scripts/deploy/staging-migration-014.php)
+            migration_sources+=(scripts/deploy/staging-migration-014.sh scripts/deploy/staging-migration-014.php)
             migration=" '$APPROVED_STAGING_SHA'"
           fi
           ssh -F "$ssh_config" staging "mkdir -m 700 -- '$incoming'"
-          rsync -rtz -e "ssh -F $ssh_config" "${sources[@]}" "staging:$incoming/"
+          rsync -rtz -e "ssh -F $ssh_config" dist scripts/deploy/verify-https.php \
+            scripts/deploy/staging-release.sh "${migration_sources[@]}" "staging:$incoming/"
           ssh -F "$ssh_config" staging "chmod 600 -- '$incoming/staging-release.sh' &&
             exec bash '$incoming/staging-release.sh' '$GITHUB_SHA' '$OPEN_LIBRARY_EXPECTED_ACCESS_MODE' '$release_run'$migration"
 

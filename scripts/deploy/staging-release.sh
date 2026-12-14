@@ -45,16 +45,16 @@ wait_for_access() {
 }
 
 verify_https() {
-  local phase=$1 expected=$2 scope=$3 check_pilot=${4:-yes} output=${5:-$state} attempt health page pilot
+  local phase=$1 expected=$2 scope=$3 check_pilot=${4:-yes} attempt health page pilot
   for attempt in {1..4}; do
-    health=$(http_status "$output/health.json" /api/v1/health "$scope") || health=000
-    page=$(http_status "$output/index.html" / "$scope") || page=000
+    health=$(http_status "$state/health.json" /api/v1/health "$scope") || health=000
+    page=$(http_status "$state/index.html" / "$scope") || page=000
     if [[ "$health" == 200 && "$page" == 200 ]] &&
-      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$output" "$expected" "$mode"; then
+      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$state" "$expected" "$mode"; then
       if [[ "$check_pilot" == no ]]; then return 0; fi
       # Raak de gedeelde pilotlimiet maar één keer per verificatiefase.
-      pilot=$(http_status "$output/pilot.json" /api/v1/pilot/open-library/search "$scope") || pilot=000
-      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$output" "$expected" "$mode" "$pilot"
+      pilot=$(http_status "$state/pilot.json" /api/v1/pilot/open-library/search "$scope") || pilot=000
+      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$state" "$expected" "$mode" "$pilot"
       return "$?"
     fi
     sleep 4
@@ -206,7 +206,8 @@ deploy() {
       { say_error 'The current staging checkout differs from the approved migration baseline.'; return 1; }
     regular "$input/staging-migration-014.sh" && regular "$input/staging-migration-014.php" || return 1
     source "$input/staging-migration-014.sh"
-    verify_https release "$previous" public yes "$input"
+    # Voor de publieke nulmeting bestaat de onderhoudsmap nog niet.
+    ( state=$input; verify_https release "$previous" public )
     prepare_migration_014
   else
     verify_candidate_schema
