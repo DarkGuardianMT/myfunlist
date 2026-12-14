@@ -45,15 +45,16 @@ wait_for_access() {
 }
 
 verify_https() {
-  local phase=$1 expected=$2 scope=$3 attempt health page pilot
+  local phase=$1 expected=$2 scope=$3 check_pilot=${4:-yes} output=${5:-$state} attempt health page pilot
   for attempt in {1..4}; do
-    health=$(http_status "$state/health.json" /api/v1/health "$scope") || health=000
-    page=$(http_status "$state/index.html" / "$scope") || page=000
+    health=$(http_status "$output/health.json" /api/v1/health "$scope") || health=000
+    page=$(http_status "$output/index.html" / "$scope") || page=000
     if [[ "$health" == 200 && "$page" == 200 ]] &&
-      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$state" "$expected" "$mode"; then
+      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$output" "$expected" "$mode"; then
+      if [[ "$check_pilot" == no ]]; then return 0; fi
       # Raak de gedeelde pilotlimiet maar één keer per verificatiefase.
-      pilot=$(http_status "$state/pilot.json" /api/v1/pilot/open-library/search "$scope") || pilot=000
-      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$state" "$expected" "$mode" "$pilot"
+      pilot=$(http_status "$output/pilot.json" /api/v1/pilot/open-library/search "$scope") || pilot=000
+      php -d display_errors=0 -d log_errors=0 "$input/verify-https.php" "$phase" "$output" "$expected" "$mode" "$pilot"
       return "$?"
     fi
     sleep 4
@@ -88,6 +89,10 @@ on_exit() {
   if (( status == 0 )) || [[ "$owns_state" != yes ]]; then return "$status"; fi
   if [[ -f "$state/published" ]]; then
     say_error 'Activation passed behind maintenance. Inspect public access and the retained release state before retrying.'
+    return "$status"
+  fi
+  if [[ -n "$migration_previous" && -f "$state/guard" ]]; then
+    say_error 'Migration rollout stopped. Preserve the access gate and inspect the private rollout state, migration ledger and schema before retrying.'
     return "$status"
   fi
   if [[ -f "$state/activating" ]]; then
@@ -145,10 +150,17 @@ activate_files() {
   mv -fT "$state/index.next" "$web/index.html"
 }
 
+verify_candidate_schema() {
+  php -d display_errors=0 -d log_errors=0 "$input/candidate/backend/bin/verify-schema.php" \
+    "$home/myfunlist-staging-database.identity" "$checkout/backend"
+  echo 'Candidate dependencies, platform and database schema verified before activation.'
+}
+
 deploy() {
   release=$1
   mode=$2
   run=$3
+  migration_previous=${4:-}
   [[ "$release" =~ ^[a-f0-9]{40}$ && "$run" =~ ^[0-9]+-[0-9]+$ && "$mode" =~ ^(public|tester-only|disabled)$ ]]
   input="$home/myfunlist-incoming-$run"
   state="$home/myfunlist-deployment-active"
@@ -185,9 +197,16 @@ deploy() {
   git -C "$checkout" archive "$release" backend | tar -xf - -C "$input/candidate"
   composer --working-dir="$input/candidate/backend" install --no-dev --no-interaction --prefer-dist --no-progress --optimize-autoloader
   composer --working-dir="$input/candidate/backend" check-platform-reqs --no-dev
-  php -d display_errors=0 -d log_errors=0 "$input/candidate/backend/bin/verify-schema.php" \
-    "$home/myfunlist-staging-database.identity" "$checkout/backend"
-  echo 'Candidate dependencies, platform and database schema verified before activation.'
+  if [[ -n "$migration_previous" ]]; then
+    [[ "$migration_previous" =~ ^[a-f0-9]{40}$ && "$previous" == "$migration_previous" ]] ||
+      { say_error 'The current staging checkout differs from the approved migration baseline.'; return 1; }
+    regular "$input/staging-migration-014.sh" && regular "$input/staging-migration-014.php" || return 1
+    source "$input/staging-migration-014.sh"
+    verify_https release "$previous" public yes "$input"
+    prepare_migration_014
+  else
+    verify_candidate_schema
+  fi
 
   mkdir "$state"
   owns_state=yes
@@ -223,13 +242,28 @@ deploy() {
   gate_is_live
   wait_for_access 503
   [[ "$(http_status /dev/null / public)" == 503 ]]
-  verify_https baseline "$previous" private
+  if [[ -n "$migration_previous" ]]; then
+    # De pilotprobe kan limiettellers wijzigen nadat de back-up is genomen.
+    verify_https release "$previous" private no
+  else
+    verify_https baseline "$previous" private
+  fi
   sleep 30
   require_current
   gate_is_live
 
+  if [[ -n "$migration_previous" ]]; then
+    migrate_014_under_gate
+    verify_candidate_schema
+    require_current
+    gate_is_live
+  fi
   activate_files
   verify_https release "$release" private
+  if [[ -n "$migration_previous" ]]; then
+    [[ "$(http_status /dev/null /api/v1/account/email-verification private)" == 404 ]] ||
+      { say_error 'The candidate Account Recovery route is not confirmed disabled. Keep staging gated.'; return 1; }
+  fi
   # Na vrijgave kunnen nieuwe schrijfacties starten. Een fout na dit punt vraagt handmatige beoordeling.
   touch "$state/published"
   restore_access
