@@ -11,7 +11,7 @@ const verifier = fileURLToPath(new URL('../scripts/deploy/verify-https.php', imp
 const workflow = fileURLToPath(new URL('../.github/workflows/deploy-staging.yml', import.meta.url))
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
 
-function fixture(context, { migrationChange = false } = {}) {
+function fixture(context, { migrationChange = false, migrationRollout = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'myfunlist-deploy-'))
   context.after(() => rmSync(home, { recursive: true, force: true }))
   const checkout = join(home, 'checkout')
@@ -42,6 +42,10 @@ function fixture(context, { migrationChange = false } = {}) {
     put('checkout/backend/database/migrations/002_fixture.php', '<?php return ["new fixture"];')
     git('add', 'backend/database/migrations')
   }
+  if (migrationRollout) {
+    put('checkout/backend/database/migrations/014_add_account_recovery.php', '<?php return ["new fixture"];')
+    git('add', 'backend/database/migrations')
+  }
   git('commit', '-qam', 'candidate')
   const release = git('rev-parse', 'HEAD')
   git('clone', '-q', '--bare', '.', join(home, 'origin'))
@@ -56,7 +60,31 @@ function fixture(context, { migrationChange = false } = {}) {
   writeFileSync(join(home, 'myfunlist-staging-database.identity'), 'synthetic identity', { mode: 0o600 })
   put('web/api/index.php', 'existing bridge')
   put('web/.htaccess', 'original rules')
-  put('web/index.html', 'old application')
+  put('web/index.html', migrationRollout ? `<meta name="myfunlist-release" content="${previous}">` : 'old application')
+  if (migrationRollout) {
+    put('checkout/backend/.release', previous)
+    put('myfunlist-incoming-1-1/staging-migration-014.php', '<?php // shell fixture')
+    put('myfunlist-incoming-1-1/staging-migration-014.sh', `
+prepare_migration_014() {
+  test "$FAIL_ACTIVATION" != backup || { say_error 'Fixture backup failed'; return 1; }
+  cmp -s "$web/.htaccess" <(printf 'original rules')
+  echo 'Fixture backup and restore verified'
+}
+migrate_014_under_gate() {
+  gate_is_live
+  test "$(git -C "$checkout" rev-parse HEAD)" = "$previous"
+  case "$FAIL_ACTIVATION" in
+    coverage|drift) say_error 'Fixture restore does not cover drained staging'; return 1 ;;
+  esac
+  printf 'started' > "$state/migration-014-started"
+  test "$FAIL_ACTIVATION" != migration || { say_error 'Fixture migration failed'; return 1; }
+  printf 'verified' > "$state/migration-014-verified"
+}
+probe_pending_migration_014() {
+  test "$FAIL_ACTIVATION" != drift
+}
+`)
+  }
   put('web/assets/main-12345678.js', 'old asset')
   put('myfunlist-incoming-1-1/dist/assets/main-87654321.js', 'new asset')
   put('myfunlist-incoming-1-1/dist/index.html', `<meta name="myfunlist-release" content="${release}">`)
@@ -99,6 +127,8 @@ elif [[ "$target" == */api/v1/health ]]; then
 elif [[ "$target" == */pilot/open-library/search ]]; then
   printf '{"error":{"code":"validation_error"}}' > "$out"
   printf 422
+elif [[ "$target" == */account/email-verification ]]; then
+  if [[ "$FAIL_ACTIVATION" == recovery ]]; then printf 401; else printf 404; fi
 else
   if [[ "$FAIL_ACTIVATION" == frontend && -f "$FIXTURE_CHECKOUT/backend/.release" ]]; then
     printf 'stale frontend' > "$out"
@@ -107,24 +137,29 @@ else
   fi
   printf 200
 fi`)
-  function deploy(candidate, fail = 'no') {
+  function deploy(candidate, fail = 'no', expectedPrevious = '') {
     return spawnSync('bash', ['-c', `
       source "$RELEASE_SCRIPT"
       home="$FIXTURE_HOME" checkout="$FIXTURE_CHECKOUT" web="$FIXTURE_WEB" origin=https://fixture.invalid
-      deploy "$1" public 1-1
-    `, 'fixture', candidate], {
+      deploy "$1" public 1-1 "$2"
+    `, 'fixture', candidate, expectedPrevious], {
       encoding: 'utf8',
       timeout: 20000,
       env: { ...process.env, PATH: `${executables}:${process.env.PATH}`, RELEASE_SCRIPT: releaseScript,
         FIXTURE_HOME: home, FIXTURE_CHECKOUT: checkout, FIXTURE_WEB: web, FAIL_ACTIVATION: fail },
     })
   }
-  function deployThroughWorkflow() {
+  function deployThroughWorkflow(expectedPrevious = '') {
     const runner = join(home, 'runner')
     renameSync(input, runner)
     const runnerScripts = join(runner, 'scripts/deploy')
     mkdirSync(runnerScripts, { recursive: true })
     renameSync(join(runner, 'verify-https.php'), join(runnerScripts, 'verify-https.php'))
+    if (expectedPrevious) {
+      for (const file of ['staging-migration-014.sh', 'staging-migration-014.php']) {
+        renameSync(join(runner, file), join(runnerScripts, file))
+      }
+    }
     // Alleen de locaties veranderen. Het echte Bash-ingangspunt en de uitrol blijven intact.
     const script = readFileSync(releaseScript, 'utf8')
       .replace('home=/home/u403470553', 'home="$FIXTURE_HOME"')
@@ -157,6 +192,8 @@ exec /usr/bin/flock "$@"`)
       env: {
         ...process.env, PATH: `${executables}:${process.env.PATH}`, RUNNER_TEMP: runner,
         GITHUB_SHA: release, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', OPEN_LIBRARY_EXPECTED_ACCESS_MODE: 'public',
+        GITHUB_EVENT_NAME: expectedPrevious ? 'workflow_dispatch' : 'push',
+        APPROVED_MAIN_SHA: release, APPROVED_STAGING_SHA: expectedPrevious,
         REMOTE_INPUT: '/home/u403470553/myfunlist-incoming-1-1', FIXTURE_INPUT: input,
         FIXTURE_HOME: home, FIXTURE_CHECKOUT: checkout, FIXTURE_WEB: web, FAIL_ACTIVATION: 'no',
       },
@@ -246,3 +283,59 @@ test('a failure after a migration change keeps maintenance and the previous appl
   assert.equal(f.read('myfunlist-deployment-active/vendor.previous/version'), 'old dependencies')
   assert.match(f.read('web/.htaccess'), /staged activation/)
 })
+
+test('manual migration keeps the original gate provenance and deploys after gated verification', linuxOnly, context => {
+  const f = fixture(context, { migrationRollout: true })
+  const result = f.deployThroughWorkflow(f.previous)
+  assert.ifError(result.error)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /Fixture backup and restore verified/)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.release)
+  assert.equal(f.read('myfunlist-previous-release/migration-014-verified'), 'verified')
+  assert.equal(f.read('myfunlist-previous-release/access.previous'), 'original rules')
+  f.verifyPrivateAndPublicFiles()
+})
+
+test('a failed manual backup does not enter maintenance or activate files', linuxOnly, context => {
+  const f = fixture(context, { migrationRollout: true })
+  const result = f.deploy(f.release, 'backup', f.previous)
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Fixture backup failed/)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
+  assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active')))
+  f.verifyPrivateAndPublicFiles()
+})
+
+test('a coverage mismatch stops before DDL and restores access after verifying the old release and ledger', linuxOnly, context => {
+  const f = fixture(context, { migrationRollout: true })
+  const result = f.deploy(f.release, 'coverage', f.previous)
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Fixture restore does not cover drained staging/)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
+  assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active')))
+  assert.ok(!existsSync(join(f.home, 'myfunlist-incoming-1-1/recovered/migration-014-started')))
+  assert.match(result.stdout, /Original access rules restored/)
+  f.verifyPrivateAndPublicFiles()
+})
+
+test('database drift before DDL leaves maintenance active for recovery', linuxOnly, context => {
+  const f = fixture(context, { migrationRollout: true })
+  const result = f.deploy(f.release, 'drift', f.previous)
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /Migration rollout stopped/)
+  assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
+  assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active/migration-014-started')))
+  assert.match(f.read('web/.htaccess'), /staged activation/)
+})
+
+for (const failure of ['migration', 'recovery']) {
+  test(`manual rollout retains the gate and evidence on ${failure} failure`, linuxOnly, context => {
+    const f = fixture(context, { migrationRollout: true })
+    const result = f.deploy(f.release, failure, f.previous)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /Migration rollout stopped/)
+    assert.equal(f.git('rev-parse', 'HEAD'), failure === 'migration' ? f.previous : f.release)
+    assert.equal(f.read('myfunlist-deployment-active/migration-014-started'), 'started')
+    assert.match(f.read('web/.htaccess'), /staged activation/)
+  })
+}
