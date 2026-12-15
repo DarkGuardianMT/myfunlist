@@ -315,8 +315,10 @@ try {
 
         $stage = 'managed restore import and verification';
         requireCheck($restore->query('SHOW FULL TABLES')->fetchAll() === []);
+        // De dump bevat berekende waarden; de native sessiemodus laat MariaDB die opnieuw berekenen.
+        // De vergelijking met de stilgezette bron controleert daarna elke waarde.
         $restore->exec("SET SESSION time_zone = '+00:00', collation_connection = 'utf8mb4_unicode_ci',
-            sql_mode = 'STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO', foreign_key_checks = 0");
+            sql_mode = 'NO_AUTO_VALUE_ON_ZERO', foreign_key_checks = 0");
         foreach (managedRestoreStatements($archive, $originalDdl) as $statement) {
             $restore->exec($statement);
         }

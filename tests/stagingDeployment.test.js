@@ -11,6 +11,7 @@ const releaseScript = fileURLToPath(new URL('../scripts/deploy/staging-release.s
 const verifier = fileURLToPath(new URL('../scripts/deploy/verify-https.php', import.meta.url))
 const workflow = fileURLToPath(new URL('../.github/workflows/deploy-staging.yml', import.meta.url))
 const migrationVerifier = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.php', import.meta.url))
+const migrationScript = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.sh', import.meta.url))
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
 
 test('managed restore accepts table rows and rejects SQL outside the pinned table definitions', context => {
@@ -83,6 +84,55 @@ test('managed restore requires only literal grants on the dedicated database', (
   check([usage, required + ' WITH GRANT OPTION'], 'no')
   check([usage, required, 'GRANT reader TO `restore`@`localhost`'], 'no')
   check([usage, required, 'GRANT SELECT ON *.* TO `restore`@`localhost`'], 'no')
+})
+
+test('manual preparation gates the backup on the managed target and the import on the archive checksum', linuxOnly, context => {
+  const script = String.raw`
+set -euo pipefail
+source "$1"
+home=$2
+input="$home/incoming"
+mkdir "$input"
+checkout="$home/checkout"
+previous=old
+release=new
+run=1-1
+git() {
+  if [[ "$3" == diff ]]; then
+    printf 'A\tbackend/database/migrations/014_add_account_recovery.php\n'
+  fi
+}
+probe_pending_migration_014() { echo preflight; }
+migration_014_php() {
+  echo "$1"
+  [[ "$1" != managed-target || "$FAILURE" != target ]]
+}
+take_migration_014_backup() {
+  echo backup
+  mkdir "$migration_backup"
+  (
+    cd "$migration_backup"
+    printf 'fixture' > database.sql.gz
+    sha256sum database.sql.gz > database.sql.gz.sha256
+    if [[ "$FAILURE" == archive ]]; then printf 'changed' > database.sql.gz; fi
+  )
+}
+prepare_migration_014
+`
+  for (const [failure, status, steps] of [
+    ['target', 1, ['preflight', 'managed-target']],
+    ['archive', 1, ['preflight', 'managed-target', 'backup']],
+    ['', 0, ['preflight', 'managed-target', 'backup', 'managed-restore']],
+  ]) {
+    const home = mkdtempSync(join(tmpdir(), 'myfunlist-managed-gate-'))
+    context.after(() => rmSync(home, { recursive: true, force: true }))
+    const result = spawnSync('bash', ['-c', script, 'test', migrationScript, home], {
+      encoding: 'utf8', env: { ...process.env, FAILURE: failure },
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, status, result.stderr)
+    assert.deepEqual(result.stdout.trim().split('\n'), steps)
+  }
 })
 
 function fixture(context, { migrationChange = false, migrationRollout = false } = {}) {
