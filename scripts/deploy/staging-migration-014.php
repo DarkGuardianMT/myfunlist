@@ -248,7 +248,7 @@ function recordVerifiedRestore(PDO $db, string $database, string $live, string $
     ], JSON_THROW_ON_ERROR));
 }
 
-if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
+if (defined('MYFUNLIST_MIGRATION_014_LIBRARY') && MYFUNLIST_MIGRATION_014_LIBRARY === true) {
     return;
 }
 
@@ -302,7 +302,8 @@ try {
         $stage = 'managed restore archive and SQL validation';
         $archive = "$backup/database.sql.gz";
         $hash = hash_file('sha256', $archive);
-        requireCheck(hash_equals($pin, trim(file_get_contents("$backup/database.identity"))));
+        requireCheck(hash_equals($pin, trim(file_get_contents("$backup/database.identity")))
+            && hash_equals($hash . '  database.sql.gz', trim(file_get_contents("$archive.sha256"))));
         requireCheck((int) $db->query('SELECT COUNT(*) FROM information_schema.key_column_usage
             WHERE table_schema = DATABASE() AND BINARY referenced_table_schema <> BINARY DATABASE()')->fetchColumn() === 0);
         $db->exec("SET SESSION sql_quote_show_create = 1, sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
@@ -324,7 +325,7 @@ try {
         // De dump bevat berekende waarden; de native sessiemodus laat MariaDB die opnieuw berekenen.
         // De vergelijking met de stilgezette bron controleert daarna elke waarde.
         $restore->exec("SET SESSION time_zone = '+00:00', collation_connection = 'utf8mb4_unicode_ci',
-            sql_mode = 'NO_AUTO_VALUE_ON_ZERO', foreign_key_checks = 0");
+            sql_mode = 'NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION', foreign_key_checks = 0");
         foreach (managedRestoreStatements($archive, $originalDdl) as $statement) {
             $restore->exec($statement);
         }

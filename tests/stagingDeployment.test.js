@@ -14,6 +14,12 @@ const migrationVerifier = fileURLToPath(new URL('../scripts/deploy/staging-migra
 const migrationScript = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.sh', import.meta.url))
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
 
+test('migration verifier fails closed unless called with arguments or explicitly loaded as a library', () => {
+  const result = spawnSync('php', ['-r', 'require $argv[1];', migrationVerifier], { encoding: 'utf8' })
+  assert.ifError(result.error)
+  assert.equal(result.status, 2, result.stderr)
+})
+
 test('managed restore accepts table rows and rejects SQL outside the pinned table definitions', context => {
   const directory = mkdtempSync(join(tmpdir(), 'myfunlist-restore-sql-'))
   context.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -39,6 +45,7 @@ test('managed restore accepts table rows and rejects SQL outside the pinned tabl
   const check = sql => {
     writeFileSync(archive, gzipSync(sql))
     return spawnSync('php', ['-r', String.raw`
+      define('MYFUNLIST_MIGRATION_014_LIBRARY', true);
       require $argv[1];
       try {
           $statements = iterator_to_array(managedRestoreStatements($argv[2], json_decode($argv[3], true)));
@@ -75,6 +82,7 @@ test('managed restore requires only literal grants on the dedicated database', (
   const required = 'GRANT SELECT, INSERT, CREATE ON `account\\_restore014`.* TO `restore`@`localhost`'
   const check = (grants, expected) => {
     const result = spawnSync('php', ['-r', String.raw`
+      define('MYFUNLIST_MIGRATION_014_LIBRARY', true);
       require $argv[1];
       echo managedRestoreGrants(json_decode($argv[2], true), 'account_restore014') ? 'yes' : 'no';
     `, migrationVerifier, JSON.stringify(grants)], { encoding: 'utf8' })

@@ -205,9 +205,9 @@ prepare_migration_014() {
   mkdir -m 700 -- "$migration_private"
   git -C "$checkout" show "$release:scripts/diagnostics/staging-migration-014.php" > "$migration_private/preflight.php"
   probe_pending_migration_014
-  migration_014_php managed-target
+  migration_014_php managed-target || return 1
   take_migration_014_backup
-  (cd "$migration_backup"; sha256sum --status -c database.sql.gz.sha256)
+  (cd "$migration_backup" && sha256sum --status -c database.sql.gz.sha256) || return 1
   migration_014_php managed-restore
 }
 
