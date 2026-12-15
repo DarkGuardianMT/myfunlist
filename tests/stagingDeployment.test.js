@@ -4,12 +4,86 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
 import test from 'node:test'
 
 const releaseScript = fileURLToPath(new URL('../scripts/deploy/staging-release.sh', import.meta.url))
 const verifier = fileURLToPath(new URL('../scripts/deploy/verify-https.php', import.meta.url))
 const workflow = fileURLToPath(new URL('../.github/workflows/deploy-staging.yml', import.meta.url))
+const migrationVerifier = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.php', import.meta.url))
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
+
+test('managed restore accepts table rows and rejects SQL outside the pinned table definitions', context => {
+  const directory = mkdtempSync(join(tmpdir(), 'myfunlist-restore-sql-'))
+  context.after(() => rmSync(directory, { recursive: true, force: true }))
+  const archive = join(directory, 'fixture.sql.gz')
+  const ddl = [
+    'CREATE TABLE `users` (',
+    '  `id` bigint(20) NOT NULL,',
+    '  `payload` varbinary(8) NOT NULL',
+    ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+  ].join('\n')
+  const fixture = [
+    '/*M!999999\\- enable the sandbox mode */',
+    '/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;',
+    ddl.replace('DEFAULT CHARSET', 'AUTO_INCREMENT=12 DEFAULT CHARSET') + ';',
+    "INSERT INTO `users` VALUES (1,'a\\'b');",
+    'INSERT INTO `users` VALUES (2,0x89504E4700FF);',
+    '/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;',
+    '-- Dump completed on 2026-12-15 0:00:00',
+    '',
+  ]
+  const check = sql => {
+    writeFileSync(archive, gzipSync(sql))
+    return spawnSync('php', ['-r', String.raw`
+      require $argv[1];
+      try {
+          $statements = iterator_to_array(managedRestoreStatements($argv[2], json_decode($argv[3], true)));
+          exit(count($statements) === 3 ? 0 : 2);
+      } catch (RuntimeException) {
+          exit(1);
+      }
+    `, migrationVerifier, archive, JSON.stringify({ users: ddl })], { encoding: 'utf8' })
+  }
+  const run = check(fixture.join('\n'))
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+  for (const statement of [
+    'USE `other`;',
+    '/*!100000 USE `other` */;',
+    'INSERT INTO `other`.`users` VALUES (1,0x00);',
+    'INSERT INTO `users` VALUES (1,(SELECT payload FROM `other`.`users`));',
+    'INSERT INTO `users` VALUES (1,0x00); DROP TABLE `other`.`users`;',
+    'INSERT INTO `users` VALUES (1,LOAD_FILE(0x2F));',
+    'INSERT INTO `users` VALUES (1,0x00) /* comment */;',
+    'DROP TABLE `users`;',
+  ]) {
+    assert.equal(check([...fixture.slice(0, 5), statement, ...fixture.slice(5)].join('\n')).status, 1, statement)
+  }
+  assert.equal(check(fixture.join('\n').replace('varbinary(8)', 'blob')).status, 1)
+  assert.equal(check(fixture.slice(0, -2).join('\n') + '\n').status, 1)
+})
+
+test('managed restore requires only literal grants on the dedicated database', () => {
+  const usage = 'GRANT USAGE ON *.* TO `restore`@`localhost`'
+  const required = 'GRANT SELECT, INSERT, CREATE ON `account\\_restore014`.* TO `restore`@`localhost`'
+  const check = (grants, expected) => {
+    const result = spawnSync('php', ['-r', String.raw`
+      require $argv[1];
+      echo managedRestoreGrants(json_decode($argv[2], true), 'account_restore014') ? 'yes' : 'no';
+    `, migrationVerifier, JSON.stringify(grants)], { encoding: 'utf8' })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, expected)
+  }
+  check([usage, required], 'yes')
+  check([usage, required.replace('\\_', '_')], 'no')
+  check([usage, required.replace('SELECT', 'SELECT, DROP')], 'no')
+  check([usage, required.replace('account\\_restore014', 'other')], 'no')
+  check([usage, required + ' WITH GRANT OPTION'], 'no')
+  check([usage, required, 'GRANT reader TO `restore`@`localhost`'], 'no')
+  check([usage, required, 'GRANT SELECT ON *.* TO `restore`@`localhost`'], 'no')
+})
 
 function fixture(context, { migrationChange = false, migrationRollout = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'myfunlist-deploy-'))

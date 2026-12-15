@@ -111,6 +111,143 @@ function migrationConnection(string $pinPath): PDO
     }
 }
 
+function managedRestoreGrants(array $grants, string $database): bool
+{
+    // Een niet-geëscapet liggend streepje in een databasegrant is een wildcard.
+    $scope = '`' . str_replace('_', '\\_', $database) . '`.*';
+    $privileges = [];
+    foreach ($grants as $grant) {
+        if (stripos($grant, 'GRANT OPTION') !== false
+            || preg_match('/\AGRANT ([A-Z ,]+) ON (\S+) TO [^\r\n]+\z/', $grant, $parts) !== 1) {
+            return false;
+        }
+        if ($parts[1] === 'USAGE' && $parts[2] === '*.*') {
+            continue;
+        }
+        if ($parts[2] !== $scope) {
+            return false;
+        }
+        array_push($privileges, ...explode(', ', $parts[1]));
+    }
+    return array_diff(['SELECT', 'CREATE', 'INSERT'], $privileges) === []
+        && array_diff($privileges, ['SELECT', 'CREATE', 'INSERT', 'REFERENCES']) === [];
+}
+
+function managedRestoreConnection(array $live, string $livePin, string $pinPath, string &$stage): array
+{
+    $stage = 'private managed restore configuration';
+    $base = dirname($pinPath) . '/myfunlist-staging-014-restore';
+    foreach (["$base.env", "$base.identity"] as $file) {
+        requireCheck(is_file($file) && !is_link($file) && (fileperms($file) & 0777) === 0600
+            && fileowner($file) === fileowner($pinPath));
+    }
+    $pin = trim(file_get_contents("$base.identity"));
+    $target = Dotenv::parse(file_get_contents("$base.env"));
+    requireCheck(count($target) === 3 && isset($target['DB_DATABASE'], $target['DB_USERNAME'], $target['DB_PASSWORD']));
+    $name = $target['DB_DATABASE'];
+    requireCheck(preg_match('/\A(?:[a-zA-Z0-9]+_)?restore014\z/', $name) === 1
+        && strcasecmp($name, $live['database']) !== 0 && preg_match('/\A[a-zA-Z0-9_]+\z/', $target['DB_USERNAME']) === 1
+        && $target['DB_USERNAME'] !== $live['username'] && $target['DB_PASSWORD'] !== ''
+        && preg_match('/\A[a-f0-9]{64}\z/', $pin) === 1 && !hash_equals($livePin, $pin));
+
+    $stage = 'managed restore database identity';
+    $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $live['host'], $live['port'], $name);
+    $db = new PDO($dsn, $target['DB_USERNAME'], $target['DB_PASSWORD'], [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false, PDO::MYSQL_ATTR_MULTI_STATEMENTS => false, PDO::ATTR_TIMEOUT => 5,
+    ]);
+    verifyTarget($db, $pin);
+    requireCheck($db->query('SELECT DATABASE()')->fetchColumn() === $name);
+
+    $stage = 'managed restore login scope';
+    [$user, $role] = $db->query('SELECT CURRENT_USER(), CURRENT_ROLE()')->fetch(PDO::FETCH_NUM);
+    requireCheck(str_starts_with($user, $target['DB_USERNAME'] . '@') && $role === null
+        && managedRestoreGrants($db->query('SHOW GRANTS')->fetchAll(PDO::FETCH_COLUMN), $name)
+        && $db->query('SHOW GRANTS FOR PUBLIC')->fetchAll(PDO::FETCH_COLUMN) === []);
+
+    $stage = 'empty managed restore database';
+    requireCheck($db->query('SHOW FULL TABLES')->fetchAll() === []);
+    return [$db, $name, $pin];
+}
+
+function restoreDdl(string $ddl, string $table): string
+{
+    requireCheck(str_starts_with($ddl, 'CREATE TABLE ' . identifier($table) . " (\n")
+        && preg_match('/\n\) ENGINE=InnoDB(?: AUTO_INCREMENT=\d+)? DEFAULT CHARSET=\w+(?: COLLATE=\w+)?\z/', $ddl) === 1
+        && !str_contains($ddl, '/*'));
+    return preg_replace('/(\n\) ENGINE=InnoDB) AUTO_INCREMENT=\d+ /', '$1 ', $ddl);
+}
+
+function managedRestoreStatements(string $archive, array $originalDdl): Generator
+{
+    $stream = gzopen($archive, 'rb');
+    requireCheck($stream !== false);
+    $created = [];
+    $ddl = '';
+    $table = '';
+    $complete = false;
+    // Waarden uit mariadb-dump, zonder functies, variabelen, identifiers of SQL-opdrachten.
+    $value = <<<'REGEX'
+(?:NULL|0x[0-9a-fA-F]+|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|'(?:[^'\\\r\n]++|\\[0bnrtZ\\'"])*+')
+REGEX;
+    try {
+        while (($line = gzgets($stream, 16 * 1024 * 1024)) !== false) {
+            requireCheck(str_ends_with($line, "\n"));
+            $line = rtrim($line, "\r\n");
+            if ($line === '') {
+                continue;
+            }
+            requireCheck(!$complete);
+            if ($ddl !== '') {
+                $ddl .= "\n$line";
+                requireCheck(strlen($ddl) < 1024 * 1024);
+                if (!str_ends_with($line, ';')) {
+                    continue;
+                }
+                requireCheck(restoreDdl(substr($ddl, 0, -1), $table) === $originalDdl[$table]);
+                yield $ddl;
+                $created[$table] = true;
+                $ddl = '';
+            } elseif (preg_match('/\ACREATE TABLE `([a-zA-Z0-9_]+)` \(\z/', $line, $parts) === 1) {
+                $table = $parts[1];
+                requireCheck(isset($originalDdl[$table]) && !isset($created[$table]));
+                $ddl = $line;
+            } elseif (preg_match('/\AINSERT INTO `([a-zA-Z0-9_]+)` VALUES \(' . $value
+                . '(?:,' . $value . ')*+\);\z/', $line, $parts) === 1) {
+                requireCheck(isset($created[$parts[1]]));
+                yield $line;
+            } elseif (str_starts_with($line, '-- Dump completed on ')) {
+                $complete = true;
+            } else {
+                // De native client schrijft kop- en slotregels die deze PDO-sessie zelf instelt.
+                // Commentaar wordt nooit doorgestuurd, ook niet als MariaDB het kan uitvoeren.
+                requireCheck($line === '--' || str_starts_with($line, '-- ')
+                    || $line === '/*M!999999\\- enable the sandbox mode */'
+                    || preg_match('~\A/\*!\d{5,6} SET [a-zA-Z0-9_@, =\'+:-]+ \*/;\z~', $line) === 1);
+            }
+        }
+        requireCheck($complete && $ddl === '' && count($created) === count($originalDdl));
+    } finally {
+        gzclose($stream);
+    }
+}
+
+function recordVerifiedRestore(PDO $db, string $database, string $live, string $private, string $backup): void
+{
+    verifyOriginalSchema($db, $database, $live);
+    $schema = layout($db);
+    requireCheck($schema === json_decode(file_get_contents("$private/schema.json"), true, flags: JSON_THROW_ON_ERROR));
+    privateWrite("$backup/restore.json", json_encode([
+        'layout' => $schema,
+        'rows' => snapshot($db, $schema),
+        'archive' => hash_file('sha256', "$backup/database.sql.gz"),
+    ], JSON_THROW_ON_ERROR));
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
+    return;
+}
+
 if (PHP_SAPI !== 'cli' || $argc < 7) {
     exit(2);
 }
@@ -130,14 +267,7 @@ try {
         $server = $db->query('SELECT @@datadir, @@socket, @@skip_networking')->fetch(PDO::FETCH_NUM);
         requireCheck(array_map('strval', $server) === ["$restore/data/", "$restore/server.sock", '1']);
         $db->exec("SET SESSION time_zone = '+00:00', collation_connection = 'utf8mb4_unicode_ci'");
-        verifyOriginalSchema($db, 'myfunlist_test', $live);
-        $schema = layout($db);
-        requireCheck($schema === json_decode(file_get_contents("$private/schema.json"), true, flags: JSON_THROW_ON_ERROR));
-        privateWrite("$backup/restore.json", json_encode([
-            'layout' => $schema,
-            'rows' => snapshot($db, $schema),
-            'archive' => hash_file('sha256', "$backup/database.sql.gz"),
-        ], JSON_THROW_ON_ERROR));
+        recordVerifiedRestore($db, 'myfunlist_test', $live, $private, $backup);
         exit;
     }
 
@@ -157,6 +287,46 @@ try {
     $db = (new Database())->connect(5);
     verifyTarget($db, $pin);
     verifyOriginalSchema($db, $name, $live);
+
+    if ($phase === 'managed-target' || $phase === 'managed-restore') {
+        [$restore, $target, $restorePin] = managedRestoreConnection($config, $pin, $pinPath, $stage);
+        if ($phase === 'managed-target') {
+            echo "Managed restore target verified for identity, scoped login and empty schema.\n";
+            exit;
+        }
+
+        $stage = 'managed restore archive and SQL validation';
+        $archive = "$backup/database.sql.gz";
+        $hash = hash_file('sha256', $archive);
+        requireCheck(hash_equals($pin, trim(file_get_contents("$backup/database.identity"))));
+        requireCheck((int) $db->query('SELECT COUNT(*) FROM information_schema.key_column_usage
+            WHERE table_schema = DATABASE() AND BINARY referenced_table_schema <> BINARY DATABASE()')->fetchColumn() === 0);
+        $db->exec("SET SESSION sql_quote_show_create = 1, sql_mode = 'NO_AUTO_VALUE_ON_ZERO'");
+        $originalDdl = [];
+        $layout = json_decode(file_get_contents("$private/schema.json"), true, flags: JSON_THROW_ON_ERROR);
+        foreach (array_keys($layout) as $table) {
+            $ddl = $db->query('SHOW CREATE TABLE ' . identifier($table))->fetch(PDO::FETCH_NUM)[1];
+            $originalDdl[$table] = restoreDdl($ddl, $table);
+        }
+        foreach (managedRestoreStatements($archive, $originalDdl) as $statement) {
+            // Controleer het volledige archief voordat de eerste tabel wordt aangemaakt.
+        }
+        requireCheck(hash_equals($hash, hash_file('sha256', $archive)));
+
+        $stage = 'managed restore import and verification';
+        requireCheck($restore->query('SHOW FULL TABLES')->fetchAll() === []);
+        $restore->exec("SET SESSION time_zone = '+00:00', collation_connection = 'utf8mb4_unicode_ci',
+            sql_mode = 'STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO', foreign_key_checks = 0");
+        foreach (managedRestoreStatements($archive, $originalDdl) as $statement) {
+            $restore->exec($statement);
+        }
+        $restore->exec('SET SESSION foreign_key_checks = 1');
+        requireCheck(hash_equals($hash, hash_file('sha256', $archive)));
+        verifyTarget($restore, $restorePin);
+        recordVerifiedRestore($restore, $target, $live, $private, $backup);
+        echo "Managed restore verified for archive, original schema and ledger. Private row digests recorded.\n";
+        exit;
+    }
 
     if ($phase === 'backup') {
         $stage = 'native backup preparation';
