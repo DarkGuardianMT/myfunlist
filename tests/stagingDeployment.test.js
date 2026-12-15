@@ -25,12 +25,14 @@ test('managed restore accepts table rows and rejects SQL outside the pinned tabl
     ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
   ].join('\n')
   const fixture = [
-    '/*M!999999\\- enable the sandbox mode */',
+    '/*M!999999\\- enable the sandbox mode */ ',
     '/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;',
+    '/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;',
     ddl.replace('DEFAULT CHARSET', 'AUTO_INCREMENT=12 DEFAULT CHARSET') + ';',
     "INSERT INTO `users` VALUES (1,'a\\'b');",
     'INSERT INTO `users` VALUES (2,0x89504E4700FF);',
     '/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;',
+    '/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */;',
     '-- Dump completed on 2026-12-15 0:00:00',
     '',
   ]
@@ -49,9 +51,12 @@ test('managed restore accepts table rows and rejects SQL outside the pinned tabl
   const run = check(fixture.join('\n'))
   assert.ifError(run.error)
   assert.equal(run.status, 0, run.stderr)
+  const escapedRow = fixture.join('\n').replace('0x89504E4700FF', "'" + '\\nX'.repeat(1_000_000) + "'")
+  assert.equal(check(escapedRow).status, 0)
   for (const statement of [
     'USE `other`;',
     '/*!100000 USE `other` */;',
+    '/*M!100000 USE `other` */;',
     'INSERT INTO `other`.`users` VALUES (1,0x00);',
     'INSERT INTO `users` VALUES (1,(SELECT payload FROM `other`.`users`));',
     'INSERT INTO `users` VALUES (1,0x00); DROP TABLE `other`.`users`;',

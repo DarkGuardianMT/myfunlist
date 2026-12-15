@@ -190,6 +190,7 @@ function managedRestoreStatements(string $archive, array $originalDdl): Generato
     $value = <<<'REGEX'
 (?:NULL|0x[0-9a-fA-F]+|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|'(?:[^'\\\r\n]++|\\[0bnrtZ\\'"])*+')
 REGEX;
+    $previousLimit = ini_set('pcre.backtrack_limit', '33554432');
     try {
         while (($line = gzgets($stream, 16 * 1024 * 1024)) !== false) {
             requireCheck(str_ends_with($line, "\n"));
@@ -222,12 +223,15 @@ REGEX;
                 // De native client schrijft kop- en slotregels die deze PDO-sessie zelf instelt.
                 // Commentaar wordt nooit doorgestuurd, ook niet als MariaDB het kan uitvoeren.
                 requireCheck($line === '--' || str_starts_with($line, '-- ')
-                    || $line === '/*M!999999\\- enable the sandbox mode */'
-                    || preg_match('~\A/\*!\d{5,6} SET [a-zA-Z0-9_@, =\'+:-]+ \*/;\z~', $line) === 1);
+                    || rtrim($line, ' ') === '/*M!999999\\- enable the sandbox mode */'
+                    || preg_match('~\A/\*(?:!\d{5,6}|M!\d{6}) SET [a-zA-Z0-9_@, =\'+:-]+ \*/ *;\z~', $line) === 1);
             }
         }
         requireCheck($complete && $ddl === '' && count($created) === count($originalDdl));
     } finally {
+        if ($previousLimit !== false) {
+            ini_set('pcre.backtrack_limit', $previousLimit);
+        }
         gzclose($stream);
     }
 }
@@ -308,8 +312,10 @@ try {
             $ddl = $db->query('SHOW CREATE TABLE ' . identifier($table))->fetch(PDO::FETCH_NUM)[1];
             $originalDdl[$table] = restoreDdl($ddl, $table);
         }
+        $packetLimit = (int) $restore->query('SELECT @@max_allowed_packet')->fetchColumn();
         foreach (managedRestoreStatements($archive, $originalDdl) as $statement) {
-            // Controleer het volledige archief voordat de eerste tabel wordt aangemaakt.
+            // Controleer SQL en de pakketgrootte voordat de eerste tabel wordt aangemaakt.
+            requireCheck(strlen($statement) + 1 <= $packetLimit);
         }
         requireCheck(hash_equals($hash, hash_file('sha256', $archive)));
 
