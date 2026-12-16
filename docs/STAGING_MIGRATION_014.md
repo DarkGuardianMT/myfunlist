@@ -1,6 +1,8 @@
 # Staging migration 014 rollout
 
-The read-only migration preflight stays separate from the owner-approved manual mode of **Deploy staging**. Review the exact PR diff and confirm that every changed path is covered by the workflow's main-push filter before merging the rollout tooling alone. A push that also includes a path outside that filter still triggers the normal staging deployment. After merging, use the new full main SHA. The old deployment run targets a different commit.
+Migration 014 was applied to staging on 16 December 2026. The procedure below records the controlled rollout and the checks for the managed restore target. [Release evidence](PROJECT_HISTORY.md#account-recovery-schema-staging-release--16-december-2026)
+
+The read-only migration preflight stays separate from the owner-approved manual mode of **Deploy staging**. The main-push path filter lets the owner merge changes confined to the listed rollout tooling before a separate dispatch. A push that also changes a path outside that list triggers the normal staging deployment. A manual rollout requires the full reviewed main SHA and the full currently served staging SHA.
 
 ## Before dispatch
 
@@ -24,7 +26,7 @@ The read-only migration preflight stays separate from the owner-approved manual 
 
 ## Execution and recovery
 
-The [historical restore diagnostic](../.github/workflows/staging-migration-014-restore.yml) remains pinned to the socket-only restore toolchain and the archive from run 49394209158. The manual rollout uses a fresh archive and the separately pinned managed database. This archive contains table definitions and rows for an empty target.
+The manual rollout validates a fresh private archive containing table definitions and rows before importing into the separately pinned, empty managed restore database.
 
 - The pinned SSH connection and server lock serialize preparation and activation. Before maintenance the rollout verifies both database pins, the login scope and the empty restore schema. It takes a native transactional backup and checks the target, archive integrity, dump completion and table coverage. It validates every statement before importing, allowing only the pinned source's table definitions and literal rows into the dedicated schema. The archive and restore evidence stay outside the web root.
 - The deploy script saves the normal staging access rules before installing its HTTPS gate. Once the gate is verified and prior requests have drained, it checks that the original schema and row counts and digests still match the managed restore. If they differ, stop for a fresh recovery decision. It checks current main again and applies 014 only when the exact expected ledger is present. The candidate verifier, recovery defaults, and original data comparisons must pass before activation. The same gate and the same saved access rules carry across the migration-to-release handoff. Traffic resumes only after behind-gate HTTPS and recovery-disabled verification. Public verification requires HTTP 200, API status `ok`, and both release markers on the approved SHA.

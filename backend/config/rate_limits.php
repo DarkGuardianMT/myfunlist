@@ -24,10 +24,14 @@ return [
     'reset_queue_global' => ['limit' => 120, 'window' => 60],
     'reset_submit_ip' => ['limit' => 20, 'window' => 900],
     'verify_request_user' => ['limit' => 5, 'window' => 900],
+    'verify_queue_global' => ['limit' => 20, 'window' => 600],
     'verify_submit_user' => ['limit' => 10, 'window' => 900],
     'reset_recipient_quarter_hour' => ['limit' => 1, 'window' => 900],
     'reset_recipient_day' => ['limit' => 3, 'window' => 86400],
     'verify_recipient_day' => ['limit' => 3, 'window' => 86400],
-    'account_mail_links_day' => ['limit' => 40, 'window' => 86400],
+    // Reserveer binnen het dagtotaal capaciteit voor zowel herstellinks als resetmeldingen.
+    'account_mail_verify_day' => ['limit' => 10, 'window' => 86400],
+    'account_mail_reset_day' => ['limit' => 20, 'window' => 86400],
+    'account_mail_notice_day' => ['limit' => 20, 'window' => 86400],
     'account_mail_total_day' => ['limit' => 50, 'window' => 86400],
 ];

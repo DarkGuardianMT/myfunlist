@@ -110,7 +110,8 @@ $resetPath = '/api/v1/auth/recovery/reset';
 $verificationPath = '/api/v1/account/email-verification';
 $me = '/api/v1/auth/me';
 $login = '/api/v1/auth/login';
-$limiter = new RateLimiter($database, require dirname(__DIR__) . '/config/rate_limits.php');
+$policies = require dirname(__DIR__) . '/config/rate_limits.php';
+$limiter = new RateLimiter($database, $policies);
 $clearRequestIp = static fn () => $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'reset_request_ip'");
 $clearResetSends = static fn () => $pdo->exec("DELETE FROM rate_limit_counters WHERE policy LIKE 'reset_recipient_%'");
 $mail = [];
@@ -281,12 +282,58 @@ try {
     check($notice[0] === $ownerEmail && !str_contains($notice[2], $candidatePasswords[$winner])
         && !str_contains($notice[2], '#token='), 'Password-reset notices must be addressed correctly and contain no secrets.');
 
-    $pdo->exec("UPDATE rate_limit_counters SET request_count = 40 WHERE policy = 'account_mail_links_day'");
+    $verificationRequest = "$verificationPath/request";
+    check($other->request('POST', $verificationRequest, jsonBody(['currentPassword' => $password]), $otherCsrf)['status'] === 202
+        && $worker->drain()['sent'] === 1 && count($mail) === 1 && $mail[0][0] === $otherEmail,
+        'Issue a verification link to an unverified account before changing its password.');
+    $staleVerification = mailToken(array_pop($mail), '/verify-email');
+    check($other->request('POST', '/api/v1/account/password',
+        jsonBody(['currentPassword' => $password, 'newPassword' => $nextPassword]), $otherCsrf)['status'] === 204,
+        'The unverified account must be able to change its password normally.');
+    $otherCsrf = csrf($other);
+    check($other->request('POST', "$verificationPath/confirm", jsonBody(['token' => $staleVerification]), $otherCsrf)['status'] === 422
+        && $other->request('GET', $verificationPath)['json']['data']['verified'] === false,
+        'An issued verification link must become unusable after the password changes.');
+
+    // Beide eerder verstuurde verificatielinks tellen mee voor het dagbudget.
+    for ($attempt = 2; $attempt < $policies['account_mail_verify_day']['limit']; $attempt++) {
+        $limiter->admit(['account_mail_verify_day' => 'global', 'account_mail_total_day' => 'global']);
+    }
+    $otherVerificationBody = jsonBody(['currentPassword' => $nextPassword]);
+    check($other->request('POST', $verificationRequest, $otherVerificationBody, $otherCsrf)['status'] === 202
+        && $worker->drain() === ['sent' => 0, 'failed' => 0, 'skipped' => 1] && $mail === [],
+        'A full verification delivery budget must suppress a new verification link.');
+    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'verify_queue_global'");
+    for ($attempt = 0; $attempt < $policies['verify_queue_global']['limit']; $attempt++) {
+        $limiter->admit(['verify_queue_global' => 'global']);
+    }
+    $limitedVerification = $other->request('POST', $verificationRequest, $otherVerificationBody, $otherCsrf);
+    check($limitedVerification['status'] === 429
+        && (int) $pdo->query("SELECT COUNT(*) FROM account_mail_queue WHERE purpose = 'verify'")->fetchColumn() === 0,
+        'A full shared verification queue budget must reject a new job.');
+
+    $resetRequestBody = jsonBody(['email' => $ownerEmail]);
+    $clearRequestIp();
+    check($other->request('POST', $requestPath, $resetRequestBody, $otherCsrf)['status'] === 202
+        && $worker->drain()['sent'] === 1 && count($mail) === 1 && $mail[0][0] === $ownerEmail,
+        'A legitimate password reset must still receive a link when both verification budgets are full.');
+    $reservedResetToken = mailToken(array_pop($mail), '/reset-password');
+    // De worker heeft drie herstellinks voorbereid, inclusief de mislukte bezorgpoging.
+    for ($attempt = 3; $attempt < $policies['account_mail_reset_day']['limit']; $attempt++) {
+        $limiter->admit(['account_mail_reset_day' => 'global', 'account_mail_total_day' => 'global']);
+    }
+    check($parallelGuest->request('POST', $resetPath,
+        jsonBody($payload($reservedResetToken, 'reserved-' . $suffix)), $parallelCsrf)['status'] === 204
+        && $worker->drain()['sent'] === 1 && count($mail) === 1 && $mail[0][0] === $ownerEmail
+        && $mail[0][1] === 'Your MyFunList password was reset',
+        'Password reset completion and its notice must succeed after both link budgets fill.');
+    array_pop($mail);
+    $clearResetSends();
     $clearRequestIp();
     check($other->request('POST', $requestPath, jsonBody(['email' => $ownerEmail]), $otherCsrf)['body'] === $sameResponse[1],
         'A globally suppressed delivery must keep the generic request response.');
     check($worker->drain() === ['sent' => 0, 'failed' => 0, 'skipped' => 1] && $mail === [],
-        'A full global link budget must suppress a new reset link.');
+        'A full reset delivery budget must suppress a new reset link.');
     for ($attempt = 0; $attempt < 9; $attempt++) {
         check($other->request('POST', $requestPath, jsonBody(['email' => $absentEmail]), $otherCsrf)['status'] === 202,
             'The public request IP limit must ignore account existence.');
@@ -295,13 +342,15 @@ try {
         'Public reset requests must stop at the IP limit.');
     $worker->drain();
 
-    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy IN ('account_mail_total_day', 'account_mail_links_day')");
+    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy IN ('account_mail_total_day', 'account_mail_reset_day')");
     $clearRequestIp();
     check($parallelGuest->request('POST', $requestPath, jsonBody(['email' => $ownerEmail]), $parallelCsrf)['status'] === 202
         && $worker->drain()['sent'] === 1 && count($mail) === 1,
         'A new request after a completed reset must still issue a link.');
     $laterToken = mailToken(array_pop($mail), '/reset-password');
-    for ($attempt = 1; $attempt < 50; $attempt++) $limiter->admit(['account_mail_total_day' => 'global']);
+    for ($attempt = 1; $attempt < $policies['account_mail_total_day']['limit']; $attempt++) {
+        $limiter->admit(['account_mail_total_day' => 'global']);
+    }
     check($parallelGuest->request('POST', $resetPath,
         jsonBody($payload($laterToken, 'later-' . $suffix)), $parallelCsrf)['status'] === 204,
         'Total mail budget exhaustion must not roll back a valid reset.');
@@ -319,7 +368,7 @@ try {
         && $mail[0][1] === 'Your MyFunList password was reset' && $worker->drain()['sent'] === 0,
         'A deferred notice must be sent once when the budget is available again.');
 
-    echo "Account recovery HTTP checks passed, including timing, fake mail, reset races, session isolation, and queue recovery.\n";
+    echo "Account recovery HTTP checks passed, including timing, fake mail budgets, reset races, session isolation, and queue recovery.\n";
 } finally {
     foreach ($servers as $server) {
         proc_terminate($server);

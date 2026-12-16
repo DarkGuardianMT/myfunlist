@@ -258,29 +258,13 @@ if (defined('MYFUNLIST_MIGRATION_014_LIBRARY') && MYFUNLIST_MIGRATION_014_LIBRAR
     return;
 }
 
-if (PHP_SAPI !== 'cli' || $argc < 7) {
+if (PHP_SAPI !== 'cli' || $argc < 7
+    || !in_array($argv[1], ['backup', 'managed-target', 'managed-restore', 'baseline', 'migrate'], true)) {
     exit(2);
 }
 [, $phase, $candidate, $live, $pinPath, $private, $backup] = $argv;
 $stage = 'private staging configuration and database pin';
 try {
-    if ($phase === 'restore') {
-        $stage = 'isolated restore verification';
-        requireCheck(getenv('APP_ENV') === 'testing' && getenv('DB_DATABASE') === 'myfunlist_test'
-            && getenv('DB_HOST') === 'localhost');
-        require "$candidate/vendor/autoload.php";
-        $restore = $argv[7];
-        $db = new PDO("mysql:unix_socket=$restore/server.sock;dbname=myfunlist_test;charset=utf8mb4", 'root', '', [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
-        $server = $db->query('SELECT @@datadir, @@socket, @@skip_networking')->fetch(PDO::FETCH_NUM);
-        requireCheck(array_map('strval', $server) === ["$restore/data/", "$restore/server.sock", '1']);
-        $db->exec("SET SESSION time_zone = '+00:00', collation_connection = 'utf8mb4_unicode_ci'");
-        recordVerifiedRestore($db, 'myfunlist_test', $live, $private, $backup);
-        exit;
-    }
-
     requireCheck(is_file("$live/.env") && !is_link("$live/.env")
         && is_file($pinPath) && !is_link($pinPath) && (fileperms($pinPath) & 0777) === 0600);
     $pin = trim(file_get_contents($pinPath));

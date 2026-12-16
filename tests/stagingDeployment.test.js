@@ -20,6 +20,15 @@ test('migration verifier fails closed unless called with arguments or explicitly
   assert.equal(result.status, 2, result.stderr)
 })
 
+test('the retired socket restore phase fails before reading staging configuration', () => {
+  const result = spawnSync('php', [migrationVerifier, 'restore', 'candidate', 'live', 'pin', 'private', 'backup'], {
+    encoding: 'utf8',
+  })
+  assert.ifError(result.error)
+  assert.equal(result.status, 2, result.stderr)
+  assert.equal(result.stdout, '')
+})
+
 test('managed restore accepts table rows and rejects SQL outside the pinned table definitions', context => {
   const directory = mkdtempSync(join(tmpdir(), 'myfunlist-restore-sql-'))
   context.after(() => rmSync(directory, { recursive: true, force: true }))

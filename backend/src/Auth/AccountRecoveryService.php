@@ -90,8 +90,11 @@ final class AccountRecoveryService
             throw new ApiException(422, 'validation_error', 'Current password is incorrect.');
         }
         $recovery = $this->repository();
-        $recovery->pruneQueue();
-        $recovery->enqueue('verify', null, $identity->id, $version);
+        $recovery->transaction(function (PDO $connection) use ($recovery, $identity, $version): void {
+            $this->limiter->admit(['verify_queue_global' => 'global'], $connection);
+            $recovery->pruneQueue();
+            $recovery->enqueue('verify', null, $identity->id, $version);
+        });
     }
 
     public function confirmVerification(AuthenticatedUser $identity, array $input): void

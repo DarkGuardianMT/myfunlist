@@ -4,17 +4,16 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging released [PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35) at `21bfca87149312bb3a22817d2dcb96deefbef749` on 11 December 2026. The automated deployment succeeded on its first attempt. The release improves authentication return paths and refines the Lists and Discover interfaces. Public launch at `myfunlist.app` remains a separate decision. [Release evidence](docs/PROJECT_HISTORY.md#uiux-refinement-and-auth-continuity-staging-release--11-december-2026)
+Hostinger staging released `e509bc4e1c576b2d39696f203a96287a4d94eca8` on 16 December 2026. The frontend and API served the same full release SHA over HTTPS, and the migration ledger was verified through 014. Account Recovery and real mail delivery are disabled. The rollout verified a private backup by restoring it to a separately pinned managed database before maintenance. The dedicated restore database was emptied after verification and is available for future drills. [Release evidence](docs/PROJECT_HISTORY.md#account-recovery-schema-staging-release--16-december-2026) · [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target)
 
 ## Development sequence
 
 | State | Work |
 | --- | --- |
 | Completed | Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)), Navigation & Lists Hub ([PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34)), UI/UX Refinement & Auth Continuity ([PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35)) |
-| Current | #36 Custom Tier List Covers |
-| Then | #37 Library Statistics |
-| Then | #38 Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
-| Then | #39 Account Recovery & Email Verification |
+| Staging verified | Custom Tier List Covers ([PR #36](https://github.com/DarkGuardianMT/myfunlist/pull/36)) and Account Recovery schema ([PR #38](https://github.com/DarkGuardianMT/myfunlist/pull/38)) |
+| Then | Library Statistics |
+| Then | Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
 
 Future PR numbers are provisional. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
 
@@ -23,13 +22,13 @@ Future PR numbers are provisional. Credential-specific longer-window budgets and
 - Vue 3, Vue Router, Vite, JavaScript and plain CSS live in `src/`. The frontend calls the same-origin `/api/v1` on staging and uses Vite's PHP proxy locally. Only `backend/public/` is PHP web-facing.
 - PHP 8.2+, PDO and MySQL/MariaDB serve a JSON REST API. Shared provider metadata is keyed by source, media type and source ID. Personal tracking is account-owned, and Custom List memberships refer to `userMedia.id`. API IDs are opaque strings. [API contracts](docs/DEVELOPMENT.md#api-conventions)
 - Tier Lists use revision-checked aggregate saves and in-memory drafts. PNG export uses the current draft. Automatic covers use the saved revision and bounded storage. List visibility, share tokens, opt-in public profiles and Community discovery have distinct ownership and visibility checks. [Tier Lists](docs/TIER_LISTS_DESIGN.md) · [Sharing](docs/DEVELOPMENT.md#list-sharing) · [Community](docs/DEVELOPMENT.md#community-discovery)
-- PR #36 adds owner-only PNG covers with a default-off upload switch and preserves owner removal when uploads are paused. Migration 013 supports atomic global PNG budgets with provisional 64 MiB total and 32 MiB custom defaults. The total applies to automatic covers when the quota-aware release is deployed. The preactivation check verifies effective budgets, binary logging compatibility and the quota schema. Staging still needs current Hostinger capacity and worker evidence, separate owner approval, a verified backup and isolated restore, and a controlled migration. [Custom covers](docs/TIER_LISTS_DESIGN.md#custom-covers) · [Activation gates](docs/DEPLOYMENT.md#custom-tier-list-cover-activation)
+- PR #36 adds owner-only PNG covers with a default-off upload switch and preserves owner removal when uploads are paused. Migration 013 supports atomic global PNG budgets with provisional 64 MiB total and 32 MiB custom defaults. The quota-aware staging release applies the total to automatic covers. The preactivation check verifies effective budgets, binary logging compatibility and the quota schema. [Custom covers](docs/TIER_LISTS_DESIGN.md#custom-covers) · [Activation gates](docs/DEPLOYMENT.md#custom-tier-list-cover-activation)
 
 ## Account and Library reliability
 
 PHP sessions and CSRF protect private state. Password changes revoke older sessions through the migration 012 session version. Private work stays account-scoped, including legacy import continuations. Library loading and retry are independent of sign-in. Deferred Remove/Undo keeps memberships intact until deletion commits, then reconciles open Custom Lists. [Account and Library contracts](docs/DEVELOPMENT.md#account-and-library-reliability) · [Removal and Undo](docs/LIBRARY_REMOVE_UNDO.md)
 
-The Account Recovery review candidate adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 preserves current sign-in and session versions. The feature ships disabled and uses fake mail for local acceptance. Staging delivery and email-first registration are separate follow-ups. [Account recovery](docs/DEVELOPMENT.md#account-recovery-and-email-verification)
+Account Recovery adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 ran on staging and preserved existing accounts, sessions and application data. Local acceptance uses fake mail. Staging delivery and email-first registration are separate follow-ups. [Account recovery](docs/DEVELOPMENT.md#account-recovery-and-email-verification)
 
 ## Search, navigation and caching
 
@@ -39,4 +38,4 @@ TMDb and RAWG use PHP. Google Books discovery runs in the browser, with separate
 
 ## Release readiness
 
-Public launch still requires credential quota and reset-window evidence, sanitized account quota distributions, and Hostinger client-IP, worker, connection and contention checks. Account recovery and email verification are planned for provisional #39. Account deletion and export, Tier Lists physical-device and screen-reader acceptance, and MySQL 8 verification remain open. [Resource protection verification](docs/DEPLOYMENT.md#resource-protection-release-verification) · [Public release checklist](docs/DEPLOYMENT.md#public-release-checklist)
+Public launch still requires credential quota and reset-window evidence, sanitized account quota distributions, and Hostinger client-IP, worker, connection and contention checks. Account Recovery activation and mail delivery require separate verification and approval. Account deletion and export, Tier Lists physical-device and screen-reader acceptance, and MySQL 8 verification remain open. [Resource protection verification](docs/DEPLOYMENT.md#resource-protection-release-verification) · [Public release checklist](docs/DEPLOYMENT.md#public-release-checklist)

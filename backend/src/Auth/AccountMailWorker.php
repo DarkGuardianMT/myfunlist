@@ -103,9 +103,9 @@ final class AccountMailWorker
         }
 
         $buckets = ['account_mail_total_day' => 'global'] + match ($purpose) {
-            'reset' => ['account_mail_links_day' => 'global', 'reset_recipient_quarter_hour' => $email, 'reset_recipient_day' => $email],
-            'verify' => ['account_mail_links_day' => 'global', 'verify_recipient_day' => $email],
-            'notice' => [],
+            'reset' => ['account_mail_reset_day' => 'global', 'reset_recipient_quarter_hour' => $email, 'reset_recipient_day' => $email],
+            'verify' => ['account_mail_verify_day' => 'global', 'verify_recipient_day' => $email],
+            'notice' => ['account_mail_notice_day' => 'global'],
         };
         $this->limiter->admit($buckets, $connection);
 
