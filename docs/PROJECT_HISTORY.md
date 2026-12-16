@@ -2,6 +2,16 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Account Recovery schema staging release — 16 December 2026
+
+The read-only staging preflight passed with the replacement deploy key and the existing server host pin. It verified the staging database pin, ledger 001–013 and 014 as the sole pending migration, with neither 014 column nor either 014 table present. The approved manual rollout deployed `e509bc4e1c576b2d39696f203a96287a4d94eca8`. The homepage and health endpoint returned HTTP 200 with matching full release IDs, the API reported `ok`, and the Account Recovery route returned HTTP 404. Account Recovery and real mail delivery stayed disabled. [Preflight](https://github.com/DarkGuardianMT/myfunlist/actions/runs/49807124250) · [Manual rollout](https://github.com/DarkGuardianMT/myfunlist/actions/runs/49807279589)
+
+The rollout verified a fresh private transactional archive for checksum, completion and table coverage, then restored it before maintenance. After draining writers, it matched the source schema, row counts and digests against the restored copy. Only migration 014 was applied. Post-migration checks verified ledger 001–014, both recovery tables empty, the new timestamps null for existing accounts and the original data preserved. The archive and verification evidence stay on Hostinger. [Rollout procedure](STAGING_MIGRATION_014.md#execution-and-recovery)
+
+Future restore drills can reuse an empty managed restore database with its own identity pin and a dedicated login scoped to that exact schema. The validator checks the archive and SQL before the first import write. The initial managed attempt stopped before import because MariaDB 12.3.4 emitted autocommit statements that the validator rejects. The fix suppresses those statements when the client supports it and retains `--single-transaction`. After HTTPS verification, cleanup removed all 13 restored tables and revoked the temporary `DROP` grant. A fresh connection with the dedicated login confirmed that `SHOW FULL TABLES` returned zero rows. The database, scoped login, private setup files and verified archives were retained for future drills. [Managed restore setup and cleanup](STAGING_MIGRATION_014.md#managed-restore-target) · [Managed restore verifier](https://github.com/DarkGuardianMT/myfunlist/pull/42) · [Initial attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/49758934681) · [Dump fix](https://github.com/DarkGuardianMT/myfunlist/pull/43)
+
+The earlier socket-only restore attempt failed before migration. Its diagnostic workflow was retired after the managed restore succeeded. [Earlier rollout attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/49394209158)
+
 ## Account recovery review candidate — 12 December 2026
 
 The first slice adds Forgot Password for verified addresses and lets existing users verify their current address from Profile. The migration preserves legacy login and sessions. Reset replaces the password and revokes sessions for that account in one transaction. Email-first registration is a follow-up.
