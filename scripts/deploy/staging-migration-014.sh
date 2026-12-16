@@ -48,6 +48,10 @@ take_migration_014_backup() (
   local -a dump_options=(--single-transaction --quick --skip-lock-tables --hex-blob --default-character-set=utf8mb4
     --skip-add-drop-table --skip-add-locks --skip-disable-keys --skip-triggers --skip-extended-insert)
   "$dump" --no-defaults --help > "$migration_private/dump-help" 2>/dev/null
+  # MariaDB zet anders SET en COMMIT rond de rijen, buiten het toegestane dumpformaat.
+  if grep -Eq '^[[:space:]]*--no-autocommit([[:space:]]|$)' "$migration_private/dump-help"; then
+    dump_options+=(--skip-no-autocommit)
+  fi
   if grep -q -- '--no-tablespaces' "$migration_private/dump-help"; then dump_options+=(--no-tablespaces); fi
   LC_ALL=C "$dump" --defaults-file="$migration_private/client.cnf" "${dump_options[@]}" "$database" 2>/dev/null |
     gzip -c > "$migration_backup/database.sql.gz"

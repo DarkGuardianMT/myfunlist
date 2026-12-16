@@ -104,6 +104,52 @@ test('managed restore accepts the dedicated name and requires literal grants on 
   check([usage, required, 'GRANT SELECT ON *.* TO `restore`@`localhost`'], 'no')
 })
 
+test('migration backup suppresses dump autocommit statements when supported and keeps a transactional snapshot', linuxOnly, context => {
+  const script = String.raw`
+set -euo pipefail
+source "$1"
+home=$2
+migration_private="$home/private"
+migration_backup="$home/backup"
+mkdir "$migration_private"
+migration_014_php() {
+  printf 'fixture-identity\n' > "$home/myfunlist-staging-database.identity"
+  printf 'fixture_db\n' > "$migration_private/database"
+  printf 'SELECT 1;\n' > "$migration_private/identity.sql"
+  printf 'users\n' > "$migration_private/tables"
+  printf '0\n' > "$migration_private/required-kib"
+  touch "$migration_private/client.cnf"
+}
+mariadb() {
+  cat >/dev/null
+  printf 'fixture-identity\n'
+}
+mariadb-dump() {
+  if [[ "$*" == '--no-defaults --help' ]]; then
+    if [[ "$SUPPORTS_NO_AUTOCOMMIT" == yes ]]; then
+      printf '  --no-autocommit     Wrap inserts in transactions.\n'
+    fi
+    return
+  fi
+  printf '%s\n' "$@" > "$home/dump-options"
+  printf 'CREATE TABLE \x60users\x60 (\n  id INT\n);\n-- Dump completed on fixture\n'
+}
+take_migration_014_backup
+`
+  for (const supported of ['yes', 'no']) {
+    const home = mkdtempSync(join(tmpdir(), 'myfunlist-dump-options-'))
+    context.after(() => rmSync(home, { recursive: true, force: true }))
+    const result = spawnSync('bash', ['-c', script, 'test', migrationScript, home], {
+      encoding: 'utf8', env: { ...process.env, SUPPORTS_NO_AUTOCOMMIT: supported },
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    const options = readFileSync(join(home, 'dump-options'), 'utf8').trim().split('\n')
+    assert.ok(options.includes('--single-transaction'))
+    assert.equal(options.includes('--skip-no-autocommit'), supported === 'yes')
+  }
+})
+
 test('manual preparation gates the backup on the managed target and the import on the archive checksum', linuxOnly, context => {
   const script = String.raw`
 set -euo pipefail
