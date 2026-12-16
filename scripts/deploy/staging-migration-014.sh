@@ -45,7 +45,8 @@ take_migration_014_backup() (
     { say_error 'Private staging disk headroom for backup and restore could not be verified.'; exit 1; }
 
   mkdir -m 700 -- "$migration_backup"
-  local -a dump_options=(--single-transaction --quick --skip-lock-tables --hex-blob --default-character-set=utf8mb4)
+  local -a dump_options=(--single-transaction --quick --skip-lock-tables --hex-blob --default-character-set=utf8mb4
+    --skip-add-drop-table --skip-add-locks --skip-disable-keys --skip-triggers --skip-extended-insert)
   "$dump" --no-defaults --help > "$migration_private/dump-help" 2>/dev/null
   if grep -q -- '--no-tablespaces' "$migration_private/dump-help"; then dump_options+=(--no-tablespaces); fi
   LC_ALL=C "$dump" --defaults-file="$migration_private/client.cnf" "${dump_options[@]}" "$database" 2>/dev/null |
@@ -204,8 +205,10 @@ prepare_migration_014() {
   mkdir -m 700 -- "$migration_private"
   git -C "$checkout" show "$release:scripts/diagnostics/staging-migration-014.php" > "$migration_private/preflight.php"
   probe_pending_migration_014
+  migration_014_php managed-target || return 1
   take_migration_014_backup
-  restore_migration_014_backup
+  (cd "$migration_backup" && sha256sum --status -c database.sql.gz.sha256) || return 1
+  migration_014_php managed-restore
 }
 
 migrate_014_under_gate() {

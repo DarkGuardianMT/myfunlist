@@ -48,8 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$EXPECTED_STAGING_SHA" =~ ^[a-f0-9]{40}$ ]]
-          read -r verifier_sha _ < <(sha256sum scripts/deploy/staging-migration-014.php)
-          [[ "$verifier_sha" =~ ^[a-f0-9]{64}$ ]]
+          # Alleen de ongewijzigde verifier uit de historische, mislukte uitrol mag dit archief controleren.
+          verifier_sha=e19dee195d04a48eedb5e6930cdef7feafaff3a005cedbd6e8e0e984e661799d
           remote='test "$(git -C "$HOME/myfunlist-stage" rev-parse HEAD)" = '
           remote+="'$EXPECTED_STAGING_SHA' || { echo 'restore_access=staging_sha_mismatch'; exit 1; }; exec timeout --kill-after=5s 270s bash -s"
           status=0

@@ -4,12 +4,154 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
 import test from 'node:test'
 
 const releaseScript = fileURLToPath(new URL('../scripts/deploy/staging-release.sh', import.meta.url))
 const verifier = fileURLToPath(new URL('../scripts/deploy/verify-https.php', import.meta.url))
 const workflow = fileURLToPath(new URL('../.github/workflows/deploy-staging.yml', import.meta.url))
+const migrationVerifier = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.php', import.meta.url))
+const migrationScript = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.sh', import.meta.url))
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
+
+test('migration verifier fails closed unless called with arguments or explicitly loaded as a library', () => {
+  const result = spawnSync('php', ['-r', 'require $argv[1];', migrationVerifier], { encoding: 'utf8' })
+  assert.ifError(result.error)
+  assert.equal(result.status, 2, result.stderr)
+})
+
+test('managed restore accepts table rows and rejects SQL outside the pinned table definitions', context => {
+  const directory = mkdtempSync(join(tmpdir(), 'myfunlist-restore-sql-'))
+  context.after(() => rmSync(directory, { recursive: true, force: true }))
+  const archive = join(directory, 'fixture.sql.gz')
+  const ddl = [
+    'CREATE TABLE `users` (',
+    '  `id` bigint(20) NOT NULL,',
+    '  `payload` varbinary(8) NOT NULL',
+    ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci',
+  ].join('\n')
+  const fixture = [
+    '/*M!999999\\- enable the sandbox mode */ ',
+    '/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;',
+    '/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;',
+    ddl.replace('DEFAULT CHARSET', 'AUTO_INCREMENT=12 DEFAULT CHARSET') + ';',
+    "INSERT INTO `users` VALUES (1,'a\\'b');",
+    'INSERT INTO `users` VALUES (2,0x89504E4700FF);',
+    '/*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;',
+    '/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */;',
+    '-- Dump completed on 2026-12-15 0:00:00',
+    '',
+  ]
+  const check = sql => {
+    writeFileSync(archive, gzipSync(sql))
+    return spawnSync('php', ['-r', String.raw`
+      define('MYFUNLIST_MIGRATION_014_LIBRARY', true);
+      require $argv[1];
+      try {
+          $statements = iterator_to_array(managedRestoreStatements($argv[2], json_decode($argv[3], true)));
+          exit(count($statements) === 3 ? 0 : 2);
+      } catch (RuntimeException) {
+          exit(1);
+      }
+    `, migrationVerifier, archive, JSON.stringify({ users: ddl })], { encoding: 'utf8' })
+  }
+  const run = check(fixture.join('\n'))
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+  const escapedRow = fixture.join('\n').replace('0x89504E4700FF', "'" + '\\nX'.repeat(1_000_000) + "'")
+  assert.equal(check(escapedRow).status, 0)
+  for (const statement of [
+    'USE `other`;',
+    '/*!100000 USE `other` */;',
+    '/*M!100000 USE `other` */;',
+    'INSERT INTO `other`.`users` VALUES (1,0x00);',
+    'INSERT INTO `users` VALUES (1,(SELECT payload FROM `other`.`users`));',
+    'INSERT INTO `users` VALUES (1,0x00); DROP TABLE `other`.`users`;',
+    'INSERT INTO `users` VALUES (1,LOAD_FILE(0x2F));',
+    'INSERT INTO `users` VALUES (1,0x00) /* comment */;',
+    'DROP TABLE `users`;',
+  ]) {
+    assert.equal(check([...fixture.slice(0, 5), statement, ...fixture.slice(5)].join('\n')).status, 1, statement)
+  }
+  assert.equal(check(fixture.join('\n').replace('varbinary(8)', 'blob')).status, 1)
+  assert.equal(check(fixture.slice(0, -2).join('\n') + '\n').status, 1)
+})
+
+test('managed restore accepts the dedicated name and requires literal grants on that database', () => {
+  const usage = 'GRANT USAGE ON *.* TO `restore`@`localhost`'
+  const required = 'GRANT SELECT, INSERT, CREATE ON `u123456789\\_restore`.* TO `restore`@`localhost`'
+  const check = (grants, expected, database = 'u123456789_restore', liveDatabase = 'u123456789_staging') => {
+    const result = spawnSync('php', ['-r', String.raw`
+      define('MYFUNLIST_MIGRATION_014_LIBRARY', true);
+      require $argv[1];
+      echo validManagedRestoreName($argv[3], $argv[4])
+        && managedRestoreGrants(json_decode($argv[2], true), $argv[3]) ? 'yes' : 'no';
+    `, migrationVerifier, JSON.stringify(grants), database, liveDatabase], { encoding: 'utf8' })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, expected)
+  }
+  check([usage, required], 'yes')
+  check([usage, required.replace('u123456789\\_restore', 'restore')], 'yes', 'restore')
+  check([usage, required.replace('_restore', '_restore014')], 'yes', 'u123456789_restore014')
+  check([usage, required], 'no', 'u123456789_restore', 'U123456789_RESTORE')
+  check([usage, required.replace('\\_', '_')], 'no')
+  check([usage, required.replace('SELECT', 'SELECT, DROP')], 'no')
+  check([usage, required.replace('u123456789\\_restore', 'other')], 'no')
+  check([usage, required.replace('u123456789\\_restore', 'u123456789\\_restore2')], 'no', 'u123456789_restore2')
+  check([usage, required + ' WITH GRANT OPTION'], 'no')
+  check([usage, required, 'GRANT reader TO `restore`@`localhost`'], 'no')
+  check([usage, required, 'GRANT SELECT ON *.* TO `restore`@`localhost`'], 'no')
+})
+
+test('manual preparation gates the backup on the managed target and the import on the archive checksum', linuxOnly, context => {
+  const script = String.raw`
+set -euo pipefail
+source "$1"
+home=$2
+input="$home/incoming"
+mkdir "$input"
+checkout="$home/checkout"
+previous=old
+release=new
+run=1-1
+git() {
+  if [[ "$3" == diff ]]; then
+    printf 'A\tbackend/database/migrations/014_add_account_recovery.php\n'
+  fi
+}
+probe_pending_migration_014() { echo preflight; }
+migration_014_php() {
+  echo "$1"
+  [[ "$1" != managed-target || "$FAILURE" != target ]]
+}
+take_migration_014_backup() {
+  echo backup
+  mkdir "$migration_backup"
+  (
+    cd "$migration_backup"
+    printf 'fixture' > database.sql.gz
+    sha256sum database.sql.gz > database.sql.gz.sha256
+    if [[ "$FAILURE" == archive ]]; then printf 'changed' > database.sql.gz; fi
+  )
+}
+prepare_migration_014
+`
+  for (const [failure, status, steps] of [
+    ['target', 1, ['preflight', 'managed-target']],
+    ['archive', 1, ['preflight', 'managed-target', 'backup']],
+    ['', 0, ['preflight', 'managed-target', 'backup', 'managed-restore']],
+  ]) {
+    const home = mkdtempSync(join(tmpdir(), 'myfunlist-managed-gate-'))
+    context.after(() => rmSync(home, { recursive: true, force: true }))
+    const result = spawnSync('bash', ['-c', script, 'test', migrationScript, home], {
+      encoding: 'utf8', env: { ...process.env, FAILURE: failure },
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, status, result.stderr)
+    assert.deepEqual(result.stdout.trim().split('\n'), steps)
+  }
+})
 
 function fixture(context, { migrationChange = false, migrationRollout = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'myfunlist-deploy-'))
