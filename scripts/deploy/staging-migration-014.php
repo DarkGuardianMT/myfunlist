@@ -111,6 +111,12 @@ function migrationConnection(string $pinPath): PDO
     }
 }
 
+function validManagedRestoreName(string $name, string $liveDatabase): bool
+{
+    return preg_match('/\A(?:[a-zA-Z0-9]+_)?restore(?:014)?\z/', $name) === 1
+        && strcasecmp($name, $liveDatabase) !== 0;
+}
+
 function managedRestoreGrants(array $grants, string $database): bool
 {
     // Een niet-geëscapet liggend streepje in een databasegrant is een wildcard.
@@ -145,8 +151,8 @@ function managedRestoreConnection(array $live, string $livePin, string $pinPath,
     $target = Dotenv::parse(file_get_contents("$base.env"));
     requireCheck(count($target) === 3 && isset($target['DB_DATABASE'], $target['DB_USERNAME'], $target['DB_PASSWORD']));
     $name = $target['DB_DATABASE'];
-    requireCheck(preg_match('/\A(?:[a-zA-Z0-9]+_)?restore014\z/', $name) === 1
-        && strcasecmp($name, $live['database']) !== 0 && preg_match('/\A[a-zA-Z0-9_]+\z/', $target['DB_USERNAME']) === 1
+    requireCheck(validManagedRestoreName($name, $live['database'])
+        && preg_match('/\A[a-zA-Z0-9_]+\z/', $target['DB_USERNAME']) === 1
         && $target['DB_USERNAME'] !== $live['username'] && $target['DB_PASSWORD'] !== ''
         && preg_match('/\A[a-f0-9]{64}\z/', $pin) === 1 && !hash_equals($livePin, $pin));
 

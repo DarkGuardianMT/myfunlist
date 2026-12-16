@@ -77,23 +77,28 @@ test('managed restore accepts table rows and rejects SQL outside the pinned tabl
   assert.equal(check(fixture.slice(0, -2).join('\n') + '\n').status, 1)
 })
 
-test('managed restore requires only literal grants on the dedicated database', () => {
+test('managed restore accepts the dedicated name and requires literal grants on that database', () => {
   const usage = 'GRANT USAGE ON *.* TO `restore`@`localhost`'
-  const required = 'GRANT SELECT, INSERT, CREATE ON `account\\_restore014`.* TO `restore`@`localhost`'
-  const check = (grants, expected) => {
+  const required = 'GRANT SELECT, INSERT, CREATE ON `u123456789\\_restore`.* TO `restore`@`localhost`'
+  const check = (grants, expected, database = 'u123456789_restore', liveDatabase = 'u123456789_staging') => {
     const result = spawnSync('php', ['-r', String.raw`
       define('MYFUNLIST_MIGRATION_014_LIBRARY', true);
       require $argv[1];
-      echo managedRestoreGrants(json_decode($argv[2], true), 'account_restore014') ? 'yes' : 'no';
-    `, migrationVerifier, JSON.stringify(grants)], { encoding: 'utf8' })
+      echo validManagedRestoreName($argv[3], $argv[4])
+        && managedRestoreGrants(json_decode($argv[2], true), $argv[3]) ? 'yes' : 'no';
+    `, migrationVerifier, JSON.stringify(grants), database, liveDatabase], { encoding: 'utf8' })
     assert.ifError(result.error)
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout, expected)
   }
   check([usage, required], 'yes')
+  check([usage, required.replace('u123456789\\_restore', 'restore')], 'yes', 'restore')
+  check([usage, required.replace('_restore', '_restore014')], 'yes', 'u123456789_restore014')
+  check([usage, required], 'no', 'u123456789_restore', 'U123456789_RESTORE')
   check([usage, required.replace('\\_', '_')], 'no')
   check([usage, required.replace('SELECT', 'SELECT, DROP')], 'no')
-  check([usage, required.replace('account\\_restore014', 'other')], 'no')
+  check([usage, required.replace('u123456789\\_restore', 'other')], 'no')
+  check([usage, required.replace('u123456789\\_restore', 'u123456789\\_restore2')], 'no', 'u123456789_restore2')
   check([usage, required + ' WITH GRANT OPTION'], 'no')
   check([usage, required, 'GRANT reader TO `restore`@`localhost`'], 'no')
   check([usage, required, 'GRANT SELECT ON *.* TO `restore`@`localhost`'], 'no')
