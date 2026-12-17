@@ -11,6 +11,7 @@ use MyFunList\RateLimit\RateLimiter;
 require dirname(__DIR__) . '/config/environment.php';
 require __DIR__ . '/support/database.php';
 require __DIR__ . '/support/auth_http_client.php';
+require __DIR__ . '/support/account_http.php';
 require __DIR__ . '/support/account_mail_cli.php';
 
 $config = Config::database();
@@ -19,83 +20,12 @@ $database = new Database();
 $pdo = $database->connect();
 check($pdo->query('SELECT DATABASE()')->fetchColumn() === 'myfunlist_test', 'Unexpected account recovery test database.');
 
-function startRecoveryServer(string $directory, bool $enabled): array
-{
-    $socket = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
-    check($socket !== false, 'Could not reserve a recovery HTTP port.');
-    $address = stream_socket_get_name($socket, false);
-    fclose($socket);
-    $url = 'http://' . $address;
-    $environment = array_merge(getenv(), array_filter($_ENV, 'is_string'), [
-        'APP_ENV' => 'testing', 'DB_DATABASE' => 'myfunlist_test', 'SESSION_SAVE_PATH' => $directory,
-        'ACCOUNT_RECOVERY_ENABLED' => $enabled ? 'true' : 'false', 'OPEN_LIBRARY_PILOT_ENABLED' => 'false',
-    ]);
-    $process = proc_open([PHP_BINARY, '-S', $address, '-t', 'public', 'public/index.php'],
-        [0 => ['pipe', 'r'], 1 => ['file', $directory . '/server.log', 'a'], 2 => ['file', $directory . '/server.log', 'a']],
-        $pipes, dirname(__DIR__), $environment);
-    check(is_resource($process), 'Could not start the recovery HTTP server.');
-    fclose($pipes[0]);
-
-    for ($index = 0; $index < 50; $index++) {
-        if (@file_get_contents($url . '/api/v1/health') !== false) return [$process, $url];
-        usleep(100000);
-    }
-    proc_terminate($process);
-    proc_close($process);
-    throw new RuntimeException('Recovery HTTP server did not start.');
-}
-
 function mailToken(array $message, string $path): string
 {
     $origin = 'https://recovery.example.test';
     $pattern = '~' . preg_quote($origin . $path, '~') . '#token=([a-f0-9]{64})\b~';
     check(preg_match($pattern, $message[2], $matches) === 1, 'Expected a canonical HTTPS fragment link in fake mail.');
     return $matches[1];
-}
-
-function resetRace(PDO $lock, array $attempts, string $path): array
-{
-    $multi = curl_multi_init();
-    $handles = [];
-    try {
-        foreach ($attempts as [$url, $client, $csrfToken, $payload]) {
-            $handle = curl_init($url . $path);
-            curl_setopt_array($handle, [
-                CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_POSTFIELDS => jsonBody($payload),
-                CURLOPT_COOKIE => 'myfunlist_session=' . $client->cookie('myfunlist_session'),
-                CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-CSRF-Token: ' . $csrfToken],
-                CURLOPT_TIMEOUT => 8,
-            ]);
-            curl_multi_add_handle($multi, $handle);
-            $handles[] = $handle;
-        }
-        // Beide servers bereiken dezelfde vergrendelde gebruikersrij vóór de test de write vrijgeeft.
-        $deadline = microtime(true) + 4;
-        do {
-            curl_multi_exec($multi, $running);
-            check($running === count($handles), 'A contender finished before both resets reached the user lock.');
-            $waiting = 0;
-            foreach ($lock->query('SHOW FULL PROCESSLIST')->fetchAll() as $process) {
-                if (str_contains((string) $process['Info'], 'SELECT id, email, email_verified_at, session_version, password_reset_at FROM users')
-                    && str_contains((string) $process['Info'], 'FOR UPDATE')) $waiting++;
-            }
-            if ($waiting === count($handles)) break;
-            curl_multi_select($multi, 0.02);
-        } while (microtime(true) < $deadline);
-        check($waiting === count($handles), 'Both reset requests must contend on the database row.');
-        $lock->commit();
-        $deadline = microtime(true) + 8;
-        do {
-            curl_multi_exec($multi, $running);
-            if ($running) curl_multi_select($multi, 0.05);
-        } while ($running && microtime(true) < $deadline);
-        check($running === 0, 'Concurrent reset requests did not finish.');
-        return array_map(static fn (CurlHandle $handle): int => (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE), $handles);
-    } finally {
-        if ($lock->inTransaction()) $lock->rollBack();
-        foreach ($handles as $handle) curl_multi_remove_handle($multi, $handle);
-        curl_multi_close($multi);
-    }
 }
 
 $directory = dirname(__DIR__) . '/var/recovery-http-' . bin2hex(random_bytes(6));
@@ -126,22 +56,24 @@ $failedWorker = new AccountMailWorker($database, $limiter, 'https://recovery.exa
     });
 
 try {
-    [$servers[], $disabledUrl] = startRecoveryServer($directory, false);
+    [$servers[], $disabledUrl] = startAccountServer($directory, []);
     $disabled = new ApiClient($disabledUrl);
     check($disabled->request('POST', $requestPath, jsonBody(['email' => $ownerEmail]), csrf($disabled))['status'] === 404,
         'The disabled backend must leave recovery routes unavailable.');
-    [$servers[], $url] = startRecoveryServer($directory, true);
-    [$servers[], $parallelUrl] = startRecoveryServer($directory, true);
+    [$servers[], $url] = startAccountServer($directory, ['ACCOUNT_RECOVERY_ENABLED' => 'true']);
+    [$servers[], $parallelUrl] = startAccountServer($directory, ['ACCOUNT_RECOVERY_ENABLED' => 'true']);
     $owner = new ApiClient($url);
     $ownerPeer = new ApiClient($parallelUrl);
     $other = new ApiClient($url);
     $capped = new ApiClient($url);
     $guest = new ApiClient($url);
     $parallelGuest = new ApiClient($parallelUrl);
+    $insertFixtureUser = $pdo->prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)');
     $identities = [];
     foreach ([[$owner, $ownerEmail], [$other, $otherEmail], [$capped, $cappedEmail]] as [$client, $email]) {
-        $result = $client->request('POST', '/api/v1/auth/register', jsonBody(compact('email', 'password')), csrf($client));
-        check($result['status'] === 201, 'Current registration must establish an authenticated account.');
+        $insertFixtureUser->execute([$email, password_hash($password, PASSWORD_DEFAULT)]);
+        $result = $client->request('POST', $login, jsonBody(compact('email', 'password')), csrf($client));
+        check($result['status'] === 200, 'The fixture account must sign in.');
         $identities[] = $result['json']['data']['user']['id'];
     }
     [$ownerId, $otherId, $cappedId] = $identities;
@@ -256,10 +188,10 @@ try {
     $query->execute([$ownerId]);
     $priorVersion = (int) $query->fetchColumn();
     $candidatePasswords = [$nextPassword, 'alternate-' . $suffix];
-    $statuses = resetRace($lock, [
+    $statuses = accountRowRace($lock, [
         [$url, $owner, $ownerCsrf, $payload($resetToken, $candidatePasswords[0])],
         [$parallelUrl, $parallelGuest, $parallelCsrf, $payload($outstanding, $candidatePasswords[1])],
-    ], $resetPath);
+    ], $resetPath, 'SELECT id, email, email_verified_at, session_version, password_reset_at FROM users');
     $winner = array_search(204, $statuses, true);
     sort($statuses);
     check($statuses === [204, 422] && $winner !== false, 'Exactly one concurrent reset may replace the password.');

@@ -1,36 +1,24 @@
 # De goedgekeurde staging-uitrol en herstelcontrole delen dezelfde herstelprocedure.
 
-migration_014_php() {
+migration_php() {
   local phase=$1
   shift
-  php -d display_errors=0 -d log_errors=0 "$input/staging-migration-014.php" "$phase" \
+  php -d display_errors=0 -d log_errors=0 "$input/staging-additive-migration.php" "$phase" "$migration_version" \
     "$input/candidate/backend" "$checkout/backend" "$home/myfunlist-staging-database.identity" \
     "$migration_private" "$migration_backup" "$@" 2>/dev/null
 }
 
-migration_014_status() (
-  local file
-  local -a versions=()
-  for file in "$input/candidate/backend/database/migrations/"*.php; do
-    file=${file##*/}
-    versions+=("${file%.php}")
-  done
-  cd "$checkout/backend"
-  php -d display_errors=0 -d log_errors=0 "$migration_private/preflight.php" \
-    "$home/myfunlist-staging-database.identity" "${versions[@]}" 2>/dev/null
-)
-
-probe_pending_migration_014() {
+probe_pending_migration() {
   local report
-  report=$(migration_014_status)
-  [[ "$report" == 'yes yes no no no no no' ]] ||
-    { say_error 'The pinned database, ledger or migration 014 objects drifted. Stop for inspection.'; return 1; }
+  report=$(migration_php status) || return 1
+  [[ "$report" == 'yes yes no' ]] ||
+    { say_error 'The pinned database, ledger or new migration objects drifted. Stop for inspection.'; return 1; }
 }
 
-take_migration_014_backup() (
+take_migration_backup() (
   local dump client database
   trap 'rm -f -- "$migration_private/client.cnf"' EXIT
-  migration_014_php backup
+  migration_php backup
   dump=$(command -v mariadb-dump || command -v mysqldump)
   client=$(command -v mariadb || command -v mysql)
   IFS= read -r database < "$migration_private/database"
@@ -68,41 +56,39 @@ take_migration_014_backup() (
   echo 'Private staging backup verified for target, archive integrity, dump completion and table coverage.'
 )
 
-prepare_migration_014() {
+prepare_migration() {
   local migration_diff
-  migration_private="$input/migration-014"
-  migration_backup="$home/myfunlist-backup-before-014.$run"
+  migration_private="$input/migration-$migration_number"
+  migration_backup="$home/myfunlist-backup-before-$migration_number.$run"
   migration_diff=$(git -C "$checkout" diff --name-status "$previous" "$release" -- backend/database/migrations)
-  [[ "$migration_diff" == $'A\tbackend/database/migrations/014_add_account_recovery.php' ]] ||
-    { say_error 'The approved release must add migration 014 only.'; return 1; }
+  [[ "$migration_diff" == $'A\t'"backend/database/migrations/$migration_version.php" ]] ||
+    { say_error "The approved release must add migration $migration_number only."; return 1; }
   mkdir -m 700 -- "$migration_private"
-  git -C "$checkout" show "$release:scripts/diagnostics/staging-migration-014.php" > "$migration_private/preflight.php"
-  probe_pending_migration_014
-  migration_014_php managed-target || return 1
-  take_migration_014_backup
+  probe_pending_migration
+  migration_php managed-target || return 1
+  take_migration_backup
   (cd "$migration_backup" && sha256sum --status -c database.sql.gz.sha256) || return 1
-  migration_014_php managed-restore
+  migration_php managed-restore
 }
 
-migrate_014_under_gate() {
+migrate_under_gate() {
   gate_is_live
   wait_for_access 503
   [[ "$(http_status /dev/null / public)" == 503 ]]
-  probe_pending_migration_014
+  probe_pending_migration
   (cd "$migration_backup"; sha256sum --status -c database.sql.gz.sha256)
   [[ "$(<"$migration_backup/database.identity")" == "$(<"$home/myfunlist-staging-database.identity")" ]]
-  migration_014_php baseline "$state"
+  migration_php baseline "$state"
   require_current
   gate_is_live
-  probe_pending_migration_014
-  if migration_014_php migrate "$state"; then return 0; fi
+  probe_pending_migration
+  if migration_php migrate "$state"; then return 0; fi
 
-  local report exact pending partial email reset tokens queue
-  report=$(migration_014_status) || report=''
-  if [[ "$report" =~ ^(yes|no)(\ (yes|no)){6}$ ]]; then
-    read -r exact pending partial email reset tokens queue <<< "$report"
-    printf '%s\n' "Failure inspection, exact 001–013 ledger: $exact. Sole pending 014: $pending. Partial 014: $partial." \
-      "Objects present, email verification timestamp: $email. Password reset timestamp: $reset. Tokens: $tokens. Queue: $queue."
+  local report exact pending objects
+  report=$(migration_php status) || report=''
+  if [[ "$report" =~ ^(yes|no)(\ (yes|no)){2}$ ]]; then
+    read -r exact pending objects <<< "$report"
+    printf '%s\n' "Failure inspection. Exact prior ledger: $exact. Selected migration solely pending: $pending. New objects present: $objects."
   else
     say_error 'Failure inspection could not verify the migration ledger and object presence.'
   fi

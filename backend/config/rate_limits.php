@@ -6,6 +6,8 @@ return [
     'login_ip' => ['limit' => 20, 'window' => 900],
     'login_account' => ['limit' => 10, 'window' => 900],
     'register_ip' => ['limit' => 10, 'window' => 3600],
+    'signup_submit_ip' => ['limit' => 20, 'window' => 900],
+    'signup_queue_minute' => ['limit' => 20, 'window' => 60],
     'discover_ip' => ['limit' => 60, 'window' => 60],
     'media_detail_ip' => ['limit' => 30, 'window' => 60],
     ...(require __DIR__ . '/resource_limits.php')['rates'],
@@ -33,5 +35,7 @@ return [
     'account_mail_verify_day' => ['limit' => 10, 'window' => 86400],
     'account_mail_reset_day' => ['limit' => 20, 'window' => 86400],
     'account_mail_notice_day' => ['limit' => 20, 'window' => 86400],
-    'account_mail_total_day' => ['limit' => 50, 'window' => 86400],
+    'account_mail_signup_day' => ['limit' => 10, 'window' => 86400],
+    'signup_recipient_day' => ['limit' => 3, 'window' => 86400],
+    'account_mail_total_day' => ['limit' => 60, 'window' => 86400],
 ];

@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import MediaTypeIcon from './MediaTypeIcon.vue'
 import { MEDIA_CATEGORIES } from '../domain/mediaPresentation.js'
-defineProps({ title: { type: String, required: true }, intro: { type: String, required: true } })
+defineProps({ title: { type: String, required: true }, intro: { type: String, default: '' } })
 const heading = ref(null)
 onMounted(() => heading.value?.focus({ preventScroll: true }))
 </script>
@@ -19,7 +19,7 @@ onMounted(() => heading.value?.focus({ preventScroll: true }))
     <section class="auth-page" aria-labelledby="page-title">
       <p class="cinematic-eyebrow">Make yourself at home</p>
       <h1 id="page-title" ref="heading" tabindex="-1">{{ title }}</h1>
-      <p class="auth-intro">{{ intro }}</p>
+      <p v-if="intro" class="auth-intro">{{ intro }}</p>
       <slot />
     </section>
   </div>

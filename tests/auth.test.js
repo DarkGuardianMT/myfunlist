@@ -31,17 +31,14 @@ test('startup accepts anonymous 401 and authenticated account', async () => {
   assert.equal(useLibrary().isLibraryLoaded.value, true)
 })
 
-test('register/login errors stay on form; successful auth rotates CSRF and logout clears Library', async () => {
+test('login errors preserve guest state and successful authentication rotates CSRF', async () => {
   clearCsrfToken()
   const calls = []
-  let registrationFailure = true
   let loginFailure = true
   globalThis.fetch = async (path, options) => {
     calls.push({ path, options })
+    if (path.endsWith('/me')) return error('unauthenticated', 401)
     if (path.endsWith('/csrf')) return data({ csrfToken: `csrf-${calls.length}` })
-    if (path.endsWith('/register')) return registrationFailure
-      ? error('validation_error', 422, { password: 'Too short.' })
-      : data({ user: { id: '2', email: 'two@example.com' } }, 201)
     if (path.endsWith('/login')) return loginFailure
       ? error('invalid_credentials', 401)
       : data({ user: { id: '2', email: 'two@example.com' } })
@@ -51,21 +48,20 @@ test('register/login errors stay on form; successful auth rotates CSRF and logou
     throw new Error(path)
   }
   const auth = useAuth()
-  await assert.rejects(auth.register('two@example.com', 'short'), { code: 'validation_error' })
-  registrationFailure = false
-  await auth.register('two@example.com', 'long-password')
+  await auth.refreshCurrentUser()
+  await assert.rejects(auth.login('two@example.com', 'wrong'), { code: 'invalid_credentials' })
+  assert.equal(auth.currentUser.value, null)
+  loginFailure = false
+  await auth.login('two@example.com', 'long-password')
   assert.equal(auth.currentUser.value.id, '2')
   await useLists().loadLists()
   assert.equal(useLists().lists.value.length, 1)
   await auth.logout()
-  assert.notEqual(calls.find((call) => call.path.endsWith('/register')).options.headers['X-CSRF-Token'],
+  assert.notEqual(calls.findLast((call) => call.path.endsWith('/login')).options.headers['X-CSRF-Token'],
     calls.find((call) => call.path.endsWith('/logout')).options.headers['X-CSRF-Token'])
   assert.equal(auth.currentUser.value, null)
   assert.deepEqual(useLibrary().libraryItems.value, [])
   assert.deepEqual(useLists().lists.value, [])
-  await assert.rejects(auth.login('two@example.com', 'wrong'), { code: 'invalid_credentials' })
-  assert.equal(auth.currentUser.value, null)
-  loginFailure = false
   await auth.login('two@example.com', 'long-password')
   assert.equal(auth.currentUser.value.id, '2')
   globalThis.fetch = async () => error('unauthenticated', 401)

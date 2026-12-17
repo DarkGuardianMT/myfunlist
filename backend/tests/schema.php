@@ -63,9 +63,10 @@ SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()
 SQL)->fetchAll(PDO::FETCH_COLUMN);
 verify(array_diff($existing, ['schema_migrations', 'users', 'media', 'user_media', 'lists', 'list_items',
     'rate_limit_counters', 'open_library_state', 'tier_lists', 'tier_list_tiers', 'tier_list_items',
-    'tier_list_covers', 'tier_list_cover_quota', 'account_mail_queue', 'account_recovery_tokens']) === [],
+    'tier_list_covers', 'tier_list_cover_quota', 'account_mail_queue', 'account_recovery_tokens', 'pending_signups']) === [],
     'The test database contains unexpected tables; refusing to reset it.');
 
+$connection->exec('DROP TABLE IF EXISTS pending_signups');
 $connection->exec('DROP TABLE IF EXISTS account_recovery_tokens');
 $connection->exec('DROP TABLE IF EXISTS account_mail_queue');
 $connection->exec('DROP TABLE IF EXISTS tier_list_covers');
@@ -102,6 +103,7 @@ $versions = [
     '012_add_user_session_version' => 'pending',
     '013_add_tier_list_cover_quota' => 'pending',
     '014_add_account_recovery' => 'pending',
+    '015_create_pending_signups' => 'pending',
 ];
 verify($runner->status() === $versions, 'Fresh migrations must be pending.');
 function migrateFixtureThrough(PDO $connection, string $database, array $versions): array
@@ -247,11 +249,40 @@ verify(migrateFixtureThrough($connection, $config['database'], $quotaVersions) =
     + ['013_add_tier_list_cover_quota' => 'applied'], 'Migration 013 must upgrade a populated 012 database.');
 $expectUnready('Pending migrations: 014_add_account_recovery');
 $existingSessions = $connection->query('SELECT id, session_version FROM users ORDER BY id')->fetchAll();
-verify($runner->migrate() === array_fill_keys($quotaVersions, 'already applied')
+$recoveryVersions = [...$quotaVersions, '014_add_account_recovery'];
+verify(migrateFixtureThrough($connection, $config['database'], $recoveryVersions) === array_fill_keys($quotaVersions, 'already applied')
     + ['014_add_account_recovery' => 'applied'], 'Migration 014 must upgrade a populated 013 database.');
 verify($connection->query('SELECT id, session_version FROM users ORDER BY id')->fetchAll() === $existingSessions
     && (int) $connection->query('SELECT COUNT(*) FROM users WHERE email_verified_at IS NOT NULL OR password_reset_at IS NOT NULL')->fetchColumn() === 0,
     'Migration 014 must leave existing addresses unverified, record no earlier resets, and preserve all session versions.');
+$expectUnready('Pending migrations: 015_create_pending_signups');
+$signupVersion = '015_create_pending_signups';
+$candidateBackend = dirname(__DIR__);
+define('MYFUNLIST_STAGING_MIGRATION_LIBRARY', true);
+require dirname(__DIR__, 2) . '/scripts/deploy/staging-additive-migration.php';
+verify(migrationStatus($connection, $config['database'], $candidateBackend, $signupVersion) === [true, true, false],
+    'Rollout must recognize 015 as the sole pending migration.');
+$connection->exec('CREATE TABLE pending_signups (unexpected INT) ENGINE=InnoDB');
+try {
+    verify(migrationStatus($connection, $config['database'], $candidateBackend, $signupVersion) === [true, true, true],
+        'Rollout must detect partial 015 objects before DDL.');
+} finally {
+    $connection->exec('DROP TABLE pending_signups');
+}
+$existingAccounts = $connection->query('SELECT * FROM users ORDER BY id')->fetchAll();
+verify($runner->migrate() === array_fill_keys($recoveryVersions, 'already applied')
+    + [$signupVersion => 'applied'], 'Migration 015 must upgrade a populated 014 database.');
+verify($connection->query('SELECT * FROM users ORDER BY id')->fetchAll() === $existingAccounts
+    && (int) $connection->query('SELECT COUNT(*) FROM pending_signups')->fetchColumn() === 0,
+    'Migration 015 must preserve existing users and start with an empty pending signup table.');
+$connection->exec('ALTER TABLE pending_signups DROP INDEX uq_pending_signup_token,
+    ADD INDEX uq_pending_signup_token (token_digest)');
+try {
+    $expectUnready('pending_signups.uq_pending_signup_token (unique index)');
+} finally {
+    $connection->exec('ALTER TABLE pending_signups DROP INDEX uq_pending_signup_token,
+        ADD UNIQUE INDEX uq_pending_signup_token (token_digest)');
+}
 $legacyQuery = $connection->prepare('SELECT c.cover_id, c.png, c.png_bytes FROM tier_list_covers c
     JOIN tier_lists l ON l.id = c.list_id AND l.revision = c.revision WHERE l.id = ?');
 $legacyQuery->execute([$previousBoard]);
@@ -336,7 +367,7 @@ SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()
 SQL)->fetchAll(PDO::FETCH_COLUMN);
 sort($tables);
 verify($tables === ['account_mail_queue', 'account_recovery_tokens', 'list_items', 'lists', 'media',
-    'open_library_state', 'rate_limit_counters', 'schema_migrations',
+    'open_library_state', 'pending_signups', 'rate_limit_counters', 'schema_migrations',
     'tier_list_cover_quota', 'tier_list_covers', 'tier_list_items', 'tier_list_tiers', 'tier_lists', 'user_media', 'users'],
     'The migration must create only the expected tables.');
 

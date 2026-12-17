@@ -9,6 +9,8 @@ use InvalidArgumentException;
 use LogicException;
 use MyFunList\Infrastructure\AccountRecoveryRepository;
 use MyFunList\Infrastructure\Database;
+use MyFunList\Infrastructure\PendingSignupRepository;
+use MyFunList\Infrastructure\UserRepository;
 use MyFunList\RateLimit\RateLimitExceeded;
 use MyFunList\RateLimit\RateLimiter;
 use PDO;
@@ -33,33 +35,82 @@ final class AccountMailWorker
     }
 
     /** @return array{sent: int, failed: int, skipped: int} */
-    public function drain(): array
+    public function drain(bool $recoveryEnabled = true, bool $signupEnabled = false): array
     {
         if (PHP_SAPI !== 'cli') {
             throw new LogicException('Account email can only be processed by the CLI.');
         }
-        $recovery = new AccountRecoveryRepository($this->database->connect(5));
+        $counts = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
+        $connection = $this->database->connect(5);
+        $processed = $recoveryEnabled ? $this->drainRecovery($connection, $counts) : 0;
+        if ($signupEnabled && $counts['failed'] === 0) {
+            $this->drainSignups($connection, min(5, 20 - $processed), $counts);
+        }
+        return $counts;
+    }
+
+    private function drainRecovery(PDO $connection, array &$counts): int
+    {
+        $recovery = new AccountRecoveryRepository($connection);
         $recovery->pruneQueue();
         $recovery->pruneTokens();
-        $counts = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
         for ($count = 0; $count < 20 && ($id = $recovery->nextMailId()) !== null; $count++) {
             $message = $recovery->transaction(
                 fn (PDO $connection): ?array => $this->prepareMail($recovery, $connection, $id),
             );
-            if ($message === null) {
-                $counts['skipped']++;
-                continue;
-            }
-            try {
-                ($this->send)(...$message);
-                $counts['sent']++;
-            } catch (Throwable) {
-                // Mogelijk is de mail al bezorgd. Laat het token verlopen en spaar de rest van de wachtrij.
-                $counts['failed']++;
-                break;
-            }
+            if (!$this->deliver($message, $counts)) break;
         }
-        return $counts;
+        return $count;
+    }
+
+    private function drainSignups(PDO $connection, int $limit, array &$counts): void
+    {
+        $signups = new PendingSignupRepository($connection);
+        $signups->prune();
+        $users = new UserRepository($this->database);
+        for ($count = 0; $count < $limit && ($email = $signups->nextEmail()) !== null; $count++) {
+            $message = $signups->transaction(function (PDO $connection) use ($signups, $users, $email): ?array {
+                $row = $signups->lock($email);
+                if ($row === null || $row['token_digest'] !== null) return null;
+                if ($users->findByEmail($email) !== null) {
+                    $signups->discard($email);
+                    return null;
+                }
+                $token = $signups->issueToken($email);
+                if ($token === null) return null;
+                try {
+                    $this->limiter->admit([
+                        'account_mail_total_day' => 'global',
+                        'account_mail_signup_day' => 'global',
+                        'signup_recipient_day' => $email,
+                    ], $connection);
+                } catch (RateLimitExceeded) {
+                    $signups->discard($email);
+                    return null;
+                }
+                return [$email, 'Create your MyFunList account',
+                    "Open this link to create your account within 30 minutes:\n$this->origin/complete-signup#token=$token\n\n"
+                    . 'If you did not request an account, you can ignore this email.'];
+            });
+            if (!$this->deliver($message, $counts)) break;
+        }
+    }
+
+    private function deliver(?array $message, array &$counts): bool
+    {
+        if ($message === null) {
+            $counts['skipped']++;
+            return true;
+        }
+        try {
+            ($this->send)(...$message);
+            $counts['sent']++;
+            return true;
+        } catch (Throwable) {
+            // Mogelijk is de mail al bezorgd. Laat het token verlopen en spaar de rest van de wachtrij.
+            $counts['failed']++;
+            return false;
+        }
     }
 
     private function prepareMail(AccountRecoveryRepository $recovery, PDO $connection, string $id): ?array

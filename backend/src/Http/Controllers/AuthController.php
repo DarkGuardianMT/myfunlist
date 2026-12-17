@@ -26,15 +26,6 @@ final class AuthController
         return JsonResponse::data(['csrfToken' => $this->session->csrfToken()], headers: self::NO_STORE);
     }
 
-    public function register(): JsonResponse
-    {
-        $account = $this->auth->register(JsonRequest::body());
-        $user = $account['user'];
-        $this->session->authenticate($user['id'], $account['sessionVersion']);
-
-        return JsonResponse::data(['user' => $user], 201, self::NO_STORE);
-    }
-
     public function login(): JsonResponse
     {
         $account = $this->auth->login(JsonRequest::body());

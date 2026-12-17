@@ -125,7 +125,6 @@ export function useAuth() {
     isAuthLoading: readonly(isAuthLoading), authError: readonly(authError),
     bootstrapAuth, refreshCurrentUser,
     login: (email, password) => authenticate('/api/v1/auth/login', email, password),
-    register: (email, password) => authenticate('/api/v1/auth/register', email, password),
     logout,
     updateProfile, changePassword,
     updateDisplayName: async displayName => (await updateProfile({ displayName })).user,

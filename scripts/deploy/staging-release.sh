@@ -92,8 +92,8 @@ on_exit() {
     return "$status"
   fi
   if [[ -n "$migration_previous" && -f "$state/guard" ]]; then
-    if [[ -e "$state/migration-014-started" || -e "$state/activating" ]] ||
-      ! gate_is_live || ! probe_pending_migration_014 || ! verify_https release "$previous" private no; then
+    if [[ -e "$state/migration-$migration_number-started" || -e "$state/activating" ]] ||
+      ! gate_is_live || ! probe_pending_migration || ! verify_https release "$previous" private no; then
       say_error 'Migration rollout stopped. Preserve the access gate and inspect the private rollout state, migration ledger and schema before retrying.'
       return "$status"
     fi
@@ -165,6 +165,9 @@ deploy() {
   mode=$2
   run=$3
   migration_previous=${4:-}
+  migration_version=${5:-}
+  migration_number=${migration_version:0:3}
+  [[ $# -eq 3 || ($# -eq 5 && "$migration_previous" =~ ^[a-f0-9]{40}$ && "$migration_version" =~ ^[0-9]{3}_[a-z0-9_]+$) ]]
   [[ "$release" =~ ^[a-f0-9]{40}$ && "$run" =~ ^[0-9]+-[0-9]+$ && "$mode" =~ ^(public|tester-only|disabled)$ ]]
   input="$home/myfunlist-incoming-$run"
   state="$home/myfunlist-deployment-active"
@@ -204,11 +207,11 @@ deploy() {
   if [[ -n "$migration_previous" ]]; then
     [[ "$migration_previous" =~ ^[a-f0-9]{40}$ && "$previous" == "$migration_previous" ]] ||
       { say_error 'The current staging checkout differs from the approved migration baseline.'; return 1; }
-    regular "$input/staging-migration-014.sh" && regular "$input/staging-migration-014.php" || return 1
-    source "$input/staging-migration-014.sh"
+    regular "$input/staging-additive-migration.sh" && regular "$input/staging-additive-migration.php" || return 1
+    source "$input/staging-additive-migration.sh"
     # Voor de publieke nulmeting bestaat de onderhoudsmap nog niet.
     ( state=$input; verify_https release "$previous" public )
-    prepare_migration_014
+    prepare_migration
   else
     verify_candidate_schema
   fi
@@ -258,7 +261,7 @@ deploy() {
   gate_is_live
 
   if [[ -n "$migration_previous" ]]; then
-    migrate_014_under_gate
+    migrate_under_gate
     verify_candidate_schema
     require_current
     gate_is_live
@@ -266,8 +269,11 @@ deploy() {
   activate_files
   verify_https release "$release" private
   if [[ -n "$migration_previous" ]]; then
-    [[ "$(http_status /dev/null /api/v1/account/email-verification private)" == 404 ]] ||
-      { say_error 'The candidate Account Recovery route is not confirmed disabled. Keep staging gated.'; return 1; }
+    [[ "$(http_status /dev/null /api/v1/account/email-verification private)" == 404 &&
+      "$(http_status /dev/null /api/v1/auth/register/request private)" == 404 &&
+      "$(http_status /dev/null /api/v1/auth/register/complete private)" == 404 &&
+      "$(http_status /dev/null /api/v1/auth/register private)" == 404 ]] ||
+      { say_error 'The candidate account email routes are not confirmed disabled. Keep staging gated.'; return 1; }
   fi
   # Na vrijgave kunnen nieuwe schrijfacties starten. Een fout na dit punt vraagt handmatige beoordeling.
   touch "$state/published"

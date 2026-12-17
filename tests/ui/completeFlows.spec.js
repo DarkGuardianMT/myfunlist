@@ -117,14 +117,14 @@ test('Complete responsive review: tablet and narrow layouts, reduced motion and 
   }
 })
 
-test('Complete registration and recoverable collection errors remain explicit', async ({ page, sandbox }, info) => {
+test('Login and recoverable collection errors remain explicit', async ({ page, sandbox }, info) => {
   const { state } = fullApp(sandbox, false)
   await page.addInitScript(() => localStorage.setItem('myfunlist_theme', 'dark'))
-  await page.goto('/register')
+  await page.goto('/login')
   await page.getByLabel('Email', { exact: true }).fill('reader@example.test')
-  await page.getByLabel('Password', { exact: true }).fill('synthetic-register-password')
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password')
   sandbox.apiResponses['GET /api/v1/library'] = { status: 503, json: { error: { code: 'unavailable', message: 'Synthetic Library failure.' } } }
-  await page.getByRole('button', { name: 'Register', exact: true }).click()
+  await page.getByRole('button', { name: 'Login', exact: true }).click()
   await expect(page.locator('.library-empty[role="alert"]')).toContainText('Your Library could not be loaded.')
   await capture(page, info, 'after-complete-library-error-dark')
   sandbox.apiResponses['GET /api/v1/library'] = () => ({ json: { data: state.library } })

@@ -53,7 +53,7 @@ export function fullApp(sandbox, authenticated = true) {
   sandbox.apiResponses['GET /api/v1/auth/csrf'] = ok({ csrfToken: 'synthetic-complete-token' })
   sandbox.apiResponses['GET /api/v1/library'] = () => ok(state.library)
   sandbox.apiResponses['POST /api/v1/auth/logout'] = () => { state.authenticated = false; return noContent() }
-  for (const action of ['login','register']) sandbox.apiResponses[`POST /api/v1/auth/${action}`] = () => { state.authenticated = true; return ok({ user: state.user }) }
+  sandbox.apiResponses['POST /api/v1/auth/login'] = () => { state.authenticated = true; return ok({ user: state.user }) }
   state.publicProfile = { username: null, biography: null, avatarUrl: null, visibility: 'private' }
   sandbox.apiResponses['GET /api/v1/profile'] = () => ok({ user: state.user, publicProfile: state.publicProfile })
   sandbox.apiResponses['PATCH /api/v1/profile'] = request => {
