@@ -156,6 +156,31 @@ The `004_create_rate_limit_counters` migration supplies durable login, registrat
 
 Migration `005_create_open_library_state` adds only the isolated Open Library coordination table. Apply it through the deliberate backup/migration procedure before any separately approved activation; runtime needs SELECT/UPDATE on this table. Disabled code remains safe without this migration and still returns 404 before database access. All workers must share the same authoritative InnoDB database; there is no automatic file-state import or expired-reservation recovery. See [migration, worker quiescence and remaining host gates](OPEN_LIBRARY_MYSQL_BUDGET.md). Do not mix old file-backed and new database-backed workers while enabled. Historical diagnostic packages are not an installation requirement.
 
+## Account Recovery mail
+
+Account Recovery, Resend delivery and scheduled runs are separately opt-in. Before activation, verify the deployed release and migration 014, the canonical app origin over HTTPS, and sender domain verification in Resend. Disable open and click tracking for the sending domain so Resend leaves authentication links intact. Use a sending-only API key restricted to that domain, and keep it in the private backend environment. Use the isolated test procedure for domain-free testing. [Resend API keys](https://resend.com/docs/dashboard/api-keys/introduction) · [Resend tracking controls](https://resend.com/docs/dashboard/domains/tracking) · [Isolated test procedure](DEVELOPMENT.md#account-recovery-and-email-verification)
+
+| Private setting | Purpose |
+| --- | --- |
+| `ACCOUNT_MAIL_FROM` | One mailbox on the verified domain. MyFunList supplies the display name. |
+| `ACCOUNT_MAIL_ORIGIN` | Canonical app origin, for example `https://app.example.test`. An explicit port is allowed. Omit the trailing slash, path, query, fragment and credentials. |
+| `RESEND_API_KEY` | Backend-only sending key. Restrict access to the private config and use separate keys per environment. |
+| `ACCOUNT_MAIL_RESEND_TEST_RECIPIENT` | Leave empty outside isolated manual testing. |
+| `ACCOUNT_RECOVERY_ENABLED`, `ACCOUNT_MAIL_ENABLED` | Both must be exactly `true` for the worker to drain. The UI also needs `VITE_ACCOUNT_RECOVERY_ENABLED=true` in the matching frontend build. |
+| `ACCOUNT_MAIL_SCHEDULE_ENABLED` | Additionally required for the `--scheduled` invocation. Leave off until the manual worker is verified. |
+
+Use the release's PHP 8.2+ CLI with cURL, PDO MySQL and a trusted CA bundle. `php backend/bin/account-mail.php --check-config` validates the worker configuration with the switches off and makes no database or provider requests. Verify key and sender acceptance with a controlled delivery test. A manual run processes up to 20 due jobs, and a scheduled run uses the same worker. The worker commits token issuance, quota consumption and queue removal before calling Resend over HTTPS. A transport failure stops the batch and leaves later jobs for the next run. The attempted job is never replayed, and any issued link remains usable until expiry in case the request reached Resend.
+
+After separate approval to schedule, run every minute under the deployment service user, with absolute paths and one private lock path per environment. The example uses the existing staging deployment lock in shared mode so a rollout and the mail worker cannot overlap. Use the same two locks for manual runs on that host. Pre-create the private log location and configure rotation and alerts on worker failures.
+
+```cron
+* * * * * umask 077; /usr/bin/flock -s -n -E 0 /private/home/.myfunlist-deploy.lock /usr/bin/flock -n -E 0 /private/state/account-mail.lock /path/to/php /private/checkout/backend/bin/account-mail.php --scheduled >> /private/state/account-mail.log 2>&1
+```
+
+Batch output reports counts accepted by Resend, failed and skipped. Acceptance precedes any inbox delivery or bounce result. Exit `0` means the run completed or a switch was off. Exit `1` signals a worker, configuration or send failure. Exit `2` signals incorrect invocation. Send diagnostics expose fixed categories, an HTTP status or a numeric cURL error code. Use the Resend dashboard privately to investigate delivery events. Keep addresses, message bodies, links and raw provider responses out of logs and reports.
+
+To pause delivery, disable the schedule and delivery switches, disable the cron entry and let any in-flight worker finish under the lock. Disable the recovery backend switch as well to stop new requests. A rollback to a release before the worker exists requires removing its cron entry. Keep migration 014 in place.
+
 ## Database, backup, and rollback
 
 The application runtime DB account should have only data permissions it needs, including writes to `rate_limit_counters`. Use separate, temporarily authorized DDL credentials for CLI migrations where practical. Do not place credentials in commands, source files, or Git.

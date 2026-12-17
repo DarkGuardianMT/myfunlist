@@ -11,6 +11,7 @@ use MyFunList\RateLimit\RateLimiter;
 require dirname(__DIR__) . '/config/environment.php';
 require __DIR__ . '/support/database.php';
 require __DIR__ . '/support/auth_http_client.php';
+require __DIR__ . '/support/account_mail_cli.php';
 
 $config = Config::database();
 assertSafeTestDatabase($config, $_ENV['APP_ENV'] ?? $_SERVER['APP_ENV'] ?? getenv('APP_ENV'));
@@ -111,7 +112,8 @@ $verificationPath = '/api/v1/account/email-verification';
 $me = '/api/v1/auth/me';
 $login = '/api/v1/auth/login';
 $policies = require dirname(__DIR__) . '/config/rate_limits.php';
-$limiter = new RateLimiter($database, $policies);
+$mailTime = (new DateTimeImmutable('tomorrow noon UTC'))->getTimestamp();
+$limiter = new RateLimiter($database, $policies, clock: static fn (): int => $mailTime);
 $clearRequestIp = static fn () => $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'reset_request_ip'");
 $clearResetSends = static fn () => $pdo->exec("DELETE FROM rate_limit_counters WHERE policy LIKE 'reset_recipient_%'");
 $mail = [];
@@ -229,8 +231,12 @@ try {
     $clearRequestIp();
     check($guest->request('POST', $requestPath, jsonBody(['email' => ' ' . strtoupper($ownerEmail) . ' ']), $guestCsrf)['status'] === 202,
         'Recovery must reuse existing email normalization.');
-    check($failedWorker->drain()['failed'] === 1 && $worker->drain()['sent'] === 0 && count($mail) === 1
-        && $owner->request('GET', $me)['status'] === 200, 'A transport failure must preserve account access and avoid duplicate delivery.');
+    check($guest->request('POST', $requestPath, jsonBody(['email' => $absentEmail]), $guestCsrf)['status'] === 202,
+        'Queue another request behind the message that will fail.');
+    check($failedWorker->drain() === ['sent' => 0, 'failed' => 1, 'skipped' => 0]
+        && $worker->drain() === ['sent' => 0, 'failed' => 0, 'skipped' => 1] && count($mail) === 1
+        && $owner->request('GET', $me)['status'] === 200,
+        'A transport failure must preserve account access, avoid duplicate delivery and leave the rest of the batch queued.');
     $resetToken = mailToken(array_pop($mail), '/reset-password');
     $resetBody = jsonBody($payload($resetToken, $nextPassword));
     check($guest->request('GET', $resetPath)['status'] === 405
@@ -304,13 +310,29 @@ try {
         && $worker->drain() === ['sent' => 0, 'failed' => 0, 'skipped' => 1] && $mail === [],
         'A full verification delivery budget must suppress a new verification link.');
     $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'verify_queue_global'");
-    for ($attempt = 0; $attempt < $policies['verify_queue_global']['limit']; $attempt++) {
-        $limiter->admit(['verify_queue_global' => 'global']);
+    $queuePolicy = $policies['verify_queue_global'];
+    $queueTime = time();
+    // Vul ook het volgende venster, zodat de HTTP-aanvraag veilig over de tijdgrens kan gaan.
+    foreach ([$queueTime, $queueTime + $queuePolicy['window']] as $windowTime) {
+        $queueLimiter = new RateLimiter($database, $policies, clock: static fn (): int => $windowTime);
+        for ($attempt = 0; $attempt < $queuePolicy['limit']; $attempt++) {
+            $queueLimiter->admit(['verify_queue_global' => 'global']);
+        }
     }
     $limitedVerification = $other->request('POST', $verificationRequest, $otherVerificationBody, $otherCsrf);
+    $retryAfter = 0;
+    foreach ($limitedVerification['headers'] as $header) {
+        if (preg_match('/^Retry-After: (\d+)$/iD', $header, $match) === 1) $retryAfter = (int) $match[1];
+    }
+    $queueCounters = array_map('intval', $pdo->query(<<<'SQL'
+SELECT request_count FROM rate_limit_counters WHERE policy = 'verify_queue_global' ORDER BY window_start
+SQL)->fetchAll(PDO::FETCH_COLUMN));
     check($limitedVerification['status'] === 429
+        && ($limitedVerification['json']['error']['code'] ?? null) === 'rate_limited'
+        && $retryAfter >= 1 && $retryAfter <= $queuePolicy['window']
+        && $queueCounters === [$queuePolicy['limit'], $queuePolicy['limit']]
         && (int) $pdo->query("SELECT COUNT(*) FROM account_mail_queue WHERE purpose = 'verify'")->fetchColumn() === 0,
-        'A full shared verification queue budget must reject a new job.');
+        'A full shared verification queue budget must reject a new job with Retry-After and preserve the admission counters.');
 
     $resetRequestBody = jsonBody(['email' => $ownerEmail]);
     $clearRequestIp();
@@ -367,6 +389,60 @@ try {
     check($worker->drain()['sent'] === 1 && count($mail) === 1 && $mail[0][0] === $ownerEmail
         && $mail[0][1] === 'Your MyFunList password was reset' && $worker->drain()['sent'] === 0,
         'A deferred notice must be sent once when the budget is available again.');
+    array_pop($mail);
+
+    $clearResetSends();
+    $clearRequestIp();
+    check($parallelGuest->request('POST', $requestPath, $resetRequestBody, $parallelCsrf)['status'] === 202
+        && $worker->drain()['sent'] === 1 && count($mail) === 1,
+        'Issue a reset link before exercising the dedicated notice limit.');
+    $noticeBudgetToken = mailToken(array_pop($mail), '/reset-password');
+    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'account_mail_notice_day'");
+    for ($attempt = 0; $attempt < $policies['account_mail_notice_day']['limit']; $attempt++) {
+        $limiter->admit(['account_mail_notice_day' => 'global']);
+    }
+    check($parallelGuest->request('POST', $resetPath,
+        jsonBody($payload($noticeBudgetToken, 'notice-limit-' . $suffix)), $parallelCsrf)['status'] === 204,
+        'An exhausted notice budget must not block password reset completion.');
+    check($worker->drain() === ['sent' => 0, 'failed' => 0, 'skipped' => 1] && $mail === [],
+        'The notice budget alone must defer a notice even when there is room in the total budget.');
+    $noticeId = $pdo->query("SELECT id FROM account_mail_queue WHERE purpose = 'notice' AND available_at > UTC_TIMESTAMP(6)")
+        ->fetchColumn();
+    check($noticeId !== false, 'The deferred notice must remain in the queue.');
+    $clearResetSends();
+    check($parallelGuest->request('POST', $requestPath, $resetRequestBody, $parallelCsrf)['status'] === 202
+        && $worker->drain()['sent'] === 1 && count($mail) === 1 && $mail[0][0] === $ownerEmail,
+        'A full notice budget must leave reset delivery capacity available.');
+    mailToken(array_pop($mail), '/reset-password');
+    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'account_mail_notice_day'");
+    $pdo->prepare('UPDATE account_mail_queue SET available_at = UTC_TIMESTAMP(6) WHERE id = ?')->execute([$noticeId]);
+    check($worker->drain()['sent'] === 1 && count($mail) === 1 && $mail[0][0] === $ownerEmail
+        && $mail[0][1] === 'Your MyFunList password was reset' && $worker->drain()['sent'] === 0,
+        'The notice deferred by its own budget must be delivered once when it is due again.');
+
+    $recovery->enqueue('notice', $ownerEmail, $ownerId);
+    $cliEnvironment = [
+        'APP_ENV' => 'testing',
+        'DB_HOST' => $config['host'],
+        'DB_PORT' => (string) $config['port'],
+        'DB_DATABASE' => 'myfunlist_test',
+        'DB_USERNAME' => $config['username'],
+        'DB_PASSWORD' => $config['password'],
+        'ACCOUNT_RECOVERY_ENABLED' => 'true',
+        'ACCOUNT_MAIL_ENABLED' => 'true',
+        'ACCOUNT_MAIL_SCHEDULE_ENABLED' => 'false',
+        'ACCOUNT_MAIL_ORIGIN' => 'https://recovery.example.test',
+        'ACCOUNT_MAIL_FROM' => 'onboarding@resend.dev',
+        'ACCOUNT_MAIL_RESEND_TEST_RECIPIENT' => $absentEmail,
+        'RESEND_API_KEY' => 're_synthetic_key',
+        'https_proxy' => 'http://127.0.0.1:1',
+        'no_proxy' => '',
+    ];
+    check(mailCli($cliEnvironment) === [1, 'Account mail accepted=0 failed=1 skipped=0',
+        'Account mail Resend failure: test_recipient_mismatch'],
+        'The CLI must fail with a redacted diagnostic when a queued recipient falls outside the test inbox.');
+    check(mailCli($cliEnvironment) === [0, 'Account mail accepted=0 failed=0 skipped=0', ''],
+        'The CLI must not replay a failed delivery.');
 
     echo "Account recovery HTTP checks passed, including timing, fake mail budgets, reset races, session isolation, and queue recovery.\n";
 } finally {

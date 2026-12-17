@@ -1,0 +1,16 @@
+<?php
+
+declare(strict_types=1);
+
+function mailCli(array $env, string ...$arguments): array
+{
+    $process = proc_open([PHP_BINARY, dirname(__DIR__, 2) . '/bin/account-mail.php', ...$arguments],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_replace(getenv(), $env));
+    check(is_resource($process), 'Could not start the mail CLI.');
+    fclose($pipes[0]);
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    return [proc_close($process), trim($stdout), trim($stderr)];
+}
