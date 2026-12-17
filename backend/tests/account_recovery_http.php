@@ -421,6 +421,11 @@ SQL)->fetchAll(PDO::FETCH_COLUMN));
         'The notice deferred by its own budget must be delivered once when it is due again.');
 
     $recovery->enqueue('notice', $ownerEmail, $ownerId);
+    $recovery->enqueue('notice', $cappedEmail, $cappedId);
+    // De lokale proxy accepteert TCP, maar voltooit geen tunnel. De mailgegevens verlaten het proces niet.
+    $proxy = stream_socket_server('tcp://127.0.0.1:0');
+    check($proxy !== false, 'Could not reserve the isolated mail proxy.');
+    $proxyUrl = 'http://' . stream_socket_get_name($proxy, false);
     $cliEnvironment = [
         'APP_ENV' => 'testing',
         'DB_HOST' => $config['host'],
@@ -433,14 +438,33 @@ SQL)->fetchAll(PDO::FETCH_COLUMN));
         'ACCOUNT_MAIL_SCHEDULE_ENABLED' => 'false',
         'ACCOUNT_MAIL_ORIGIN' => 'https://recovery.example.test',
         'ACCOUNT_MAIL_FROM' => 'onboarding@resend.dev',
-        'ACCOUNT_MAIL_RESEND_TEST_RECIPIENT' => $absentEmail,
+        'ACCOUNT_MAIL_RESEND_TEST_RECIPIENT' => $ownerEmail,
         'RESEND_API_KEY' => 're_synthetic_key',
-        'https_proxy' => 'http://127.0.0.1:1',
-        'no_proxy' => '',
+        'https_proxy' => $proxyUrl,
+        'all_proxy' => $proxyUrl,
+        'no_proxy' => 'localhost',
     ];
-    check(mailCli($cliEnvironment) === [1, 'Account mail accepted=0 failed=1 skipped=0',
+    $failedSummary = 'Account mail accepted=0 failed=1 skipped=0';
+    try {
+        check(mailCli($cliEnvironment) === [1, $failedSummary, 'Account mail Resend failure: transport_error curl=28'],
+            'The native cURL timeout must fail with only the sanitized diagnostic and counts.');
+        $tunnel = @stream_socket_accept($proxy, 0);
+        check($tunnel !== false, 'The native transport must reach the isolated loopback proxy.');
+        try {
+            stream_set_timeout($tunnel, 1);
+            check(preg_match('~^CONNECT api\.resend\.com:443 HTTP/1\.[01]\r?\n$~D', (string) fgets($tunnel)) === 1,
+                'Only a CONNECT request may reach the isolated proxy before TLS.');
+        } finally {
+            fclose($tunnel);
+        }
+        check($pdo->query('SELECT requested_email FROM account_mail_queue')->fetchAll(PDO::FETCH_COLUMN) === [$cappedEmail],
+            'The failed job must be consumed and the second job must remain queued.');
+    } finally {
+        fclose($proxy);
+    }
+    check(mailCli($cliEnvironment) === [1, $failedSummary,
         'Account mail Resend failure: test_recipient_mismatch'],
-        'The CLI must fail with a redacted diagnostic when a queued recipient falls outside the test inbox.');
+        'The next run must handle the remaining job and refuse a recipient outside the test inbox.');
     check(mailCli($cliEnvironment) === [0, 'Account mail accepted=0 failed=0 skipped=0', ''],
         'The CLI must not replay a failed delivery.');
 

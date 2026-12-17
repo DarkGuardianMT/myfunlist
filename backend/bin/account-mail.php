@@ -69,8 +69,9 @@ try {
         static function (string $recipient, string $subject, string $text) use ($transport): void {
             try {
                 $transport->send($recipient, $subject, $text);
-            } catch (ResendDeliveryFailed $error) {
-                fwrite(STDERR, 'Account mail Resend failure: ' . $error->getMessage() . "\n");
+            } catch (Throwable $error) {
+                $reason = $error instanceof ResendDeliveryFailed ? $error->getMessage() : 'unexpected_error';
+                fwrite(STDERR, 'Account mail Resend failure: ' . $reason . "\n");
                 throw $error;
             }
         },

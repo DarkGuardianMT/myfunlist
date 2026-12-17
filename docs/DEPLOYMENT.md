@@ -171,13 +171,40 @@ Account Recovery, Resend delivery and scheduled runs are separately opt-in. Befo
 
 Use the release's PHP 8.2+ CLI with cURL, PDO MySQL and a trusted CA bundle. `php backend/bin/account-mail.php --check-config` validates the worker configuration with the switches off and makes no database or provider requests. Verify key and sender acceptance with a controlled delivery test. A manual run processes up to 20 due jobs, and a scheduled run uses the same worker. The worker commits token issuance, quota consumption and queue removal before calling Resend over HTTPS. A transport failure stops the batch and leaves later jobs for the next run. The attempted job is never replayed, and any issued link remains usable until expiry in case the request reached Resend.
 
-After separate approval to schedule, run every minute under the deployment service user, with absolute paths and one private lock path per environment. The example uses the existing staging deployment lock in shared mode so a rollout and the mail worker cannot overlap. Use the same two locks for manual runs on that host. Pre-create the private log location and configure rotation and alerts on worker failures.
+After separate approval to schedule on staging, save this launcher as `$HOME/.myfunlist-run-account-mail.sh` under the deployment service user's private home. Replace `/path/to/php` with the release's CLI PHP path. Both cron and manual runs must use the same home and launcher. The shared deployment lock prevents concurrent activation. The state check under that lock also blocks a failed or interrupted rollout that left its activation state behind.
 
-```cron
-* * * * * umask 077; /usr/bin/flock -s -n -E 0 /private/home/.myfunlist-deploy.lock /usr/bin/flock -n -E 0 /private/state/account-mail.lock /path/to/php /private/checkout/backend/bin/account-mail.php --scheduled >> /private/state/account-mail.log 2>&1
+```sh
+#!/bin/sh
+set -eu
+umask 077
+
+exec 8>>"$HOME/.myfunlist-deploy.lock"
+/usr/bin/flock -s -n -E 75 8 || { status=$?; echo 'Account mail skipped: deployment lock unavailable.' >&2; exit "$status"; }
+state="$HOME/myfunlist-deployment-active"
+if [ -e "$state" ] || [ -L "$state" ]; then
+    echo 'Account mail blocked: staging deployment state needs operator review.' >&2
+    exit 1
+fi
+
+exec 9>>"$HOME/.myfunlist-account-mail.lock"
+/usr/bin/flock -n -E 75 9 || { status=$?; echo 'Account mail skipped: worker lock unavailable.' >&2; exit "$status"; }
+status=0
+/usr/bin/timeout -k 5s 45s /path/to/php "$HOME/myfunlist-stage/backend/bin/account-mail.php" "$@" || status=$?
+case "$status" in
+    124|137) echo 'Account mail stopped by the runtime deadline.' >&2 ;;
+esac
+exit "$status"
 ```
 
-Batch output reports counts accepted by Resend, failed and skipped. Acceptance precedes any inbox delivery or bounce result. Exit `0` means the run completed or a switch was off. Exit `1` signals a worker, configuration or send failure. Exit `2` signals incorrect invocation. Send diagnostics expose fixed categories, an HTTP status or a numeric cURL error code. Use the Resend dashboard privately to investigate delivery events. Keep addresses, message bodies, links and raw provider responses out of logs and reports.
+Run the launcher without arguments for a manual batch. For scheduled delivery, pre-create the private log, configure rotation and monitor reported failures and repeated lock contention.
+
+```cron
+* * * * * /bin/sh "$HOME/.myfunlist-run-account-mail.sh" --scheduled >> "$HOME/myfunlist-account-mail.log" 2>&1
+```
+
+Batch output reports counts accepted by Resend, failed and skipped. Acceptance precedes inbox delivery or a bounce result. Exit `0` means the run completed or a switch was off. Exit `1` signals a blocked deployment state or a worker, configuration or send failure. Exit `2` signals incorrect invocation. Exit `75` reports a busy lock and the next cron tick can try again. The launcher signals the worker at 45 seconds and forces termination five seconds later if necessary, with exit `124` or `137` and a diagnostic. A job already committed before termination follows the same no-replay rule. Send diagnostics expose fixed categories, an HTTP status or a numeric cURL error code. Use the Resend dashboard privately to investigate delivery events. Keep addresses, message bodies, links and raw provider responses out of logs and reports.
+
+Staging deployment takes its exclusive lock without waiting. If a mail worker holds it, retry the deployment after the batch finishes or pause cron and drain the worker before retrying. Before any migration rollout or restore drill, disable the cron entry and let the existing worker drain. Keep manual runs paused until operator verification is complete. If the launcher reports unresolved deployment state, follow the [interrupted rollout recovery procedure](#database-backup-and-rollback) before resuming mail.
 
 To pause delivery, disable the schedule and delivery switches, disable the cron entry and let any in-flight worker finish under the lock. Disable the recovery backend switch as well to stop new requests. A rollback to a release before the worker exists requires removing its cron entry. Keep migration 014 in place.
 
