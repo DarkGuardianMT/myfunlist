@@ -38,7 +38,7 @@ final class AccountMailWorker
         if (PHP_SAPI !== 'cli') {
             throw new LogicException('Account email can only be processed by the CLI.');
         }
-        $recovery = new AccountRecoveryRepository($this->database->connect());
+        $recovery = new AccountRecoveryRepository($this->database->connect(5));
         $recovery->pruneQueue();
         $recovery->pruneTokens();
         $counts = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
@@ -54,8 +54,9 @@ final class AccountMailWorker
                 ($this->send)(...$message);
                 $counts['sent']++;
             } catch (Throwable) {
-                // Mogelijk heeft de ontvanger de mail al gekregen. Laat het token verlopen en verstuur niet opnieuw.
+                // Mogelijk is de mail al bezorgd. Laat het token verlopen en spaar de rest van de wachtrij.
                 $counts['failed']++;
+                break;
             }
         }
         return $counts;

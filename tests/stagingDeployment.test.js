@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,51 @@ const workflow = fileURLToPath(new URL('../.github/workflows/deploy-staging.yml'
 const migrationVerifier = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.php', import.meta.url))
 const migrationScript = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.sh', import.meta.url))
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
+
+test('the documented mail launcher blocks unresolved deployments and bounds worker lock time', linuxOnly, context => {
+  const home = mkdtempSync(join(tmpdir(), 'myfunlist-mail-launcher-'))
+  context.after(() => rmSync(home, { recursive: true, force: true }))
+  const guide = readFileSync(new URL('../docs/DEPLOYMENT.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+  const section = guide.split('## Account Recovery mail\n')[1]
+  const example = section.match(/```sh\n([\s\S]*?)\n```/)[1]
+  const launcher = example.replace('/path/to/php', '/bin/sh')
+  const deploymentLock = join(home, '.myfunlist-deploy.lock')
+  const mailLock = join(home, '.myfunlist-account-mail.lock')
+  const state = join(home, 'myfunlist-deployment-active')
+
+  const bin = join(home, 'myfunlist-stage', 'backend', 'bin')
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, 'account-mail.php'), [
+    'if /usr/bin/flock -n "$HOME/.myfunlist-deploy.lock" /bin/true ||',
+    '   /usr/bin/flock -n "$HOME/.myfunlist-account-mail.lock" /bin/true; then exit 90; fi',
+    'if [ "${1-}" = --stall ]; then exec sleep 3; fi',
+    'echo "Worker ran $*"',
+  ].join('\n'))
+
+  const run = (script, argument, busyLock, expected, message, stdout = '') => {
+    const command = ['/bin/sh', '-c', script, 'mail-launcher', argument]
+    const [executable, ...args] = busyLock ? ['/usr/bin/flock', '-n', busyLock, ...command] : command
+    const result = spawnSync(executable, args, { env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 5000 })
+    assert.ifError(result.error)
+    assert.equal(result.status, expected, result.stderr)
+    assert.equal(result.stderr.trim(), message)
+    assert.equal(result.stdout.trim(), stdout)
+  }
+
+  run(launcher, '--scheduled', deploymentLock, 75, 'Account mail skipped: deployment lock unavailable.')
+  mkdirSync(state)
+  run(launcher, '--scheduled', null, 1, 'Account mail blocked: staging deployment state needs operator review.')
+  renameSync(state, join(home, 'myfunlist-previous-release'))
+  symlinkSync(join(home, 'missing-state'), state)
+  run(launcher, '--scheduled', null, 1, 'Account mail blocked: staging deployment state needs operator review.')
+  rmSync(state)
+  run(launcher, '--scheduled', mailLock, 75, 'Account mail skipped: worker lock unavailable.')
+
+  const quickDeadline = launcher.replace(' -k 5s 45s ', ' -k 0.1s 0.1s ')
+  assert.notEqual(quickDeadline, launcher, 'The staging launcher must bound the overall PHP process.')
+  run(quickDeadline, '--stall', null, 124, 'Account mail stopped by the runtime deadline.')
+  run(launcher, '--scheduled', null, 0, '', 'Worker ran --scheduled')
+})
 
 test('migration verifier fails closed unless called with arguments or explicitly loaded as a library', () => {
   const result = spawnSync('php', ['-r', 'require $argv[1];', migrationVerifier], { encoding: 'utf8' })

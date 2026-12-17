@@ -4,7 +4,7 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging released `e509bc4e1c576b2d39696f203a96287a4d94eca8` on 16 December 2026. The frontend and API served the same full release SHA over HTTPS, and the migration ledger was verified through 014. Account Recovery and real mail delivery are disabled. The rollout verified a private backup by restoring it to a separately pinned managed database before maintenance. The dedicated restore database was emptied after verification and is available for future drills. [Release evidence](docs/PROJECT_HISTORY.md#account-recovery-schema-staging-release--16-december-2026) · [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target)
+Hostinger staging released `eaee6c23ae7b0c7819a3fb88650b34df8656fc2d` on 16 December 2026. The frontend and API served the same release SHA over HTTPS, and the migration ledger was verified through 014. Account Recovery and real mail delivery stayed disabled. The preceding migration rollout verified a private backup by restoring it to a separately pinned managed database before maintenance. The dedicated restore database was emptied after verification and is available for future drills. [Release evidence](docs/PROJECT_HISTORY.md#account-recovery-schema-staging-release--16-december-2026) · [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target)
 
 ## Development sequence
 
@@ -28,7 +28,7 @@ Future PR numbers are provisional. Credential-specific longer-window budgets and
 
 PHP sessions and CSRF protect private state. Password changes revoke older sessions through the migration 012 session version. Private work stays account-scoped, including legacy import continuations. Library loading and retry are independent of sign-in. Deferred Remove/Undo keeps memberships intact until deletion commits, then reconciles open Custom Lists. [Account and Library contracts](docs/DEVELOPMENT.md#account-and-library-reliability) · [Removal and Undo](docs/LIBRARY_REMOVE_UNDO.md)
 
-Account Recovery adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 ran on staging and preserved existing accounts, sessions and application data. Local acceptance uses fake mail. Staging delivery and email-first registration are separate follow-ups. [Account recovery](docs/DEVELOPMENT.md#account-recovery-and-email-verification)
+Account Recovery adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 ran on staging and preserved existing accounts, sessions and application data. The Resend CLI supports manual delivery and opt-in scheduling, and a restricted test mode works before a custom sending domain is available. Recovery, actual delivery and scheduling default off. Live sender verification and activation, and email-first registration, remain follow-ups. [Account recovery](docs/DEVELOPMENT.md#account-recovery-and-email-verification) · [Mail operations](docs/DEPLOYMENT.md#account-recovery-mail)
 
 ## Search, navigation and caching
 
