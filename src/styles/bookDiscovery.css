@@ -50,6 +50,7 @@
 .catalogue-retry { min-height: 44px; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-primary-ink); padding: 0.65rem 1rem; font: inherit; font-weight: 600; cursor: pointer; margin-bottom: 1.5rem; }
 .catalogue-retry:disabled { opacity: 0.65; cursor: not-allowed; }
 .discover-page .book-grid, .discover-page .media-grid, .open-library-results, .catalogue-skeletons { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); align-items: start; gap: 2rem 1.5rem; }
+.cinema-grid { list-style: none; margin: 0.75rem 0 0; padding: 0; }
 .discover-page .game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 2rem 1.5rem; }
 .catalogue-attribution { margin: 1.5rem 0 0; color: var(--color-text-muted); font-size: 0.8125rem; line-height: 1.6; }
 .catalogue-attribution a { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-primary-ink); text-underline-offset: 0.2em; }

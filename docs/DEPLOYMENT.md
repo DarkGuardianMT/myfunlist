@@ -134,6 +134,7 @@ Set backend values through private server environment or an unreadable-from-web 
 | `APP_ENV` | `production` for real staging and production |
 | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | Correct environment-specific database; verify target before migrations |
 | `TMDB_API_TOKEN`, `RAWG_API_KEY` | Server-side discovery and Library resolution |
+| `NL_CINEMA_CACHE_DIRECTORY` | Leave empty until the [Netherlands cinema pilot](#netherlands-cinema-pilot) is approved and its private shared directory is verified |
 | `TIER_LIST_CUSTOM_COVERS_ENABLED` | Default false. Enables owner custom uploads when backend Tier Lists are enabled. Owners can remove existing custom covers with uploads paused. |
 | `TIER_LIST_COVER_TOTAL_BYTES`, `TIER_LIST_COVER_CUSTOM_BYTES` | Pilot defaults are 67108864 and 33554432 bytes when unset. Explicit values must follow the [cover budget contract](#custom-tier-list-cover-activation). Verify storage and recovery headroom before changing them. |
 | `GOOGLE_BOOKS_API_KEY` | Optional server-side Library resolution key |
@@ -155,6 +156,12 @@ PHP sessions use an HttpOnly, SameSite=Lax, Path=/, host-only `__Host-myfunlist_
 The `004_create_rate_limit_counters` migration supplies durable login, registration, discovery, import, and password-change counters. The application uses server-observed `REMOTE_ADDR` and never trusts `X-Forwarded-For` automatically. In staging, verify whether `REMOTE_ADDR` is the real client address. If a reverse proxy hides it, arrange a deliberate trusted-proxy configuration at the host before relying on per-client IP limits. A missing secret or counter storage failure makes protected requests return a generic 503; blocked requests return 429 and `Retry-After`.
 
 Migration `005_create_open_library_state` adds only the isolated Open Library coordination table. Apply it through the deliberate backup/migration procedure before any separately approved activation; runtime needs SELECT/UPDATE on this table. Disabled code remains safe without this migration and still returns 404 before database access. All workers must share the same authoritative InnoDB database; there is no automatic file-state import or expired-reservation recovery. See [migration, worker quiescence and remaining host gates](OPEN_LIBRARY_MYSQL_BUDGET.md). Do not mix old file-backed and new database-backed workers while enabled. Historical diagnostic packages are not an installation requirement.
+
+## Netherlands cinema pilot
+
+Leave `NL_CINEMA_CACHE_DIRECTORY` empty by default. After approval, set it to an existing absolute path outside every web root, dedicated to this app and environment. Verify every PHP worker can read, write, lock and atomically replace files in that same private directory across requests and releases. Keep it separate from session storage. If workers cannot share one filesystem with those guarantees, leave the pilot disabled. It adds no database migration and uses existing TMDB provider admission for each refresh. Verify the credential budget and permitted use before enabling. [Now Playing API](https://developer.themoviedb.org/reference/movie-now-playing-list) · [TMDB attribution and terms](https://developer.themoviedb.org/docs/faq)
+
+The first request refreshes one snapshot when it is missing or 24 hours old. Parallel readers use the previous snapshot up to its 48-hour age limit. Failures wait at least 15 minutes or the longer provider `Retry-After`. Without a usable snapshot, Home hides the preview and Discover still supports search. Keep the directory and its lock file in place while workers are active. To switch off the pilot, unset the directory and refresh workers. The endpoint returns 404 and the browser's in-memory snapshot expires within five minutes on subsequent navigation.
 
 ## Account Recovery mail
 

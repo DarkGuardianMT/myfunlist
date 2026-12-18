@@ -7,9 +7,14 @@ import { useLibrary } from '../composables/useLibrary.js'
 import { getVisibleLibraryItems } from '../utils/libraryDisplay.js'
 import MediaTypeIcon from '../components/MediaTypeIcon.vue'
 import HomeShelfCard from '../components/HomeShelfCard.vue'
+import CinemaCollectionHeading from '../components/CinemaCollectionHeading.vue'
+import MovieCard from '../components/MovieCard.vue'
+import TmdbAttribution from '../components/TmdbAttribution.vue'
+import { useNetherlandsCinema } from '../composables/useNetherlandsCinema.js'
 import { orderMediaCategories } from '../domain/mediaPresentation.js'
 
 const router = useRouter()
+const { collection: cinema } = useNetherlandsCinema()
 const { currentUser, isAuthLoading } = useAuth()
 const { displayLibraryItems, isLibraryLoading, isLibraryLoaded, libraryError, loadLibrary } = useLibrary()
 const query = ref('')
@@ -71,6 +76,14 @@ function search() {
       <div v-else class="home-state"><h3>Your next favourite belongs here.</h3><p>Find something you love and add it to your Library to start your collection.</p><RouterLink class="inline-link" to="/discover">Find something new →</RouterLink></div>
     </section>
 
+    <section v-if="cinema" aria-labelledby="cinema-preview-title">
+      <CinemaCollectionHeading :collection="cinema" preview />
+      <ol class="home-cinema-grid cinema-grid" role="list" aria-labelledby="cinema-preview-title">
+        <MovieCard v-for="movie in cinema.items.slice(0, 3)" :key="movie.sourceId" :movie="movie" :rank="movie.rank" poster preview />
+      </ol>
+      <TmdbAttribution />
+    </section>
+
     <section aria-labelledby="home-worlds-title">
       <div class="cinematic-section-heading"><div><p class="cinematic-eyebrow">Four ways to get lost</p><h2 id="home-worlds-title">A world for every mood.</h2></div><span class="home-section-note">One Library. All your favourites.</span></div>
       <div class="home-worlds">
@@ -84,3 +97,8 @@ function search() {
     <section class="home-collection-note" aria-labelledby="home-collection-title"><MediaTypeIcon type="book" /><div><p class="cinematic-eyebrow">Collected by you. Enjoyed at your pace.</p><h2 id="home-collection-title">Good stories deserve a place to stay.</h2><p>Track your progress, give a personal rating and bring your favourites together in private lists.</p></div><RouterLink class="home-primary-link" :to="currentUser ? '/lists' : '/register'">{{ currentUser ? 'Your private lists' : 'Make yourself at home' }} <span aria-hidden="true">→</span></RouterLink></section>
   </div>
 </template>
+
+<style scoped>
+.home-cinema-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 200px)); gap: 1rem; }
+@media (max-width: 339px) { .home-cinema-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>

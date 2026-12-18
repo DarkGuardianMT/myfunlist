@@ -10,6 +10,7 @@ namespace MyFunList\Provider {
         public static string $body = '{"id":42}';
         public static bool $timeout = false;
         public static array $options = [];
+        public static array $headers = [];
     }
 
     function curl_init(string $url): \CurlHandle|false
@@ -27,6 +28,9 @@ namespace MyFunList\Provider {
     {
         if (ScriptedCurl::$timeout) {
             return false;
+        }
+        foreach (ScriptedCurl::$headers as $line) {
+            ScriptedCurl::$options[CURLOPT_HEADERFUNCTION]($handle, $line);
         }
         $writer = ScriptedCurl::$options[CURLOPT_WRITEFUNCTION];
         return $writer($handle, ScriptedCurl::$body) === strlen(ScriptedCurl::$body);
@@ -95,6 +99,24 @@ namespace {
             continue;
         }
         throw new RuntimeException('Expected provider HTTP failure.');
+    }
+
+    ScriptedCurl::$status = 429;
+    ScriptedCurl::$body = '{}';
+    foreach ([
+        ['Retry-After: 1800', 1800],
+        ['retry-after: ' . gmdate('D, d M Y H:i:s', time() + 1800) . ' GMT', 1800],
+        ['Retry-After: fixture-secret', 0],
+    ] as [$header, $expected]) {
+        ScriptedCurl::$headers = ["HTTP/1.1 200 Connection established\r\n", "Retry-After: 9999\r\n",
+            "HTTP/2 429\r\n", $header . "\r\n"];
+        try {
+            $client->get('https://example.test/fixture');
+            throw new RuntimeException('Expected provider throttling.');
+        } catch (ProviderException $exception) {
+            verifyProviderHttp(abs($exception->retryAfter - $expected) <= ($expected ? 1 : 0),
+                'Only a valid final upstream retry delay may be retained.');
+        }
     }
     echo 'Provider HTTP checks passed (', $checks, " assertions; no network requests).\n";
 }

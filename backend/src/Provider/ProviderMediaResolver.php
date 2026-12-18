@@ -139,6 +139,46 @@ final class ProviderMediaResolver implements MediaResolver, MediaSearcher, Media
         return $normalized;
     }
 
+    public function netherlandsNowPlaying(): array
+    {
+        $token = self::credential('TMDB_API_TOKEN');
+        if ($token === '') {
+            throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
+        }
+        $data = $this->http->get('https://api.themoviedb.org/3/movie/now_playing?region=NL&language=en-US&page=1',
+            ['Authorization: Bearer ' . $token]);
+        $results = $data['results'] ?? null;
+        if (!is_array($results) || !array_is_list($results) || ($results === [] && ($data['total_results'] ?? null) !== 0)) {
+            throw self::invalid();
+        }
+
+        $items = [];
+        $seen = [];
+        foreach (array_slice($results, 0, 10) as $index => $item) {
+            $id = is_array($item) ? ($item['id'] ?? null) : null;
+            if ((!is_int($id) && !is_string($id)) || !MediaRules::isValidSourceId('tmdb', (string) $id) || isset($seen[$id])) {
+                continue;
+            }
+            try {
+                $items[] = ['rank' => $index + 1, ...$this->tmdb($item, 'movie', (string) $id)];
+                $seen[$id] = true;
+            } catch (ProviderException) {
+                // Behoud de oorspronkelijke rang van de overige geldige films.
+            }
+        }
+        if ($results !== [] && $items === []) {
+            throw self::invalid();
+        }
+
+        $minimum = self::date($data['dates']['minimum'] ?? null);
+        $maximum = self::date($data['dates']['maximum'] ?? null);
+        return [
+            'items' => $items,
+            'releaseWindow' => $minimum !== null && $maximum !== null && $minimum <= $maximum
+                ? ['from' => $minimum, 'to' => $maximum] : null,
+        ];
+    }
+
     private function book(array $data, string $sourceId): array
     {
         self::requireIdentity($data, $sourceId);

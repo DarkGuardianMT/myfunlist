@@ -1,12 +1,13 @@
 <script setup>
 import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import OpenLibraryDiscover from '../components/OpenLibraryDiscover.vue'
 import BookCard from '../components/BookCard.vue'
 import GameCard from '../components/GameCard.vue'
 import LibraryAddButton from '../components/LibraryAddButton.vue'
 import MovieCard from '../components/MovieCard.vue'
+import CinemaCollectionHeading from '../components/CinemaCollectionHeading.vue'
 import RawgAttribution from '../components/RawgAttribution.vue'
 import TmdbAttribution from '../components/TmdbAttribution.vue'
 import TvCard from '../components/TvCard.vue'
@@ -17,11 +18,16 @@ import { resultLanguageLabel } from '../domain/resultFilters.js'
 import { useLibrary } from '../composables/useLibrary.js'
 import { useAuth } from '../composables/useAuth.js'
 import { useDiscoverSearch } from '../composables/useDiscoverSearch.js'
+import { useNetherlandsCinema } from '../composables/useNetherlandsCinema.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
-import { discoverAuthLocation, discoverResultId } from '../router/authReturn.js'
+import { getMediaDetailRoute } from '../domain/mediaIdentity.js'
+import { getDiscoverSnapshot, rememberDiscoverSnapshot, forgetDiscoverSnapshot } from '../services/discoverSnapshots.js'
+import { cinemaReturnMovie, discoverAuthLocation, discoverResultId } from '../router/authReturn.js'
+import { useBrowsingReady } from '../router/browsingContext.js'
 
 const props = defineProps({ openLibraryEnabled: { type: Boolean, default: openLibraryDiscoverEnabled } })
 const router = useRouter()
+const route = useRoute()
 
 const discoveryTypes = orderMediaCategories([
   {
@@ -79,7 +85,34 @@ const discoveryTypes = orderMediaCategories([
 ])
 
 const { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, bookFilters, bookFilterAdvice,
-  setBookFilter, selectMediaType, handleSearch, resultFilters, resultOptions, visibleResults, hasResultFilters, setResultFilter, clearResultFilters } = useDiscoverSearch({ openLibraryEnabled: () => props.openLibraryEnabled })
+  setBookFilter, selectMediaType, handleSearch: submitSearch, resultFilters, resultOptions, visibleResults, hasResultFilters, setResultFilter, clearResultFilters } = useDiscoverSearch({ openLibraryEnabled: () => props.openLibraryEnabled })
+const idleMovies = computed(() => route.path === '/discover' && activeMediaType.value === 'movie'
+  && activeSearch.value.status === 'idle' && !activeSearch.value.searchedQuery && !route.query.q)
+const { collection, loading: cinemaLoading } = useNetherlandsCinema(idleMovies)
+const cinema = computed(() => idleMovies.value ? collection.value : null)
+const missingCinemaMovie = computed(() => {
+  if (!idleMovies.value || cinemaLoading.value) return null
+  const movie = cinemaReturnMovie(route)
+  return movie && !cinema.value?.items.some(item => item.sourceId === movie.sourceId) ? movie : null
+})
+useBrowsingReady('/discover', computed(() => !idleMovies.value || !cinemaLoading.value))
+watch(missingCinemaMovie, (movie) => {
+  if (!movie) return
+  const heading = document.getElementById('cinema-list-title')
+  heading?.focus()
+}, { flush: 'post' })
+watch(cinema, (list) => {
+  const draft = getDiscoverSnapshot('nl-cinema', 'idle')?.inputQuery
+  if (list && !activeQuery.value && draft) activeQuery.value = draft
+})
+watch(activeQuery, (query) => {
+  if (cinema.value) rememberDiscoverSnapshot('nl-cinema', 'idle', { inputQuery: query })
+})
+
+function handleSearch() {
+  if (cinema.value && activeQuery.value.trim()) forgetDiscoverSnapshot('nl-cinema', 'idle')
+  return submitSearch()
+}
 const bookSearchLabel = computed(() => ({ all: 'Title, author, or ISBN', title: 'Book title', author: 'Author name' })[bookFilters.value.field])
 const bookLanguageLabel = computed(() => ({ en: 'English', nl: 'Dutch', tr: 'Turkish' })[bookFilters.value.language])
 const resultPresentation = {
@@ -160,6 +193,7 @@ function isAdding(media) {
 
 function cardProps(media) {
   return { [activeResultPresentation.value.prop]: media, poster: true,
+    ...(cinema.value ? { rank: media.rank } : {}),
     ...(activeMediaType.value === 'book' ? { compactMetadata: true, showProviderLink: true } : {}) }
 }
 </script>
@@ -231,7 +265,7 @@ function cardProps(media) {
             </div>
           </div>
         </form>
-        <div v-if="activeMediaType !== 'book'" class="returned-result-filters">
+        <div v-if="activeMediaType !== 'book' && !cinema" class="returned-result-filters">
           <div class="result-filter-heading"><span>Filter returned results</span><button v-if="hasResultFilters" type="button" class="text-button" @click="clearResultFilters">Clear result filters</button></div>
           <div class="book-search-filters">
             <div>
@@ -263,9 +297,14 @@ function cardProps(media) {
         </div>
       </div>
 
-      <div v-if="activeSearch.status === 'idle'" class="discovery-welcome" aria-hidden="true"><MediaTypeIcon :type="activeMediaType" /><span>A little curiosity.<br /><strong>A whole new world.</strong></span></div>
+      <CinemaCollectionHeading v-if="cinema || missingCinemaMovie" :collection="cinema" />
+      <p v-if="missingCinemaMovie" class="catalogue-state">
+        {{ cinema ? 'This film is no longer in the list.' : 'The cinema list is unavailable.' }}
+        <RouterLink class="inline-link" :to="getMediaDetailRoute(missingCinemaMovie)">Open film details</RouterLink>
+      </p>
+      <div v-if="activeSearch.status === 'idle' && !cinema && !missingCinemaMovie" class="discovery-welcome" aria-hidden="true"><MediaTypeIcon :type="activeMediaType" /><span>A little curiosity.<br /><strong>A whole new world.</strong></span></div>
 
-      <div class="discovery-search__feedback catalogue-summary" :class="{ 'catalogue-state': activeSearch.status !== 'success', 'catalogue-state--error': activeSearch.status === 'error' }" aria-live="polite" aria-atomic="true">
+      <div v-if="!cinema && !missingCinemaMovie" class="discovery-search__feedback catalogue-summary" :class="{ 'catalogue-state': activeSearch.status !== 'success', 'catalogue-state--error': activeSearch.status === 'error' }" aria-live="polite" aria-atomic="true">
         <span v-if="activeSearch.status === 'success'" class="result-source">{{ activeType.provider }} search results</span>
         <p v-if="activeSearch.status === 'idle'">{{ activeType.idleMessage }}</p>
         <p v-else-if="activeSearch.status === 'loading'" role="status">
@@ -315,14 +354,17 @@ function cardProps(media) {
 
       <button v-if="activeSearch.status === 'error'" class="catalogue-retry" type="button" @click="handleSearch">Retry search</button>
       <div v-if="activeSearch.status === 'success' && !visibleResults.length" class="catalogue-state" role="status"><p>No returned results match these filters. Clear them or try a different search.</p><button class="text-button" type="button" @click="clearResultFilters">Show all returned results</button></div>
-      <div
-        v-if="activeSearch.status === 'success'"
-        :class="activeResultPresentation.grid"
-        :aria-label="activeResultPresentation.label"
+      <component
+        :is="cinema ? 'ol' : 'div'"
+        v-if="cinema || activeSearch.status === 'success'"
+        :class="[activeResultPresentation.grid, { 'cinema-grid': cinema }]"
+        :role="cinema ? 'list' : undefined"
+        :aria-labelledby="cinema ? 'cinema-list-title' : undefined"
+        :aria-label="cinema ? undefined : activeResultPresentation.label"
       >
         <component
           :is="activeResultPresentation.component"
-          v-for="(media, index) in visibleResults"
+          v-for="(media, index) in cinema ? cinema.items : visibleResults"
           :key="getMediaKey(media) || index"
           :id="discoverResultId(media)"
           tabindex="-1"
@@ -346,7 +388,7 @@ function cardProps(media) {
             @add="handleAddToLibrary"
           />
         </component>
-      </div>
+      </component>
 
       <TmdbAttribution v-if="activeMediaType === 'movie' || activeMediaType === 'tv'" />
       <RawgAttribution v-if="activeMediaType === 'game'" />

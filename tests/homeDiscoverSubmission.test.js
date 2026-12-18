@@ -42,6 +42,7 @@ for (const type of ['movie', 'tv', 'game', 'book', 'open-library']) {
     const category = type === 'open-library' ? 'book' : type
     let calls = 0
     globalThis.fetch = async path => {
+      if (path === '/api/v1/collections/nl-cinema') return { ok: false, status: 404, json: async () => ({}) }
       calls++
       if (path.startsWith('https://www.googleapis.com/')) return { ok: true, json: async () => ({ items: [{ id: 'volume1', volumeInfo: { title: 'Inception' } }] }) }
       const data = type === 'open-library' ? { provider: 'open-library', items: [work], providerTotal: 1,

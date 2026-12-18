@@ -21,6 +21,7 @@ final class CurlProviderHttpClient implements ProviderHttpClient
         }
 
         $body = '';
+        $retryAfter = 0;
         $configured = curl_setopt_array($handle, [
             CURLOPT_HTTPHEADER => ['Accept: application/json', ...$headers],
             CURLOPT_CONNECTTIMEOUT => 3,
@@ -29,6 +30,20 @@ final class CurlProviderHttpClient implements ProviderHttpClient
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_USERAGENT => 'MyFunList/1.0',
+            CURLOPT_HEADERFUNCTION => static function (CurlHandle $_handle, string $line) use (&$retryAfter): int {
+                if (str_starts_with($line, 'HTTP/')) {
+                    $retryAfter = 0;
+                } elseif (stripos($line, 'Retry-After:') === 0) {
+                    $value = trim(substr($line, strlen('Retry-After:')));
+                    if (ctype_digit($value)) {
+                        $retryAfter = (int) $value;
+                    } elseif (preg_match('/^[A-Za-z]{3}, \d{2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/D', $value) === 1) {
+                        $retryAfter = max(0, (int) strtotime($value) - time());
+                    }
+                }
+
+                return strlen($line);
+            },
             CURLOPT_WRITEFUNCTION => static function (CurlHandle $_handle, string $chunk) use (&$body): int {
                 if (strlen($body) + strlen($chunk) > 1048576) {
                     return 0;
@@ -59,7 +74,7 @@ final class CurlProviderHttpClient implements ProviderHttpClient
             throw new ProviderException(404, 'media_not_found', 'Media was not found.');
         }
         if (in_array($status, [401, 403, 429], true) || $status >= 500) {
-            throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
+            throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.', $retryAfter);
         }
         if ($status !== 200) {
             throw new ProviderException(502, 'provider_error', 'Media provider could not resolve this item.');

@@ -74,6 +74,11 @@ export const test = base.extend({
         return route.abort('blockedbyclient')
       }
       if (url.origin === origin) {
+        if (url.pathname === '/api/v1/collections/nl-cinema' && !url.search) {
+          expectedHttpFailures.add(request)
+          expectedStatuses.add(404)
+          return route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Collection not found.' } } })
+        }
         if (url.pathname === '/api/v1/auth/me') {
           state.authChecks++
           expectedHttpFailures.add(request)

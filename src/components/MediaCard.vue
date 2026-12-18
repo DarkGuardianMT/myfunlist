@@ -5,6 +5,8 @@ import { getMediaDetailRoute } from '../domain/mediaIdentity.js'
 
 const props = defineProps({
   poster: { type: Boolean, default: false },
+  preview: { type: Boolean, default: false },
+  rank: { type: Number, default: null },
   media: {
     type: Object,
     default: null,
@@ -44,7 +46,8 @@ watch(
 </script>
 
 <template>
-  <article class="media-card" :class="{ 'media-card--poster': poster }">
+  <component :is="rank ? 'li' : 'article'" :value="rank || undefined" class="media-card" :class="{ 'media-card--poster': poster }">
+    <span v-if="rank" class="media-card__rank">{{ rank }}</span>
     <component
       :is="artworkRoute ? RouterLink : 'div'"
       class="media-card__poster"
@@ -69,13 +72,13 @@ watch(
         <template v-else>{{ title }}</template>
       </h3>
       <p class="media-card__year">{{ year || 'Year unknown' }}</p>
-      <details v-if="poster" class="media-card__overview"><summary>Overview</summary><p class="media-card__description">{{ description || 'No description available.' }}</p></details>
-      <p v-else class="media-card__description">{{ description || 'No description available.' }}</p>
+      <details v-if="poster && !preview" class="media-card__overview"><summary>Overview</summary><p class="media-card__description">{{ description || 'No description available.' }}</p></details>
+      <p v-else-if="!preview" class="media-card__description">{{ description || 'No description available.' }}</p>
     </div>
     <div v-if="$slots.default" class="media-card__actions">
       <slot />
     </div>
-  </article>
+  </component>
 </template>
 
 <style scoped>
@@ -93,5 +96,6 @@ watch(
 .media-card__overview .media-card__description { display: block; font-size: 0.875rem; line-height: 1.7; overflow-wrap: anywhere; }
 .media-card--poster .media-card__actions { margin-top: auto; padding-top: 0.5rem; }
 .media-card--poster:hover { transform: none; }
+.media-card__rank { color: var(--color-text-muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; margin-bottom: 0.25rem; }
 @media (max-width: 640px) { .media-card--poster h3 { font-size: 0.9375rem; } }
 </style>

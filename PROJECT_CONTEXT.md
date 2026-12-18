@@ -4,7 +4,7 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging released `eaee6c23ae7b0c7819a3fb88650b34df8656fc2d` on 16 December 2026. The frontend and API served the same release SHA over HTTPS, and the migration ledger was verified through 014. Account Recovery and real mail delivery stayed disabled. The preceding migration rollout verified a private backup by restoring it to a separately pinned managed database before maintenance. The dedicated restore database was emptied after verification and is available for future drills. [Release evidence](docs/PROJECT_HISTORY.md#account-recovery-schema-staging-release--16-december-2026) · [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target)
+Hostinger staging released `6f57835e99177e0a58673d7fceb45dd04c786e91` on 18 December 2026. The frontend and API served the same release SHA over HTTPS, and the migration ledger was verified through 015. Signup, Account Recovery, mail delivery and scheduling stayed disabled. The rollout verified a private backup by restoring it to the separately pinned managed database. The restore database was emptied and its original scoped login was verified for future drills. [Release evidence](docs/PROJECT_HISTORY.md#email-first-registration-staging-release--18-december-2026) · [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target)
 
 ## Development sequence
 
@@ -12,6 +12,7 @@ Hostinger staging released `eaee6c23ae7b0c7819a3fb88650b34df8656fc2d` on 16 Dece
 | --- | --- |
 | Completed | Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)), Navigation & Lists Hub ([PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34)), UI/UX Refinement & Auth Continuity ([PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35)) |
 | Staging verified | Custom Tier List Covers ([PR #36](https://github.com/DarkGuardianMT/myfunlist/pull/36)) and Account Recovery schema ([PR #38](https://github.com/DarkGuardianMT/myfunlist/pull/38)) |
+| Pilot candidate | Discover Top Lists starts with TMDB's Netherlands Now Playing list. [Activation gate](docs/DEPLOYMENT.md#netherlands-cinema-pilot) |
 | Then | Library Statistics |
 | Then | Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
 
@@ -28,13 +29,15 @@ Future PR numbers are provisional. Credential-specific longer-window budgets and
 
 PHP sessions and CSRF protect private state. Password changes revoke older sessions through the migration 012 session version. Private work stays account-scoped, including legacy import continuations. Library loading and retry are independent of sign-in. Deferred Remove/Undo keeps memberships intact until deletion commits, then reconciles open Custom Lists. [Account and Library contracts](docs/DEVELOPMENT.md#account-and-library-reliability) · [Removal and Undo](docs/LIBRARY_REMOVE_UNDO.md)
 
-Account Recovery adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 ran on staging and preserved existing accounts, sessions and application data. The Resend CLI supports manual delivery and opt-in scheduling, and a restricted test mode works before a custom sending domain is available. The email-first registration candidate adds migration 015 and requires mailbox proof before creating any new account. Signup, recovery, delivery and scheduling default off. Migration rollout, live sender verification and activation require separate approval. [Email-first registration](docs/DEVELOPMENT.md#email-first-registration) · [Mail operations](docs/DEPLOYMENT.md#account-recovery-mail)
+Account Recovery adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 ran on staging and preserved existing accounts, sessions and application data. The Resend CLI supports manual delivery and opt-in scheduling, and a restricted test mode works before a custom sending domain is available. The email-first registration release applied migration 015 and requires mailbox proof before creating any new account. Signup, recovery, delivery and scheduling remain disabled on staging. Live sender verification and feature activation require separate approval. [Email-first registration](docs/DEVELOPMENT.md#email-first-registration) · [Mail operations](docs/DEPLOYMENT.md#account-recovery-mail)
 
 ## Search, navigation and caching
 
 Desktop navigation is Discover, Library, Lists and Community, with Home on the logo. Mobile adds Home to the same destinations in its bottom bar. Lists opens My Lists at `/lists`, with Custom Lists preselected and a Tier Lists tab at `/tier-lists` when enabled. Each type retains its own creation flow, details, editor and sharing links. [Navigation and Lists hub](docs/DEVELOPMENT.md#navigation-and-lists-hub)
 
-TMDb and RAWG use PHP. Google Books discovery runs in the browser, with separate server-side save/detail resolution. Movies is the Discover default. Books defaults to Open Library when its frontend flag is enabled, otherwise Google Books. Explicit provider choices take precedence. Open Library uses trusted exact-Edition identities and fail-closed shared MySQL admission. Public caches are bounded and held in memory. Private return and cache state stay account-scoped. [Discover state](docs/DISCOVER_PROVIDER_STATE.md) · [Edition integration](docs/OPEN_LIBRARY_LIBRARY_INTEGRATION.md) · [MySQL budget](docs/OPEN_LIBRARY_MYSQL_BUDGET.md)
+TMDb and RAWG use PHP. Google Books discovery runs in the browser, with separate server-side save/detail resolution. Movies is the Discover default. Books defaults to Open Library when its frontend flag is enabled, otherwise Google Books. Explicit provider choices take precedence. Open Library uses trusted exact-Edition identities and fail-closed shared MySQL admission. Browser caches for public results are bounded and held in memory. Private return and cache state stay account-scoped. [Discover state](docs/DISCOVER_PROVIDER_STATE.md) · [Edition integration](docs/OPEN_LIBRARY_LIBRARY_INTEGRATION.md) · [MySQL budget](docs/OPEN_LIBRARY_MYSQL_BUDGET.md)
+
+Home and idle Movies Discover share a single bounded Netherlands Now Playing snapshot when the pilot is enabled. Its private filesystem cache refreshes on demand after 24 hours through existing TMDB admission. Library status stays account-scoped. [Cache and activation](docs/DEPLOYMENT.md#netherlands-cinema-pilot)
 
 ## Release readiness
 
