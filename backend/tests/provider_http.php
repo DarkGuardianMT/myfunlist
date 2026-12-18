@@ -11,6 +11,7 @@ namespace MyFunList\Provider {
         public static bool $timeout = false;
         public static array $options = [];
         public static array $headers = [];
+        public static int $now = 0;
     }
 
     function curl_init(string $url): \CurlHandle|false
@@ -26,11 +27,11 @@ namespace MyFunList\Provider {
 
     function curl_exec(\CurlHandle $handle): bool
     {
-        if (ScriptedCurl::$timeout) {
-            return false;
-        }
         foreach (ScriptedCurl::$headers as $line) {
             ScriptedCurl::$options[CURLOPT_HEADERFUNCTION]($handle, $line);
+        }
+        if (ScriptedCurl::$timeout) {
+            return false;
         }
         $writer = ScriptedCurl::$options[CURLOPT_WRITEFUNCTION];
         return $writer($handle, ScriptedCurl::$body) === strlen(ScriptedCurl::$body);
@@ -44,6 +45,11 @@ namespace MyFunList\Provider {
     function curl_close(\CurlHandle $handle): void
     {
         \curl_close($handle);
+    }
+
+    function time(): int
+    {
+        return ScriptedCurl::$now;
     }
 }
 
@@ -103,20 +109,46 @@ namespace {
 
     ScriptedCurl::$status = 429;
     ScriptedCurl::$body = '{}';
+    ScriptedCurl::$now = strtotime('2026-01-05T23:59:59Z');
+    $later = ScriptedCurl::$now + 1800;
+    $legacyFuture = new DateTimeImmutable('2075-01-06T00:29:59Z');
+    $farFuture = new DateTimeImmutable('9999-12-31T23:59:59Z');
+    $fromNow = static function (DateTimeImmutable $future): int {
+        $timestamp = filter_var($future->format('U'), FILTER_VALIDATE_INT);
+        return $timestamp === false ? PHP_INT_MAX : $timestamp - ScriptedCurl::$now;
+    };
     foreach ([
-        ['Retry-After: 1800', 1800],
-        ['retry-after: ' . gmdate('D, d M Y H:i:s', time() + 1800) . ' GMT', 1800],
-        ['Retry-After: fixture-secret', 0],
-    ] as [$header, $expected]) {
+        [['Retry-After: 0001800'], 1800],
+        [['Retry-After: 172800', 'Retry-After: 60'], 172800],
+        [['Retry-After: ' . str_repeat('9', 90)], PHP_INT_MAX],
+        [['Retry-After: ' . PHP_INT_MAX], PHP_INT_MAX],
+        [['retry-after: ' . gmdate('D, d M Y H:i:s', $later) . ' GMT'], 1800],
+        [['Retry-After: ' . gmdate('l, d-M-y H:i:s', $later) . ' GMT'], 1800],
+        [['Retry-After: ' . gmdate('D M  j H:i:s Y', $later)], 1800],
+        [['Retry-After: ' . $legacyFuture->format('l, d-M-y H:i:s') . ' GMT'], $fromNow($legacyFuture)],
+        [['Retry-After: ' . $farFuture->format('D, d M Y H:i:s') . ' GMT'], $fromNow($farFuture)],
+        [['Retry-After: Mon, 05 Jan 2026 23:59:60 GMT'], 1],
+        [['Retry-After: Thu, 05 Jan 2023 23:59:59 GMT'], 0],
+        [['Retry-After: Tue, 31 Feb 2026 00:00:00 GMT', 'Retry-After: fixture-secret'], 0],
+        [['Retry-After: -9999'], 0],
+        [[], 0],
+    ] as [$headers, $expected]) {
         ScriptedCurl::$headers = ["HTTP/1.1 200 Connection established\r\n", "Retry-After: 9999\r\n",
-            "HTTP/2 429\r\n", $header . "\r\n"];
+            "HTTP/2 429\r\n", ...array_map(static fn ($header) => $header . "\r\n", $headers)];
         try {
             $client->get('https://example.test/fixture');
             throw new RuntimeException('Expected provider throttling.');
         } catch (ProviderException $exception) {
-            verifyProviderHttp(abs($exception->retryAfter - $expected) <= ($expected ? 1 : 0),
-                'Only a valid final upstream retry delay may be retained.');
+            verifyProviderHttp($exception->retryAfter === $expected, 'Only a valid final upstream retry delay may be retained.');
         }
+    }
+    ScriptedCurl::$timeout = true;
+    ScriptedCurl::$headers = ["HTTP/2 429\r\n", "Retry-After: 172800\r\n"];
+    try {
+        $client->get('https://example.test/fixture');
+        throw new RuntimeException('Expected an incomplete provider response.');
+    } catch (ProviderException $exception) {
+        verifyProviderHttp($exception->retryAfter === 172800, 'Retain the upstream retry instruction after a body timeout.');
     }
     echo 'Provider HTTP checks passed (', $checks, " assertions; no network requests).\n";
 }

@@ -16,6 +16,7 @@ final class NetherlandsCinemaController
     private const FRESH_SECONDS = 86400;
     private const MAX_AGE_SECONDS = 172800;
     private const RETRY_SECONDS = 900;
+    private const REFRESH_PAUSED = PHP_INT_MAX;
     private const MAX_BYTES = 262144;
     private const HEADERS = ['Cache-Control' => 'no-store'];
 
@@ -33,6 +34,7 @@ final class NetherlandsCinemaController
         }
         $directory = realpath($this->directory);
         if ($directory === false || !is_dir($directory) || self::insideWebRoot($directory)) {
+            self::diagnostic('invalid_directory');
             return self::unavailable();
         }
         $path = $directory . DIRECTORY_SEPARATOR . 'tmdb-now-playing-nl-en-us-1-v1';
@@ -42,38 +44,62 @@ final class NetherlandsCinemaController
 
         // Houd het lockbestand vast bij vervanging van de cache. Andere workers lezen meteen de laatste kopie.
         $lock = @fopen($path . '.lock', 'c');
-        if ($lock === false) return $this->response($state);
+        if ($lock === false) {
+            self::diagnostic('lock_open_failed');
+            return $this->response($state);
+        }
         try {
-            if (!flock($lock, LOCK_EX | LOCK_NB)) return $this->response($state, 5);
+            if (!@flock($lock, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                if (!$wouldBlock) self::diagnostic('lock_acquire_failed');
+                return $this->response($state, 5);
+            }
             $state = self::read($path);
             if ($state === null) return self::unavailable();
             if ($this->waiting($state)) return $this->response($state);
 
-            // Reserveer de wachttijd vóór de externe call, ook als de worker voortijdig stopt.
-            $state['retryAt'] = $this->now() + self::RETRY_SECONDS;
-            if (!self::write($path, $state)) return $this->response($state);
+            // Pauzeer tot de uitkomst is opgeslagen. Bij een onderbreking mag een onbekende Retry-After niet vervallen.
+            $reserved = ['retryAt' => self::REFRESH_PAUSED] + $state;
+            if (!self::write($path, $reserved, 'reservation_write_failed')) return $this->response($state);
 
             try {
                 $snapshot = ($this->load)();
-                $updated = ['snapshot' => $snapshot, 'checkedAt' => $this->now(), 'retryAt' => 0];
-                if (self::write($path, $updated)) $state = $updated;
-            } catch (ProviderException | RateLimitExceeded | RateLimitUnavailable | DatabaseUnavailable $error) {
-                $now = $this->now();
-                $delay = max(self::RETRY_SECONDS, $error->retryAfter ?? 0);
-                $state['retryAt'] = $now + min($delay, PHP_INT_MAX - $now);
-                self::write($path, $state);
+            } catch (RateLimitExceeded $error) {
+                if (!$error->shared) {
+                    // Alleen deze aanvrager is geweigerd. Er is geen providerverzoek gestart.
+                    $restored = self::write($path, $state, 'reservation_restore_failed');
+                    return $this->response($restored ? $state : $reserved, $error->retryAfter);
+                }
+                return $this->cooldown($path, $reserved, $error->retryAfter);
+            } catch (ProviderException $error) {
+                return $this->cooldown($path, $reserved, $error->retryAfter);
+            } catch (RateLimitUnavailable | DatabaseUnavailable) {
+                self::diagnostic('admission_unavailable');
+                return $this->cooldown($path, $reserved, 0);
             }
-            return $this->response($state);
+            $updated = ['snapshot' => $snapshot, 'checkedAt' => $this->now(), 'retryAt' => 0];
+            return $this->response(self::write($path, $updated, 'snapshot_write_failed') ? $updated : $reserved);
         } finally {
             fclose($lock);
         }
+    }
+
+    private function cooldown(string $path, array $reserved, int $retryAfter): JsonResponse
+    {
+        $now = $this->now();
+        $delay = max(self::RETRY_SECONDS, $retryAfter);
+        if ($delay >= self::REFRESH_PAUSED - $now) {
+            self::diagnostic('retry_after_out_of_range');
+            return $this->response($reserved);
+        }
+        $state = ['retryAt' => $now + $delay] + $reserved;
+        return $this->response(self::write($path, $state, 'cooldown_write_failed') ? $state : $reserved);
     }
 
     private function waiting(array $state): bool
     {
         $now = $this->now();
         return ($state['snapshot'] !== null && $now - $state['checkedAt'] < self::FRESH_SECONDS)
-            || $state['retryAt'] > $now;
+            || $state['retryAt'] === self::REFRESH_PAUSED || $state['retryAt'] > $now;
     }
 
     private function response(array $state, int $minimumRetry = 0): JsonResponse
@@ -81,7 +107,8 @@ final class NetherlandsCinemaController
         $now = $this->now();
         $age = $now - $state['checkedAt'];
         if ($state['snapshot'] === null || $age >= self::MAX_AGE_SECONDS) {
-            return self::unavailable(max($minimumRetry, $state['retryAt'] - $now));
+            $wait = $state['retryAt'] === self::REFRESH_PAUSED ? 0 : $state['retryAt'] - $now;
+            return self::unavailable(max($minimumRetry, $wait));
         }
         return JsonResponse::data([
             'source' => 'tmdb', 'region' => 'NL', 'checkedAt' => gmdate(DATE_ATOM, $state['checkedAt']),
@@ -101,24 +128,43 @@ final class NetherlandsCinemaController
         clearstatcache(true, $path);
         if (!file_exists($path)) return ['snapshot' => null, 'checkedAt' => 0, 'retryAt' => 0];
         $json = @file_get_contents($path, length: self::MAX_BYTES + 1);
-        if ($json === false || strlen($json) > self::MAX_BYTES) return null;
+        if ($json === false) {
+            self::diagnostic('cache_read_failed');
+            return null;
+        }
+        if (strlen($json) > self::MAX_BYTES) return self::invalidCache();
         $state = json_decode($json, true);
         if (!is_int($state['checkedAt'] ?? null) || $state['checkedAt'] < 0
             || !is_int($state['retryAt'] ?? null) || $state['retryAt'] < 0 || !array_key_exists('snapshot', $state)) {
-            return null;
+            return self::invalidCache();
         }
         $snapshot = $state['snapshot'];
-        if ($snapshot !== null && (!is_array($snapshot['items'] ?? null) || !array_is_list($snapshot['items']))) return null;
+        if ($snapshot !== null && (!is_array($snapshot['items'] ?? null) || !array_is_list($snapshot['items']))) {
+            return self::invalidCache();
+        }
         return $state;
     }
 
-    private static function write(string $path, array $state): bool
+    private static function invalidCache(): null
+    {
+        self::diagnostic('cache_invalid');
+        return null;
+    }
+
+    private static function write(string $path, array $state, string $failure): bool
     {
         $json = json_encode($state, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
-        if ($json === false || strlen($json) > self::MAX_BYTES) return false;
         // Eén tijdelijk bestand per sleutel, uitsluitend beschreven onder het lock.
         $temp = $path . '.tmp';
-        return @file_put_contents($temp, $json) === strlen($json) && @rename($temp, $path);
+        if ($json !== false && strlen($json) <= self::MAX_BYTES
+            && @file_put_contents($temp, $json) === strlen($json) && @rename($temp, $path)) return true;
+        self::diagnostic($failure);
+        return false;
+    }
+
+    private static function diagnostic(string $event): void
+    {
+        error_log('Netherlands cinema cache: ' . $event);
     }
 
     private static function insideWebRoot(string $directory): bool

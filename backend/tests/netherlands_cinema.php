@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use MyFunList\Http\Controllers\NetherlandsCinemaController;
+use MyFunList\Http\JsonResponse;
 use MyFunList\Provider\ProviderException;
 use MyFunList\Provider\ProviderHttpClient;
 use MyFunList\Provider\ProviderMediaResolver;
@@ -22,12 +23,17 @@ function cinemaData(NetherlandsCinemaController $controller): array
     return json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR)['data'];
 }
 
+function cinemaHeaders(JsonResponse $response): array
+{
+    return (new ReflectionProperty(JsonResponse::class, 'headers'))->getValue($response);
+}
+
 if (($argv[1] ?? null) === 'concurrent-reader') {
     $controller = new NetherlandsCinemaController($argv[2], static function (): never {
         throw new RuntimeException('An overlapping reader started a second provider call.');
     }, static fn (): int => (int) $argv[3]);
     $response = $controller();
-    echo $response->status . ' ' . $response->body();
+    echo json_encode([$response->status, json_decode($response->body(), true, flags: JSON_THROW_ON_ERROR), cinemaHeaders($response)], JSON_THROW_ON_ERROR);
     exit;
 }
 
@@ -41,8 +47,7 @@ function cinemaReader(string $directory, int $now): array
     fclose($pipes[1]);
     fclose($pipes[2]);
     verifyCinema(proc_close($process) === 0 && $errors === '', 'Overlapping reader failed.');
-    [$status, $json] = explode(' ', $output, 2);
-    return [(int) $status, json_decode($json, true, flags: JSON_THROW_ON_ERROR)];
+    return json_decode($output, true, flags: JSON_THROW_ON_ERROR);
 }
 
 $_ENV['TMDB_API_TOKEN'] = 'fixture-token';
@@ -58,6 +63,8 @@ $provider = new class implements ProviderHttpClient {
         return match ($this->mode) {
             'limited' => throw new ProviderException(429, 'provider_unavailable', 'fixture-token', 7200),
             'admission' => throw new RateLimitExceeded(40, true),
+            'day_limit' => throw new ProviderException(429, 'provider_unavailable', 'fixture-token', 172800),
+            'extreme_limit' => throw new ProviderException(429, 'provider_unavailable', 'fixture-token', PHP_INT_MAX),
             'malformed' => ['results' => [['id' => 42, 'title' => '']]],
             'empty' => ['results' => [], 'total_results' => 0],
             default => ['dates' => ['minimum' => '2026-12-01', 'maximum' => '2026-12-31'], 'results' => [
@@ -75,10 +82,15 @@ $started = $now = 1800000000;
 $clock = static function () use (&$now): int { return $now; };
 $resolver = new ProviderMediaResolver($provider);
 $readDuringRefresh = null;
-$loader = static function () use ($resolver, $directory, &$now, &$readDuringRefresh): array {
+$fixturePath = $directory . '/tmdb-now-playing-nl-en-us-1-v1';
+$logPath = $directory . '/cache.log';
+$oldLog = ini_set('error_log', $logPath);
+$blockCooldownWrite = false;
+$loader = static function () use ($resolver, $directory, $fixturePath, &$now, &$readDuringRefresh, &$blockCooldownWrite): array {
     if ($readDuringRefresh !== null) {
         $readDuringRefresh = cinemaReader($directory, $now);
     }
+    if ($blockCooldownWrite) verifyCinema(mkdir($fixturePath . '.tmp'), 'Could not block the cooldown write.');
     return $resolver->netherlandsNowPlaying();
 };
 
@@ -90,6 +102,33 @@ try {
         && $provider->calls === 0, 'Disabled, unavailable and web-facing cache paths must prevent an outbound start.');
 
     $controller = new NetherlandsCinemaController($directory, $loader, $clock);
+
+    $holder = fopen($fixturePath . '.lock', 'c');
+    verifyCinema($holder !== false && flock($holder, LOCK_EX | LOCK_NB), 'Could not hold the fixture lock.');
+    try {
+        [$status, , $headers] = cinemaReader($directory, $now);
+        verifyCinema($status === 503 && $headers['Retry-After'] === '5', 'A cold worker that loses the lock must ask for a brief retry.');
+    } finally {
+        fclose($holder);
+    }
+
+    unlink($fixturePath . '.lock');
+    mkdir($fixturePath . '.lock');
+    verifyCinema($controller()->status === 503 && $provider->calls === 0, 'An unusable lock path must prevent provider starts.');
+    rmdir($fixturePath . '.lock');
+    mkdir($fixturePath . '.tmp');
+    verifyCinema($controller()->status === 503 && $provider->calls === 0, 'An unwritable cache must prevent provider starts.');
+    rmdir($fixturePath . '.tmp');
+    file_put_contents($fixturePath, '{invalid fixture-token');
+    verifyCinema($controller()->status === 503 && $provider->calls === 0 && file_get_contents($fixturePath) === '{invalid fixture-token',
+        'An invalid cache must fail closed without replacing evidence or attempting a refresh.');
+    unlink($fixturePath);
+
+    $denied = new NetherlandsCinemaController($directory, static fn () => throw new RateLimitExceeded(37), $clock);
+    $rejection = $denied();
+    verifyCinema($rejection->status === 503 && cinemaHeaders($rejection)['Retry-After'] === '37' && $provider->calls === 0,
+        'A cold requester-specific denial must retain only that requester’s retry delay.');
+
     $readDuringRefresh = [];
     $first = cinemaData($controller);
     verifyCinema($readDuringRefresh[0] === 503 && $provider->calls === 1, 'Only the first cold worker may call TMDB.');
@@ -105,6 +144,8 @@ try {
         'Another worker must reuse the snapshot through the freshness interval.');
 
     $now++;
+    verifyCinema(cinemaData($denied)['stale'] && $provider->calls === 1,
+        'A denied requester must still receive the stale snapshot and leave refresh available for others.');
     $provider->mode = 'limited';
     $stale = cinemaData($controller);
     verifyCinema($readDuringRefresh[0] === 200 && $readDuringRefresh[1]['data'] === $stale
@@ -129,8 +170,45 @@ try {
     $empty = cinemaData($controller);
     verifyCinema($empty['items'] === [] && !$empty['stale'] && $provider->calls === 5, 'Recover and cache a confirmed empty list.');
     verifyCinema(cinemaData($controller) === $empty && $provider->calls === 5, 'An empty result must also reduce provider traffic.');
+
+    $readDuringRefresh = null;
+    unlink($fixturePath);
+    $provider->mode = 'day_limit';
+    $rejection = $controller();
+    verifyCinema($rejection->status === 503 && cinemaHeaders($rejection)['Retry-After'] === '172800',
+        'A representable upstream delay longer than 24 hours must be forwarded in full.');
+    $now += 172799;
+    verifyCinema(cinemaHeaders($controller())['Retry-After'] === '1' && $provider->calls === 6,
+        'Do not retry after an arbitrary shorter ceiling.');
+    $now++;
+    $provider->mode = 'extreme_limit';
+    $rejection = $controller();
+    verifyCinema($rejection->status === 503 && !isset(cinemaHeaders($rejection)['Retry-After']) && $provider->calls === 7,
+        'A retry deadline that cannot fit must pause without advertising an earlier retry.');
+    $now += 172800;
+    verifyCinema($controller()->status === 503 && $provider->calls === 7, 'An out-of-range pause must survive subsequent requests.');
+
+    unlink($fixturePath);
+    $provider->mode = 'day_limit';
+    $blockCooldownWrite = true;
+    $rejection = $controller();
+    verifyCinema($rejection->status === 503 && !isset(cinemaHeaders($rejection)['Retry-After']) && $provider->calls === 8,
+        'An unwritable provider cooldown must retain the persisted pause.');
+    rmdir($fixturePath . '.tmp');
+    $blockCooldownWrite = false;
+    $now += 901;
+    verifyCinema($controller()->status === 503 && $provider->calls === 8, 'Recovery from a write failure must never allow an early provider retry.');
+
+    $logs = file_get_contents($logPath);
+    foreach (['invalid_directory', 'lock_open_failed', 'reservation_write_failed', 'cache_invalid',
+        'retry_after_out_of_range', 'cooldown_write_failed'] as $label) {
+        verifyCinema(str_contains($logs, 'Netherlands cinema cache: ' . $label), 'Expected a sanitized diagnostic label.');
+    }
+    verifyCinema(!str_contains($logs, 'fixture-token') && !str_contains($logs, basename($directory))
+        && !str_contains($logs, '/movie/now_playing'), 'Diagnostics must exclude credentials, private paths and provider URLs.');
     echo "Netherlands cinema normalization, shared cache and refresh failure checks passed.\n";
 } finally {
-    foreach (glob($directory . '/*') as $file) unlink($file);
+    ini_set('error_log', (string) $oldLog);
+    foreach (glob($directory . '/*') as $file) is_dir($file) ? rmdir($file) : unlink($file);
     rmdir($directory);
 }
