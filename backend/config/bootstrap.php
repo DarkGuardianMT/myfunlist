@@ -91,6 +91,8 @@ $router->add('GET', '/api/v1/collections/nl-cinema', new NetherlandsCinemaContro
     $middleware->optionalUser(static fn (?AuthenticatedUser $user): array => $providerAdmission->forAccount(
         $user?->id, $providers->netherlandsNowPlaying(...),
     )),
+    checkRefreshIp: static fn (): ?int => $limiter->check('cinema_refresh_ip',
+        is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : ''),
 ));
 $router->add('GET', '/api/v1/pilot/open-library/search',
     // De uitgeschakelde pilot stopt in de controller; publieke reads starten geen sessie.

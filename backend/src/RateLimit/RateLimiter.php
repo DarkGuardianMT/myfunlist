@@ -139,6 +139,7 @@ SQL);
         $keys = [];
         $personalRetry = 0;
         $sharedRetry = 0;
+        $providerWideRetry = 0;
         foreach ($buckets as $policy => $subjects) {
             $rule = $this->policies[$policy] ?? null;
             if (!is_int($rule['limit'] ?? null) || $rule['limit'] < 1
@@ -157,12 +158,13 @@ SQL);
                 if ((int) $count >= $rule['limit']) {
                     if ($rule['shared'] ?? false) $sharedRetry = max($sharedRetry, $end - $now);
                     else $personalRetry = max($personalRetry, $end - $now);
+                    if ($rule['provider_wide'] ?? false) $providerWideRetry = max($providerWideRetry, $end - $now);
                 }
                 $keys[] = $key;
             }
         }
         if ($personalRetry || $sharedRetry) {
-            throw new RateLimitExceeded(max($personalRetry, $sharedRetry), $personalRetry === 0);
+            throw new RateLimitExceeded(max($personalRetry, $sharedRetry), $personalRetry === 0, $providerWideRetry);
         }
 
         return $keys;

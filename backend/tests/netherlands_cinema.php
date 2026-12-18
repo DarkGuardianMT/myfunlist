@@ -8,6 +8,7 @@ use MyFunList\Provider\ProviderException;
 use MyFunList\Provider\ProviderHttpClient;
 use MyFunList\Provider\ProviderMediaResolver;
 use MyFunList\RateLimit\RateLimitExceeded;
+use MyFunList\RateLimit\RateLimitUnavailable;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -62,7 +63,7 @@ $provider = new class implements ProviderHttpClient {
         verifyCinema($headers === ['Authorization: Bearer fixture-token'], 'Expected the server credential.');
         return match ($this->mode) {
             'limited' => throw new ProviderException(429, 'provider_unavailable', 'fixture-token', 7200),
-            'admission' => throw new RateLimitExceeded(40, true),
+            'admission' => throw new RateLimitExceeded(40, true, 40),
             'day_limit' => throw new ProviderException(429, 'provider_unavailable', 'fixture-token', 172800),
             'extreme_limit' => throw new ProviderException(429, 'provider_unavailable', 'fixture-token', PHP_INT_MAX),
             'malformed' => ['results' => [['id' => 42, 'title' => '']]],
@@ -199,9 +200,35 @@ try {
     $now += 901;
     verifyCinema($controller()->status === 503 && $provider->calls === 8, 'Recovery from a write failure must never allow an early provider retry.');
 
+    unlink($fixturePath);
+    $failure = new NetherlandsCinemaController($directory, static fn () => throw new RuntimeException('fixture-token'), $clock);
+    try {
+        $failure();
+        throw new LogicException('Expected an unexpected loader failure to propagate.');
+    } catch (RuntimeException $error) {
+        verifyCinema($error->getMessage() === 'fixture-token' && cinemaHeaders($controller())['Retry-After'] === '900',
+            'An unexpected loader error must log and replace the provisional pause with a finite retry.');
+    }
+    $now += 900;
+    $provider->mode = 'success';
+    verifyCinema($controller()->status === 200 && $provider->calls === 9, 'An unexpected loader error must allow later automatic recovery.');
+
+    unlink($fixturePath);
+    $noAdmission = new NetherlandsCinemaController($directory, $loader, $clock,
+        static fn () => throw new RateLimitUnavailable('fixture-token'));
+    verifyCinema(cinemaHeaders($noAdmission())['Retry-After'] === '900' && $provider->calls === 9,
+        'Unavailable refresh rate-limit storage must cool down and stop before provider access.');
+    $now += 900;
+    $blockCooldownWrite = true;
+    verifyCinema($controller()->status === 503 && $provider->calls === 10, 'A snapshot publication failure must preserve the safe pause.');
+    rmdir($fixturePath . '.tmp');
+    $blockCooldownWrite = false;
+    verifyCinema($controller()->status === 503 && $provider->calls === 10, 'A paused cache must never refresh on every page visit.');
+
     $logs = file_get_contents($logPath);
     foreach (['invalid_directory', 'lock_open_failed', 'reservation_write_failed', 'cache_invalid',
-        'retry_after_out_of_range', 'cooldown_write_failed'] as $label) {
+        'retry_after_out_of_range', 'cooldown_write_failed', 'unexpected_refresh_failure', 'admission_unavailable',
+        'snapshot_write_failed'] as $label) {
         verifyCinema(str_contains($logs, 'Netherlands cinema cache: ' . $label), 'Expected a sanitized diagnostic label.');
     }
     verifyCinema(!str_contains($logs, 'fixture-token') && !str_contains($logs, basename($directory))

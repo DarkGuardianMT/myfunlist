@@ -10,6 +10,7 @@ use MyFunList\Infrastructure\DatabaseUnavailable;
 use MyFunList\Provider\ProviderException;
 use MyFunList\RateLimit\RateLimitExceeded;
 use MyFunList\RateLimit\RateLimitUnavailable;
+use Throwable;
 
 final class NetherlandsCinemaController
 {
@@ -24,6 +25,7 @@ final class NetherlandsCinemaController
         private readonly string $directory,
         private readonly Closure $load,
         private readonly ?Closure $clock = null,
+        private readonly ?Closure $checkRefreshIp = null,
     ) {
     }
 
@@ -57,6 +59,14 @@ final class NetherlandsCinemaController
             if ($state === null) return self::unavailable();
             if ($this->waiting($state)) return $this->response($state);
 
+            try {
+                $retry = $this->checkRefreshIp?->__invoke();
+            } catch (RateLimitUnavailable) {
+                self::diagnostic('admission_unavailable');
+                return $this->cooldown($path, $state, 0);
+            }
+            if ($retry !== null) return $this->response($state, $retry);
+
             // Pauzeer tot de uitkomst is opgeslagen. Bij een onderbreking mag een onbekende Retry-After niet vervallen.
             $reserved = ['retryAt' => self::REFRESH_PAUSED] + $state;
             if (!self::write($path, $reserved, 'reservation_write_failed')) return $this->response($state);
@@ -64,17 +74,21 @@ final class NetherlandsCinemaController
             try {
                 $snapshot = ($this->load)();
             } catch (RateLimitExceeded $error) {
-                if (!$error->shared) {
-                    // Alleen deze aanvrager is geweigerd. Er is geen providerverzoek gestart.
+                if ($error->providerWideRetryAfter === 0) {
+                    // Het venster geldt alleen voor deze aanvrager of voor gasten. Er is geen providerverzoek gestart.
                     $restored = self::write($path, $state, 'reservation_restore_failed');
                     return $this->response($restored ? $state : $reserved, $error->retryAfter);
                 }
-                return $this->cooldown($path, $reserved, $error->retryAfter);
+                return $this->cooldown($path, $reserved, $error->providerWideRetryAfter);
             } catch (ProviderException $error) {
                 return $this->cooldown($path, $reserved, $error->retryAfter);
             } catch (RateLimitUnavailable | DatabaseUnavailable) {
                 self::diagnostic('admission_unavailable');
                 return $this->cooldown($path, $reserved, 0);
+            } catch (Throwable $error) {
+                self::diagnostic('unexpected_refresh_failure');
+                $this->cooldown($path, $reserved, 0);
+                throw $error;
             }
             $updated = ['snapshot' => $snapshot, 'checkedAt' => $this->now(), 'retryAt' => 0];
             return $this->response(self::write($path, $updated, 'snapshot_write_failed') ? $updated : $reserved);
@@ -83,16 +97,16 @@ final class NetherlandsCinemaController
         }
     }
 
-    private function cooldown(string $path, array $reserved, int $retryAfter): JsonResponse
+    private function cooldown(string $path, array $previous, int $retryAfter): JsonResponse
     {
         $now = $this->now();
         $delay = max(self::RETRY_SECONDS, $retryAfter);
         if ($delay >= self::REFRESH_PAUSED - $now) {
             self::diagnostic('retry_after_out_of_range');
-            return $this->response($reserved);
+            return $this->response($previous);
         }
-        $state = ['retryAt' => $now + $delay] + $reserved;
-        return $this->response(self::write($path, $state, 'cooldown_write_failed') ? $state : $reserved);
+        $state = ['retryAt' => $now + $delay] + $previous;
+        return $this->response(self::write($path, $state, 'cooldown_write_failed') ? $state : $previous);
     }
 
     private function waiting(array $state): bool

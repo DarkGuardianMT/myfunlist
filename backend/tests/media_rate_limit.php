@@ -12,6 +12,7 @@ namespace MyFunList\Infrastructure {
     {
         public array $rows = [];
         public int $queries = 0;
+        public int $admissions = 0;
         public bool $unavailable = false;
         private ?array $transaction = null;
 
@@ -27,7 +28,12 @@ namespace MyFunList\Infrastructure {
             return 0;
         }
 
-        public function beginTransaction(): bool { $this->transaction = $this->rows; return true; }
+        public function beginTransaction(): bool
+        {
+            $this->admissions++;
+            $this->transaction = $this->rows;
+            return true;
+        }
         public function inTransaction(): bool { return $this->transaction !== null; }
         public function commit(): bool { $this->transaction = null; return true; }
         public function rollBack(): bool { $this->rows = $this->transaction; return $this->commit(); }
@@ -293,6 +299,14 @@ namespace {
                 && $headers->getValue($response)['Retry-After'] === '10' && CurlProviderHttpClient::$calls === $calls
                 && session_status() === PHP_SESSION_NONE, 'The real route must admit under the signed-in account after closing the session.');
 
+            for ($attempt = 1; $attempt < 6; $attempt++) $cinema->handle('GET', $cinemaPath);
+            $admissions = $connection->admissions;
+            $response = $cinema->handle('GET', $cinemaPath);
+            verifyMediaLimit($response->status === 503 && $headers->getValue($response)['Retry-After'] === '60'
+                && $connection->admissions === $admissions && CurlProviderHttpClient::$calls === $calls,
+                'Repeated refreshes from one IP must stop before reaching provider admission.');
+
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.84';
             session_id($eligibleCookie['myfunlist_session']);
             $_COOKIE = $eligibleCookie;
             $response = $cinema->handle('GET', $cinemaPath);
@@ -305,6 +319,37 @@ namespace {
             verifyMediaLimit($cinema->handle('GET', $cinemaPath)->body() === $response->body()
                 && CurlProviderHttpClient::$calls === $calls + 1 && $connection->queries === $reads && session_status() === PHP_SESSION_NONE,
                 'A guest warm read must reuse the public snapshot without session or provider admission.');
+
+            $cache = $fixture . '/cache/tmdb-now-playing-nl-en-us-1-v1';
+            verifyMediaLimit(unlink($cache), 'Could not reset the synthetic collection fixture.');
+            FixtureClock::$now += 60;
+            foreach (['203.0.113.85', '203.0.113.86', '203.0.113.87'] as $address) {
+                $_SERVER['REMOTE_ADDR'] = $address;
+                $admission->forAccount(null, static fn () => $admission->admit('api.themoviedb.org'));
+            }
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.88';
+            $response = $cinema->handle('GET', $cinemaPath);
+            verifyMediaLimit($response->status === 503 && $headers->getValue($response)['Retry-After'] === '10'
+                && CurlProviderHttpClient::$calls === $calls + 1, 'A guest-only shared allowance must still deny a guest refresh.');
+            session_id($eligibleCookie['myfunlist_session']);
+            $_COOKIE = $eligibleCookie;
+            verifyMediaLimit($cinema->handle('GET', $cinemaPath)->status === 200 && CurlProviderHttpClient::$calls === $calls + 2,
+                'A guest-only shared allowance must leave immediate refresh available to an eligible member.');
+
+            verifyMediaLimit(unlink($cache), 'Could not reset the synthetic collection fixture.');
+            FixtureClock::$now += 60;
+            for ($attempt = 0; $attempt < 6; $attempt++) {
+                $_SERVER['REMOTE_ADDR'] = '192.0.2.' . ($attempt + 1);
+                $admission->forAccount((string) ($attempt + 1), static fn () => $admission->admit('api.themoviedb.org'));
+            }
+            $_SERVER['REMOTE_ADDR'] = '192.0.2.100';
+            $response = $cinema->handle('GET', $cinemaPath);
+            $admissions = $connection->admissions;
+            verifyMediaLimit($response->status === 503 && $headers->getValue($response)['Retry-After'] === '900'
+                && CurlProviderHttpClient::$calls === $calls + 2, 'The provider-wide budget must still set a shared collection cooldown.');
+            $_SERVER['REMOTE_ADDR'] = '192.0.2.101';
+            verifyMediaLimit($cinema->handle('GET', $cinemaPath)->status === 503 && $connection->admissions === $admissions,
+                'The provider-wide cooldown must prevent repeated admission attempts from other IPs.');
         } finally {
             (new PhpSession())->close();
             foreach ([$fixture . '/sessions', $fixture . '/cache'] as $directory) {
