@@ -226,6 +226,7 @@ release=new
 run=1-1
 migration_number=015
 migration_version=015_create_pending_signups
+say_error() { echo "$*" >&2; }
 git() {
   if [[ "$3" == diff ]]; then
     if [[ "$FAILURE" == diff ]]; then
@@ -265,6 +266,7 @@ prepare_migration
     assert.ifError(result.error)
     assert.equal(result.status, status, result.stderr)
     assert.deepEqual(result.stdout.trim().split('\n').filter(Boolean), steps)
+    if (failure === 'diff') assert.match(result.stderr, /must add migration 015 only/)
   }
 })
 
