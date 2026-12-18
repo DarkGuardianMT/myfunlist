@@ -90,6 +90,14 @@ SQL);
         $this->connection->prepare('DELETE FROM pending_signups WHERE email = ?')->execute([$email]);
     }
 
+    public function tableExists(): bool
+    {
+        return $this->connection->query(<<<'SQL'
+SELECT 1 FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pending_signups' AND TABLE_TYPE = 'BASE TABLE'
+SQL)->fetchColumn() !== false;
+    }
+
     public function prune(): void
     {
         $this->connection->exec('DELETE FROM pending_signups WHERE expires_at <= UTC_TIMESTAMP(6) ORDER BY expires_at LIMIT 100');

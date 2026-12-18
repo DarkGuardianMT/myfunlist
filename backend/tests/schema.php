@@ -2,12 +2,14 @@
 
 declare(strict_types=1);
 
+use MyFunList\Auth\AccountMailWorker;
 use MyFunList\Config;
 use MyFunList\Domain\MediaRules;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\MediaRepository;
 use MyFunList\Infrastructure\Migrations\MigrationRunner;
 use MyFunList\Infrastructure\Migrations\SchemaReadiness;
+use MyFunList\RateLimit\RateLimiter;
 
 require dirname(__DIR__) . '/config/environment.php';
 
@@ -256,6 +258,11 @@ verify($connection->query('SELECT id, session_version FROM users ORDER BY id')->
     && (int) $connection->query('SELECT COUNT(*) FROM users WHERE email_verified_at IS NOT NULL OR password_reset_at IS NOT NULL')->fetchColumn() === 0,
     'Migration 014 must leave existing addresses unverified, record no earlier resets, and preserve all session versions.');
 $expectUnready('Pending migrations: 015_create_pending_signups');
+$database = new Database();
+$worker = new AccountMailWorker($database, new RateLimiter($database, require dirname(__DIR__) . '/config/rate_limits.php'),
+    'https://signup.example.test', static function (): never { throw new RuntimeException('Unexpected fixture mail.'); });
+verify($worker->drain() === ['sent' => 0, 'failed' => 0, 'skipped' => 0],
+    'Recovery-only mail must work before migration 015 creates the signup table.');
 $signupVersion = '015_create_pending_signups';
 $candidateBackend = dirname(__DIR__);
 define('MYFUNLIST_STAGING_MIGRATION_LIBRARY', true);

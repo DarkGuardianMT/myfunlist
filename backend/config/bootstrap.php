@@ -114,7 +114,9 @@ $value = static fn (string $key): mixed => $_ENV[$key] ?? $_SERVER[$key] ?? gete
 if ($value('EMAIL_SIGNUP_ENABLED') === 'true' && $value('ACCOUNT_MAIL_ENABLED') === 'true') {
     $signup = new SignupController(new SignupService($database, $users, $passwords, $limiter));
     $router->add('POST', $signupPath . '/request', $middleware->csrf(
-        $middleware->releaseSession($limits->ip('register_ip', [$signup, 'request'])),
+        $middleware->releaseSession($limits->ip('signup_request_ip_day',
+            $limits->ip('register_ip', [$signup, 'request']),
+        )),
     ));
     $router->add('POST', $signupPath . '/complete', $middleware->csrf(
         $middleware->releaseSession($limits->ip('signup_submit_ip', [$signup, 'complete'])),

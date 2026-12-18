@@ -43,8 +43,12 @@ final class AccountMailWorker
         $counts = ['sent' => 0, 'failed' => 0, 'skipped' => 0];
         $connection = $this->database->connect(5);
         $processed = $recoveryEnabled ? $this->drainRecovery($connection, $counts) : 0;
+        $signups = new PendingSignupRepository($connection);
+        if ($signupEnabled || $signups->tableExists()) {
+            $signups->prune();
+        }
         if ($signupEnabled && $counts['failed'] === 0) {
-            $this->drainSignups($connection, min(5, 20 - $processed), $counts);
+            $this->drainSignups($signups, min(5, 20 - $processed), $counts);
         }
         return $counts;
     }
@@ -63,10 +67,8 @@ final class AccountMailWorker
         return $count;
     }
 
-    private function drainSignups(PDO $connection, int $limit, array &$counts): void
+    private function drainSignups(PendingSignupRepository $signups, int $limit, array &$counts): void
     {
-        $signups = new PendingSignupRepository($connection);
-        $signups->prune();
         $users = new UserRepository($this->database);
         for ($count = 0; $count < $limit && ($email = $signups->nextEmail()) !== null; $count++) {
             $message = $signups->transaction(function (PDO $connection) use ($signups, $users, $email): ?array {

@@ -7,6 +7,7 @@ use MyFunList\Auth\PasswordHasher;
 use MyFunList\Config;
 use MyFunList\Infrastructure\AccountRecoveryRepository;
 use MyFunList\Infrastructure\Database;
+use MyFunList\Infrastructure\PendingSignupRepository;
 use MyFunList\RateLimit\RateLimiter;
 
 require dirname(__DIR__) . '/config/environment.php';
@@ -23,8 +24,8 @@ check(mkdir($directory, 0700, true), 'Could not create isolated signup test sess
 
 $suffix = bin2hex(random_bytes(8));
 $emails = array_map(static fn (string $purpose): string => "$purpose-$suffix@example.test",
-    ['new', 'legacy', 'expiry', 'duplicate', 'failed', 'capped']);
-[$new, $legacy, $expiry, $duplicate, $failed, $capped] = $emails;
+    ['new', 'legacy', 'expiry', 'duplicate', 'failed', 'capped', 'ip-first', 'ip-second', 'ip-third', 'ip-blocked']);
+[$new, $legacy, $expiry, $duplicate, $failed, $capped, $ipFirst, $ipSecond, $ipThird, $ipBlocked] = $emails;
 $password = 'fixture-password-' . $suffix;
 $legacyHash = (new PasswordHasher())->hash($password);
 $request = '/api/v1/auth/register/request';
@@ -34,7 +35,8 @@ $flags = ['EMAIL_SIGNUP_ENABLED' => 'true', 'ACCOUNT_MAIL_ENABLED' => 'true', 'A
 $servers = [];
 $mail = [];
 $clock = (new DateTimeImmutable('tomorrow noon UTC'))->getTimestamp();
-$limiter = new RateLimiter($database, require dirname(__DIR__) . '/config/rate_limits.php', clock: static fn (): int => $clock);
+$policies = require dirname(__DIR__) . '/config/rate_limits.php';
+$limiter = new RateLimiter($database, $policies, clock: static fn (): int => $clock);
 $worker = new AccountMailWorker($database, $limiter, 'https://signup.example.test',
     static function (string ...$message) use (&$mail): void { $mail[] = $message; });
 $failingWorker = new AccountMailWorker($database, $limiter, 'https://signup.example.test',
@@ -58,6 +60,7 @@ $submit = static fn (ApiClient $client, string $token, string $candidate): array
 $expire = $pdo->prepare('UPDATE pending_signups SET expires_at = UTC_TIMESTAMP(6) - INTERVAL 1 SECOND WHERE email = ?');
 $pending = $pdo->prepare('SELECT HEX(token_digest) FROM pending_signups WHERE email = ?');
 $seedUser = $pdo->prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)');
+$clearIpLimits = static fn () => $pdo->exec("DELETE FROM rate_limit_counters WHERE policy IN ('register_ip', 'signup_request_ip_day')");
 
 try {
     $seedUser->execute([$legacy, $legacyHash]);
@@ -82,6 +85,7 @@ try {
         'Both signup endpoints must require CSRF.');
     check($guest->request('POST', $request, '{', csrf($guest))['status'] === 400
         && $enqueue($guest, 'invalid email')['status'] === 422, 'Invalid signup requests must be rejected.');
+    $clearIpLimits();
     $requested = $enqueue($guest, '  ' . strtoupper($new) . '  ');
     $existing = $enqueue($guest, $legacy);
     check($requested['status'] === 202 && $requested['body'] === $existing['body']
@@ -95,6 +99,7 @@ try {
     $token = $tokenFrom($mail[0], $new);
     $pending->execute([$new]);
     check(strtolower($pending->fetchColumn()) === hash('sha256', $token), 'Only the token digest may be stored.');
+    $clearIpLimits();
     check($enqueue($guest, $new)['status'] === 202 && $sendSignup()['sent'] === 0,
         'A repeated request must preserve the live link and avoid another send.');
     check($guest->request('GET', $complete)['status'] === 405
@@ -120,7 +125,7 @@ try {
         'Replay must leave the account untouched and completion must leave the guest unauthenticated.');
     check($post($guest, $login, ['email' => $new, 'password' => $passwords[$winner]])['status'] === 200,
         'Verified accounts must use the existing login path.');
-    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'register_ip'");
+    $clearIpLimits();
 
     check($enqueue($guest, $expiry)['status'] === 202 && $sendSignup()['sent'] === 1, 'Queue an expiry fixture.');
     $expiredToken = $tokenFrom(end($mail), $expiry);
@@ -139,6 +144,7 @@ try {
     check($response['status'] === 422 && $response['json']['error']['code'] === 'invalid_account_link'
         && $findAccount($duplicate) === $existingAccount, 'A duplicate insert must refuse the link and preserve the original account.');
 
+    $clearIpLimits();
     check($enqueue($peer, $failed)['status'] === 202
         && $failingWorker->drain(recoveryEnabled: false, signupEnabled: true)['failed'] === 1,
         'Delivery failures must be recorded without creating an account.');
@@ -152,21 +158,55 @@ try {
         && $legacyClient->cookie('myfunlist_session') === $legacyCookie && $findAccount($legacy) === $legacyBefore,
         'Signup operations must preserve legacy sessions, password hashes and verification state.');
 
-    $realTimeLimiter = new RateLimiter($database, require dirname(__DIR__) . '/config/rate_limits.php');
+    $clearIpLimits();
+    $realTimeLimiter = new RateLimiter($database, $policies);
     for ($i = 0; $i < 10; $i++) $realTimeLimiter->check('register_ip', '127.0.0.1');
-    check($enqueue($peer, $capped)['status'] === 429, 'Signup requests must be limited by observed IP.');
-    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy IN ('register_ip', 'signup_queue_minute')");
+    check($enqueue($peer, $capped)['status'] === 429, 'The hourly signup IP limit must still apply.');
+
+    $clearIpLimits();
+    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy IN ('account_mail_total_day', 'account_mail_signup_day', 'signup_queue_minute')");
+    foreach ([$ipFirst, $ipSecond, $ipThird] as $email) {
+        check($enqueue($guest, $email)['status'] === 202, 'The first three requests from one IP must be accepted.');
+    }
+    $pdo->exec("DELETE FROM rate_limit_counters WHERE policy = 'register_ip'");
+    $blocked = $enqueue($peer, $ipBlocked);
+    check($blocked['status'] === 429 && $blocked['json']['error']['code'] === 'rate_limited'
+        && preg_grep('/^Retry-After: [1-9][0-9]*$/i', $blocked['headers']) !== [],
+        'The daily IP limit must span sessions, PHP servers and hourly windows.');
+    $pending->execute([$ipBlocked]);
+    check($pending->fetchColumn() === false, 'A request blocked by the daily IP limit must not enter the queue.');
+    check($sendSignup() === ['sent' => 3, 'failed' => 0, 'skipped' => 0], 'Only the three admitted addresses may receive mail.');
+    $signupAttempts = $pdo->query("SELECT request_count FROM rate_limit_counters WHERE policy = 'account_mail_signup_day'")->fetchColumn();
+    check((int) $signupAttempts === 3 && $policies['account_mail_signup_day']['limit'] === 10,
+        'One IP must leave seven of the ten signup sends available on the same UTC day.');
+
+    (new PendingSignupRepository($pdo))->enqueue($ipBlocked);
+    $expire->execute([$ipBlocked]);
+    $expire->execute([$ipFirst]);
+    check($worker->drain() === ['sent' => 0, 'failed' => 0, 'skipped' => 0], 'Paused signup must send no mail.');
+    foreach ([$ipBlocked, $ipFirst] as $email) {
+        $pending->execute([$email]);
+        check($pending->fetchColumn() === false, 'Recovery-only runs must prune expired queued requests and issued links.');
+    }
+    $pending->execute([$ipSecond]);
+    check(is_string($pending->fetchColumn()), 'Recovery-only cleanup must preserve an unexpired link.');
+
     for ($i = 0; $i < 4; $i++) {
+        if ($i % 3 === 0) $clearIpLimits();
         check($enqueue($peer, $capped)['status'] === 202 && $sendSignup()['sent'] === (int) ($i < 3),
             'Signup sends must have a separate per-recipient daily limit.');
         $expire->execute([$capped]);
     }
 
     $pdo->exec("DELETE FROM rate_limit_counters WHERE policy LIKE 'account_mail_%'");
-    $limit = require dirname(__DIR__) . '/config/rate_limits.php';
+    check($policies['account_mail_total_day']['limit'] === 60
+        && $policies['account_mail_verify_day']['limit'] === 10
+        && $policies['account_mail_notice_day']['limit'] === 20
+        && $policies['account_mail_reset_day']['limit'] === 20,
+        'Signup must preserve the sixty daily attempts and all fifty reserved recovery attempts.');
     foreach (['signup', 'verify', 'notice', 'reset'] as $purpose) {
         $bucket = "account_mail_{$purpose}_day";
-        $reserved = $limit[$bucket]['limit'];
+        $reserved = $policies[$bucket]['limit'];
         if ($purpose === 'reset' || $purpose === 'notice') $reserved--;
         for ($i = 0; $i < $reserved; $i++) {
             $limiter->admit(['account_mail_total_day' => 'global', $bucket => 'global']);
@@ -187,9 +227,10 @@ try {
         proc_terminate($server);
         proc_close($server);
     }
-    $pdo->prepare('DELETE FROM pending_signups WHERE email IN (?, ?, ?, ?, ?, ?)')->execute($emails);
+    $emailPlaceholders = implode(', ', array_fill(0, count($emails), '?'));
+    $pdo->prepare("DELETE FROM pending_signups WHERE email IN ($emailPlaceholders)")->execute($emails);
     $pdo->prepare('DELETE FROM account_mail_queue WHERE requested_email = ?')->execute([$new]);
-    $pdo->prepare('DELETE FROM users WHERE email IN (?, ?, ?, ?, ?, ?)')->execute($emails);
+    $pdo->prepare("DELETE FROM users WHERE email IN ($emailPlaceholders)")->execute($emails);
     $pdo->exec("DELETE FROM rate_limit_counters WHERE policy LIKE 'signup_%' OR policy LIKE 'account_mail_%'
         OR policy LIKE 'reset_recipient_%' OR policy = 'register_ip'");
     foreach (glob($directory . '/*') ?: [] as $path) unlink($path);

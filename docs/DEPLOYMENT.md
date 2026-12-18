@@ -213,6 +213,8 @@ To pause delivery, disable the schedule and delivery switches, disable the cron 
 
 Leave `EMAIL_SIGNUP_ENABLED` and `VITE_EMAIL_SIGNUP_ENABLED` off until the owner approves activation after verifying delivery. Use the existing Resend worker and launcher. After separate approval, a delivery smoke test can use the restriction to one controlled inbox and the test sender on the disposable loopback database with scheduling off. Use the existing restricted-mode instructions and verify inbox receipt and successful explicit completion. A verified sender domain, deployed migration 015 and compatible web/CLI configuration are required before public activation. Confirm provider limits can accommodate the 60 daily mail attempts and leave tracking disabled. [Mail test setup](DEVELOPMENT.md#account-recovery-and-email-verification) · [Migration 015 rollout](STAGING_ADDITIVE_MIGRATIONS.md)
 
+Before opening signup to the public, verify that `REMOTE_ADDR` contains the real client IP. Clients that appear under the same IP share one request limit. Verify that the every-minute launcher above runs successfully with `ACCOUNT_MAIL_SCHEDULE_ENABLED=true`. Queued signup requests expire after 15 minutes.
+
 To pause signup, set its backend flag false, refresh workers and verify both signup endpoints return 404. Keep the existing login path available and include the false frontend flag in the matching build. Use the deployment lock to drain any in-flight mail batch if an immediate pause is required. Recovery can continue on its own flags.
 
 ## Database, backup, and rollback

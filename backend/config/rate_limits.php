@@ -6,6 +6,7 @@ return [
     'login_ip' => ['limit' => 20, 'window' => 900],
     'login_account' => ['limit' => 10, 'window' => 900],
     'register_ip' => ['limit' => 10, 'window' => 3600],
+    'signup_request_ip_day' => ['limit' => 3, 'window' => 86400],
     'signup_submit_ip' => ['limit' => 20, 'window' => 900],
     'signup_queue_minute' => ['limit' => 20, 'window' => 60],
     'discover_ip' => ['limit' => 60, 'window' => 60],
