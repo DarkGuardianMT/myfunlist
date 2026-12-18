@@ -20,6 +20,7 @@ use MyFunList\Http\Controllers\LibraryController;
 use MyFunList\Http\Controllers\ListController;
 use MyFunList\Http\Controllers\ListSharingController;
 use MyFunList\Http\Controllers\MediaController;
+use MyFunList\Http\Controllers\NetherlandsCinemaController;
 use MyFunList\Http\Controllers\OpenLibraryController;
 use MyFunList\Http\Controllers\ProfileController;
 use MyFunList\Http\Controllers\PublicProfileController;
@@ -85,6 +86,14 @@ $testerSearch = $middleware->requireUser(static function (AuthenticatedUser $ide
 });
 
 $router->add('GET', '/api/v1/health', new HealthController($database));
+$router->add('GET', '/api/v1/collections/nl-cinema', new NetherlandsCinemaController(
+    (string) ($_ENV['NL_CINEMA_CACHE_DIRECTORY'] ?? $_SERVER['NL_CINEMA_CACHE_DIRECTORY'] ?? getenv('NL_CINEMA_CACHE_DIRECTORY')),
+    $middleware->optionalUser(static fn (?AuthenticatedUser $user): array => $providerAdmission->forAccount(
+        $user?->id, $providers->netherlandsNowPlaying(...),
+    )),
+    checkRefreshIp: static fn (): ?int => $limiter->check('cinema_refresh_ip',
+        is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : ''),
+));
 $router->add('GET', '/api/v1/pilot/open-library/search',
     // De uitgeschakelde pilot stopt in de controller; publieke reads starten geen sessie.
     static fn (): JsonResponse => !$openLibraryAccess->enabled || $openLibraryAccess->public ? $openLibrary->search($_GET) : $testerSearch());

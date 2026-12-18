@@ -2,6 +2,14 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Email-first registration staging release — 18 December 2026
+
+PR #46 was squash-merged on 18 December 2026 and deployed to staging at `6f57835e99177e0a58673d7fceb45dd04c786e91`. Required CI passed on the approved head and base. The owner waived the final Opus recheck. The automatic push deployment stopped before maintenance because migration 015 was pending. The manual additive rollout succeeded on its first attempt. [PR #46](https://github.com/DarkGuardianMT/myfunlist/pull/46) · [CI](https://github.com/DarkGuardianMT/myfunlist/actions/runs/50269039996) · [Expected automatic stop](https://github.com/DarkGuardianMT/myfunlist/actions/runs/50275849833) · [Successful rollout](https://github.com/DarkGuardianMT/myfunlist/actions/runs/50276165874)
+
+The workflow verified a fresh private transactional archive and restored it to the separately pinned database. It matched the drained staging schema, row counts and digests against the verified restore. The same comparisons passed after applying 015, with the new ledger entry and empty table excluded. Independent staging checks confirmed matching HTTPS frontend and API release IDs, ledger 001–015, and an empty pending signup table. Registration, recovery, delivery and scheduling stayed disabled. [Additive rollout procedure](STAGING_ADDITIVE_MIGRATIONS.md)
+
+After verifying the separate restore pin and all 15 tables against the retained restore record, cleanup dropped the restored tables and revoked the temporary DROP grant. A fresh connection confirmed zero tables and the original scoped grants. The database, dedicated login and private backups are available for the next drill. [Managed restore cleanup](STAGING_MIGRATION_014.md#empty-the-restore-database-for-reuse)
+
 ## Email-first registration candidate — 17 December 2026
 
 Migration 015 adds a dedicated pending signup table. Existing clients use the same login and session contracts. New accounts require single-use email proof and are verified when created. Signup mail uses the existing CLI and Resend transport with a separate allocation. The manual additive rollout reuses the verified managed restore path and maintenance gate. Signup defaults off pending live delivery verification, and staging remains on migration 014. [Signup contracts](DEVELOPMENT.md#email-first-registration) · [Migration rollout](STAGING_ADDITIVE_MIGRATIONS.md)

@@ -19,6 +19,12 @@ export function discoverResultId(media, workId) {
     : `result-${media.sourceId}`
 }
 
+export function cinemaReturnMovie(route) {
+  if (route.path !== '/discover' || route.query.q || resolveDiscoverType(route.query) !== 'movie') return null
+  const [, sourceId] = /^#result-([1-9][0-9]{0,19})$/.exec(route.hash) || []
+  return sourceId ? { source: 'tmdb', mediaType: 'movie', sourceId } : null
+}
+
 function discoverOptions(mediaType, query, bookProvider) {
   if (mediaType === 'book') {
     const filters = { field: query.field, language: query.lang, sort: query.sort, languageMode: query.mode }

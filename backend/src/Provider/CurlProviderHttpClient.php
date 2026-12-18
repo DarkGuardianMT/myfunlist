@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MyFunList\Provider;
 
 use CurlHandle;
+use DateTimeImmutable;
+use DateTimeZone;
 use JsonException;
 
 final class CurlProviderHttpClient implements ProviderHttpClient
@@ -21,6 +23,7 @@ final class CurlProviderHttpClient implements ProviderHttpClient
         }
 
         $body = '';
+        $retryAfter = 0;
         $configured = curl_setopt_array($handle, [
             CURLOPT_HTTPHEADER => ['Accept: application/json', ...$headers],
             CURLOPT_CONNECTTIMEOUT => 3,
@@ -29,6 +32,16 @@ final class CurlProviderHttpClient implements ProviderHttpClient
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_USERAGENT => 'MyFunList/1.0',
+            CURLOPT_HEADERFUNCTION => static function (CurlHandle $_handle, string $line) use (&$retryAfter): int {
+                if (str_starts_with($line, 'HTTP/')) {
+                    $retryAfter = 0;
+                } elseif (stripos($line, 'Retry-After:') === 0) {
+                    $value = trim(substr($line, strlen('Retry-After:')));
+                    $retryAfter = max($retryAfter, self::retryAfterSeconds($value, time()));
+                }
+
+                return strlen($line);
+            },
             CURLOPT_WRITEFUNCTION => static function (CurlHandle $_handle, string $chunk) use (&$body): int {
                 if (strlen($body) + strlen($chunk) > 1048576) {
                     return 0;
@@ -48,7 +61,7 @@ final class CurlProviderHttpClient implements ProviderHttpClient
                 ])) throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
             });
             if (!curl_exec($handle)) {
-                throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
+                throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.', $retryAfter);
             }
             $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
         } finally {
@@ -56,24 +69,64 @@ final class CurlProviderHttpClient implements ProviderHttpClient
         }
 
         if ($status === 404) {
-            throw new ProviderException(404, 'media_not_found', 'Media was not found.');
+            throw new ProviderException(404, 'media_not_found', 'Media was not found.', $retryAfter);
         }
         if (in_array($status, [401, 403, 429], true) || $status >= 500) {
-            throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
+            throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.', $retryAfter);
         }
         if ($status !== 200) {
-            throw new ProviderException(502, 'provider_error', 'Media provider could not resolve this item.');
+            throw new ProviderException(502, 'provider_error', 'Media provider could not resolve this item.', $retryAfter);
         }
 
         try {
             $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            throw new ProviderException(502, 'provider_error', 'Media provider returned invalid data.');
+            throw new ProviderException(502, 'provider_error', 'Media provider returned invalid data.', $retryAfter);
         }
         if (!is_array($decoded) || !str_starts_with(ltrim($body), '{')) {
-            throw new ProviderException(502, 'provider_error', 'Media provider returned invalid data.');
+            throw new ProviderException(502, 'provider_error', 'Media provider returned invalid data.', $retryAfter);
         }
 
         return $decoded;
+    }
+
+    private static function retryAfterSeconds(string $value, int $now): int
+    {
+        if (ctype_digit($value)) {
+            $seconds = filter_var(ltrim($value, '0') ?: '0', FILTER_VALIDATE_INT);
+            return $seconds === false ? PHP_INT_MAX : $seconds;
+        }
+
+        $time = '\d{2}:\d{2}:\d{2}';
+        $legacy = false;
+        if (preg_match("/^([A-Za-z]{3}), (\d{2}) ([A-Za-z]{3}) (\d{4}) ($time) GMT$/D", $value, $parts)) {
+            [, $weekday, $day, $month, $year, $clock] = $parts;
+        } elseif (preg_match("/^([A-Za-z]+), (\d{2})-([A-Za-z]{3})-(\d{2}) ($time) GMT$/D", $value, $parts)) {
+            [, $weekday, $day, $month, $year, $clock] = $parts;
+            $limit = (new DateTimeImmutable('@' . $now))->modify('+50 years');
+            $year = intdiv((int) $limit->format('Y'), 100) * 100 + (int) $year;
+            $legacy = true;
+        } elseif (preg_match("/^([A-Za-z]{3}) ([A-Za-z]{3}) ( \d|\d{2}) ($time) (\d{4})$/D", $value, $parts)) {
+            [, $weekday, $month, $day, $clock, $year] = $parts;
+        } else {
+            return 0;
+        }
+
+        $leapSecond = $clock === '23:59:60';
+        if ($leapSecond) $clock = '23:59:59';
+        $day = (int) $day;
+        $utc = new DateTimeZone('UTC');
+        $date = DateTimeImmutable::createFromFormat('!j M Y H:i:s', "$day $month $year $clock", $utc);
+        if ($legacy && $date !== false && $date > $limit) {
+            $year -= 100;
+            $date = DateTimeImmutable::createFromFormat('!j M Y H:i:s', "$day $month $year $clock", $utc);
+        }
+        if ($date === false || DateTimeImmutable::getLastErrors() !== false
+            || ($legacy ? $date->format('l') : $date->format('D')) !== $weekday) return 0;
+
+        if ($leapSecond) $date = $date->modify('+1 second');
+        if ($date <= new DateTimeImmutable('@' . $now)) return 0;
+        $timestamp = filter_var($date->format('U'), FILTER_VALIDATE_INT);
+        return $timestamp === false ? PHP_INT_MAX : $timestamp - $now;
     }
 }

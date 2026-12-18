@@ -10,6 +10,7 @@ return [
     'signup_submit_ip' => ['limit' => 20, 'window' => 900],
     'signup_queue_minute' => ['limit' => 20, 'window' => 60],
     'discover_ip' => ['limit' => 60, 'window' => 60],
+    'cinema_refresh_ip' => ['limit' => 6, 'window' => 60],
     'media_detail_ip' => ['limit' => 30, 'window' => 60],
     ...(require __DIR__ . '/resource_limits.php')['rates'],
     'tier_list_prepare_user' => ['limit' => 20, 'window' => 60],

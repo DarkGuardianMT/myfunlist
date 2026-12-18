@@ -21,6 +21,7 @@
       "@php tests/router.php",
       "@php tests/provider_http.php",
       "@php tests/discovery.php",
+      "@php tests/netherlands_cinema.php",
       "@php tests/open_library.php",
       "@php tests/open_library_admission.php",
       "@php tests/open_library_storage.php",
@@ -49,6 +50,7 @@
     "test:providers": [
       "@php tests/provider_http.php",
       "@php tests/discovery.php",
+      "@php tests/netherlands_cinema.php",
       "@php tests/open_library.php",
       "@php tests/open_library_admission.php",
       "@php tests/open_library_storage.php",

@@ -41,7 +41,7 @@ final class AuthMiddleware
 
     public function optionalUser(callable $next): Closure
     {
-        return function (...$arguments) use ($next): JsonResponse {
+        return function (...$arguments) use ($next): mixed {
             $identity = null;
             if ($this->session->hasCookie()) {
                 try {

@@ -12,11 +12,31 @@ namespace MyFunList\Infrastructure {
     {
         public array $rows = [];
         public int $queries = 0;
+        public int $admissions = 0;
         public bool $unavailable = false;
+        private ?array $transaction = null;
 
         public function __construct()
         {
         }
+
+        public function exec(string $statement): int|false
+        {
+            if ($statement !== 'SET SESSION innodb_lock_wait_timeout = 1, lock_wait_timeout = 1') {
+                throw new \RuntimeException('Unexpected admission setup.');
+            }
+            return 0;
+        }
+
+        public function beginTransaction(): bool
+        {
+            $this->admissions++;
+            $this->transaction = $this->rows;
+            return true;
+        }
+        public function inTransaction(): bool { return $this->transaction !== null; }
+        public function commit(): bool { $this->transaction = null; return true; }
+        public function rollBack(): bool { $this->rows = $this->transaction; return $this->commit(); }
 
         public function prepare(string $query, array $options = []): \PDOStatement|false
         {
@@ -25,6 +45,7 @@ namespace MyFunList\Infrastructure {
             $sql = preg_replace('/\s+/', ' ', trim($query));
             if (!str_starts_with($sql, 'INSERT INTO rate_limit_counters ')
                 && !str_starts_with($sql, 'SELECT request_count FROM rate_limit_counters ')
+                && !str_starts_with($sql, 'UPDATE rate_limit_counters SET request_count = request_count + 1 ')
                 && !str_starts_with($sql, 'DELETE FROM rate_limit_counters ')) {
                 throw new \RuntimeException('Unexpected application SQL in public detail lookup.');
             }
@@ -54,9 +75,15 @@ namespace MyFunList\Infrastructure {
             }
             $key = implode(':', array_slice($params, 0, 3));
             if (str_starts_with($this->sql, 'INSERT')) {
+                if ($this->connection->inTransaction()) {
+                    $this->connection->rows[$key] ??= ['count' => 0, 'expires' => $params[3]];
+                    return true;
+                }
                 $this->connection->rows[$key] = [
                     'count' => ($this->connection->rows[$key]['count'] ?? 0) + 1, 'expires' => $params[3],
                 ];
+            } elseif (str_starts_with($this->sql, 'UPDATE') && $this->connection->inTransaction()) {
+                $this->connection->rows[$key]['count']++;
             } else {
                 $this->result = $this->connection->rows[$key]['count'] ?? false;
             }
@@ -73,7 +100,7 @@ namespace MyFunList\Infrastructure {
     {
         public static ?CounterConnection $connection = null;
 
-        public function connect(): \PDO
+        public function connect(int $timeoutSeconds = 0): \PDO
         {
             return self::$connection ??= new CounterConnection();
         }
@@ -98,10 +125,22 @@ namespace MyFunList\Provider {
     {
         public static int $calls = 0;
 
+        public function __construct(private readonly ?ProviderAdmission $admission = null)
+        {
+        }
+
         public function get(string $url, array $headers = []): array
         {
-            self::$calls++;
             $path = parse_url($url, PHP_URL_PATH);
+            if ($path === '/3/movie/now_playing') {
+                if ($this->admission === null || session_status() !== PHP_SESSION_NONE) {
+                    throw new \RuntimeException('Cinema refresh must have admission and a closed session.');
+                }
+                $this->admission->admit('api.themoviedb.org');
+                self::$calls++;
+                return ['results' => [['id' => 42, 'title' => 'Fixture movie']]];
+            }
+            self::$calls++;
             $id = substr($path, strrpos($path, '/') + 1);
             if (str_contains($path, '/volumes/')) return ['id' => $id, 'volumeInfo' => ['title' => 'Book']];
             return ['id' => $id, 'title' => 'Movie', 'name' => 'Show or game'];
@@ -112,8 +151,13 @@ namespace MyFunList\Provider {
 namespace {
     use MyFunList\Http\JsonResponse;
     use MyFunList\Infrastructure\Database;
+    use MyFunList\Infrastructure\PhpSession;
     use MyFunList\Provider\CurlProviderHttpClient;
+    use MyFunList\Provider\ProviderAdmission;
     use MyFunList\RateLimit\FixtureClock;
+    use MyFunList\RateLimit\RateLimiter;
+
+    require __DIR__ . '/support/session_users.php';
 
     $checks = 0;
     function verifyMediaLimit(bool $condition, string $message): void
@@ -125,6 +169,7 @@ namespace {
 
     $originalEnvironment = $_ENV;
     $originalServer = $_SERVER;
+    $originalCookies = $_COOKIE;
     try {
         $_ENV['APP_ENV'] = 'testing';
         $_ENV['DB_PORT'] = 'invalid';
@@ -205,10 +250,120 @@ namespace {
             && CurlProviderHttpClient::$calls === $calls && !str_contains($response->body(), 'RATE_LIMIT_SECRET'),
             'Missing production limiter configuration must fail safely before storage and provider access.');
         verifyMediaLimit(session_status() === PHP_SESSION_NONE, 'The endpoint must never start a session.');
+
+        $fixture = sys_get_temp_dir() . '/myfunlist-cinema-route-' . bin2hex(random_bytes(8));
+        verifyMediaLimit(mkdir($fixture, 0700) && mkdir($fixture . '/sessions', 0700) && mkdir($fixture . '/cache', 0700),
+            'Could not create isolated cinema route fixtures.');
+        try {
+            $environmentDirectory = $fixture;
+            $_ENV['APP_ENV'] = 'testing';
+            $_ENV['RATE_LIMIT_SECRET'] = 'fixture-secret-at-least-thirty-two-characters';
+            $_ENV['SESSION_SAVE_PATH'] = $fixture . '/sessions';
+            $_SERVER['HTTP_HOST'] = '127.0.0.1';
+            unset($_SERVER['HTTPS']);
+            $_ENV['NL_CINEMA_CACHE_DIRECTORY'] = '';
+            $disabled = require dirname(__DIR__) . '/config/bootstrap.php';
+            $cinemaPath = '/api/v1/collections/nl-cinema';
+            $response = $disabled->handle('GET', $cinemaPath);
+            verifyMediaLimit($response->status === 404 && $response->errorCode() === 'not_found'
+                && $connection->queries === $queries && CurlProviderHttpClient::$calls === $calls
+                && session_status() === PHP_SESSION_NONE, 'The default-off route must stop before sessions, admission or provider I/O.');
+
+            $cookieFor = static function (string $account): array {
+                $_COOKIE = [];
+                session_id('');
+                $session = new PhpSession();
+                $session->authenticate($account, 1);
+                $cookie = [session_name() => session_id()];
+                $session->close();
+                return $cookie;
+            };
+            $limitedCookie = $cookieFor('10');
+            $eligibleCookie = $cookieFor('20');
+
+            $_ENV['NL_CINEMA_CACHE_DIRECTORY'] = $fixture . '/cache';
+            $cinema = require dirname(__DIR__) . '/config/bootstrap.php';
+            $admission = new ProviderAdmission(new RateLimiter(new Database(), $policies));
+            FixtureClock::$now += 60;
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.82';
+            for ($start = 0; $start < 3; $start++) {
+                $admission->forAccount('10', static fn () => $admission->admit('api.themoviedb.org'));
+            }
+
+            // Het account blijft begrensd vanaf een ander netwerk. Een andere aanvrager kan wel vernieuwen.
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.83';
+            session_id($limitedCookie['myfunlist_session']);
+            $_COOKIE = $limitedCookie;
+            $response = $cinema->handle('GET', $cinemaPath);
+            verifyMediaLimit($response->status === 503 && $response->errorCode() === 'collection_unavailable'
+                && $headers->getValue($response)['Retry-After'] === '10' && CurlProviderHttpClient::$calls === $calls
+                && session_status() === PHP_SESSION_NONE, 'The real route must admit under the signed-in account after closing the session.');
+
+            for ($attempt = 1; $attempt < 6; $attempt++) $cinema->handle('GET', $cinemaPath);
+            $admissions = $connection->admissions;
+            $response = $cinema->handle('GET', $cinemaPath);
+            verifyMediaLimit($response->status === 503 && $headers->getValue($response)['Retry-After'] === '60'
+                && $connection->admissions === $admissions && CurlProviderHttpClient::$calls === $calls,
+                'Repeated refreshes from one IP must stop before reaching provider admission.');
+
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.84';
+            session_id($eligibleCookie['myfunlist_session']);
+            $_COOKIE = $eligibleCookie;
+            $response = $cinema->handle('GET', $cinemaPath);
+            verifyMediaLimit($response->status === 200 && json_decode($response->body(), true)['data']['items'][0]['sourceId'] === '42'
+                && CurlProviderHttpClient::$calls === $calls + 1 && session_status() === PHP_SESSION_NONE,
+                'An eligible account must refresh immediately after a requester-specific denial.');
+
+            $reads = $connection->queries;
+            $_COOKIE = [];
+            verifyMediaLimit($cinema->handle('GET', $cinemaPath)->body() === $response->body()
+                && CurlProviderHttpClient::$calls === $calls + 1 && $connection->queries === $reads && session_status() === PHP_SESSION_NONE,
+                'A guest warm read must reuse the public snapshot without session or provider admission.');
+
+            $cache = $fixture . '/cache/tmdb-now-playing-nl-en-us-1-v1';
+            verifyMediaLimit(unlink($cache), 'Could not reset the synthetic collection fixture.');
+            FixtureClock::$now += 60;
+            foreach (['203.0.113.85', '203.0.113.86', '203.0.113.87'] as $address) {
+                $_SERVER['REMOTE_ADDR'] = $address;
+                $admission->forAccount(null, static fn () => $admission->admit('api.themoviedb.org'));
+            }
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.88';
+            $response = $cinema->handle('GET', $cinemaPath);
+            verifyMediaLimit($response->status === 503 && $headers->getValue($response)['Retry-After'] === '10'
+                && CurlProviderHttpClient::$calls === $calls + 1, 'A guest-only shared allowance must still deny a guest refresh.');
+            session_id($eligibleCookie['myfunlist_session']);
+            $_COOKIE = $eligibleCookie;
+            verifyMediaLimit($cinema->handle('GET', $cinemaPath)->status === 200 && CurlProviderHttpClient::$calls === $calls + 2,
+                'A guest-only shared allowance must leave immediate refresh available to an eligible member.');
+
+            verifyMediaLimit(unlink($cache), 'Could not reset the synthetic collection fixture.');
+            FixtureClock::$now += 60;
+            for ($attempt = 0; $attempt < 6; $attempt++) {
+                $_SERVER['REMOTE_ADDR'] = '192.0.2.' . ($attempt + 1);
+                $admission->forAccount((string) ($attempt + 1), static fn () => $admission->admit('api.themoviedb.org'));
+            }
+            $_SERVER['REMOTE_ADDR'] = '192.0.2.100';
+            $response = $cinema->handle('GET', $cinemaPath);
+            $admissions = $connection->admissions;
+            verifyMediaLimit($response->status === 503 && $headers->getValue($response)['Retry-After'] === '900'
+                && CurlProviderHttpClient::$calls === $calls + 2, 'The provider-wide budget must still set a shared collection cooldown.');
+            $_SERVER['REMOTE_ADDR'] = '192.0.2.101';
+            verifyMediaLimit($cinema->handle('GET', $cinemaPath)->status === 503 && $connection->admissions === $admissions,
+                'The provider-wide cooldown must prevent repeated admission attempts from other IPs.');
+        } finally {
+            (new PhpSession())->close();
+            foreach ([$fixture . '/sessions', $fixture . '/cache'] as $directory) {
+                foreach (glob($directory . '/*') as $file) unlink($file);
+                rmdir($directory);
+            }
+            rmdir($fixture);
+        }
+
         echo 'Media rate-limit pipeline checks passed (', $checks,
             " assertions; only counter SQL accepted by storage double, no database/network I/O).\n";
     } finally {
         $_ENV = $originalEnvironment;
         $_SERVER = $originalServer;
+        $_COOKIE = $originalCookies;
     }
 }
