@@ -8,9 +8,8 @@ use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\Migrations\MigrationRunner;
 use MyFunList\Infrastructure\Migrations\SchemaReadiness;
 
-const MIGRATION_014 = '014_add_account_recovery';
-const RECOVERY_TABLES = ['account_recovery_tokens', 'account_mail_queue'];
-const RECOVERY_COLUMNS = ['email_verified_at', 'password_reset_at'];
+// Voeg uitsluitend goedgekeurde migraties toe die nieuwe, lege tabellen invoeren.
+const ADDITIVE_MIGRATIONS = ['015_create_pending_signups' => ['pending_signups']];
 
 function requireCheck(bool $valid): void
 {
@@ -62,7 +61,7 @@ function layout(PDO $db): array
     return $layout;
 }
 
-function snapshot(PDO $db, array $layout, bool $afterMigration = false): array
+function snapshot(PDO $db, array $layout, ?string $migration = null): array
 {
     $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
     $db->beginTransaction();
@@ -72,8 +71,9 @@ function snapshot(PDO $db, array $layout, bool $afterMigration = false): array
         foreach ($layout as $table => $definition) {
             $columns = implode(', ', array_map('identifier', array_keys($definition['columns'])));
             $order = implode(', ', array_map('identifier', $definition['primary']));
-            $filter = $afterMigration && $table === 'schema_migrations' ? "WHERE version <> '" . MIGRATION_014 . "'" : '';
-            $rows = $db->query("SELECT $columns FROM " . identifier($table) . " $filter ORDER BY $order");
+            $filter = $migration !== null && $table === 'schema_migrations' ? 'WHERE version <> ?' : '';
+            $rows = $db->prepare("SELECT $columns FROM " . identifier($table) . " $filter ORDER BY $order");
+            $rows->execute($filter === '' ? [] : [$migration]);
             $hash = hash_init('sha256');
             $count = 0;
             while (($row = $rows->fetch(PDO::FETCH_NUM)) !== false) {
@@ -90,10 +90,10 @@ function snapshot(PDO $db, array $layout, bool $afterMigration = false): array
     }
 }
 
-function migrationConnection(string $pinPath): PDO
+function migrationConnection(string $pinPath, string $number): PDO
 {
     // Een al ingerichte, tijdelijke DDL-login mag alleen de gebruiker en het wachtwoord vervangen.
-    $credentialsFile = dirname($pinPath) . '/myfunlist-staging-014-ddl.env';
+    $credentialsFile = dirname($pinPath) . "/myfunlist-staging-$number-ddl.env";
     if (!file_exists($credentialsFile) && !is_link($credentialsFile)) {
         return (new Database())->connect(5);
     }
@@ -254,15 +254,34 @@ function recordVerifiedRestore(PDO $db, string $database, string $live, string $
     ], JSON_THROW_ON_ERROR));
 }
 
-if (defined('MYFUNLIST_MIGRATION_014_LIBRARY') && MYFUNLIST_MIGRATION_014_LIBRARY === true) {
+function migrationStatus(PDO $db, string $database, string $candidate, string $version): array
+{
+    $runner = new MigrationRunner($db, "$candidate/database/migrations", $database);
+    $status = $runner->status();
+    $applied = array_keys($runner->appliedVersions());
+    sort($applied, SORT_STRING);
+    $prior = array_values(array_filter(array_keys($status), static fn (string $file): bool => $file < $version));
+    $numbers = array_map(static fn (string $file): int => (int) substr($file, 0, 3), $prior);
+    $tables = $db->query('SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()')
+        ->fetchAll(PDO::FETCH_COLUMN);
+    return [
+        $numbers === range(1, (int) substr($version, 0, 3) - 1) && $applied === $prior,
+        array_keys($status, 'pending', true) === [$version],
+        array_intersect(ADDITIVE_MIGRATIONS[$version], $tables) !== [],
+    ];
+}
+
+if (defined('MYFUNLIST_STAGING_MIGRATION_LIBRARY') && MYFUNLIST_STAGING_MIGRATION_LIBRARY === true) {
     return;
 }
 
-if (PHP_SAPI !== 'cli' || $argc < 7
-    || !in_array($argv[1], ['backup', 'managed-target', 'managed-restore', 'baseline', 'migrate'], true)) {
+if (PHP_SAPI !== 'cli' || $argc < 8
+    || !in_array($argv[1], ['status', 'backup', 'managed-target', 'managed-restore', 'baseline', 'migrate'], true)
+    || !isset(ADDITIVE_MIGRATIONS[$argv[2]])) {
     exit(2);
 }
-[, $phase, $candidate, $live, $pinPath, $private, $backup] = $argv;
+[, $phase, $version, $candidate, $live, $pinPath, $private, $backup] = $argv;
+$number = substr($version, 0, 3);
 $stage = 'private staging configuration and database pin';
 try {
     requireCheck(is_file("$live/.env") && !is_link("$live/.env")
@@ -272,7 +291,10 @@ try {
     $environmentDirectory = $live;
     require "$candidate/config/environment.php";
     $value = static fn (string $key): mixed => $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
-    requireCheck($value('APP_ENV') === 'production' && in_array($value('ACCOUNT_RECOVERY_ENABLED'), [false, '', 'false'], true));
+    requireCheck($value('APP_ENV') === 'production');
+    foreach (['ACCOUNT_RECOVERY_ENABLED', 'EMAIL_SIGNUP_ENABLED', 'ACCOUNT_MAIL_ENABLED', 'ACCOUNT_MAIL_SCHEDULE_ENABLED'] as $flag) {
+        requireCheck(in_array($value($flag), [false, '', 'false'], true));
+    }
     $config = Config::database();
     $name = $config['database'];
     identifier($name);
@@ -280,6 +302,11 @@ try {
 
     $db = (new Database())->connect(5);
     verifyTarget($db, $pin);
+    if ($phase === 'status') {
+        echo implode(' ', array_map(static fn (bool $present): string => $present ? 'yes' : 'no',
+            migrationStatus($db, $name, $candidate, $version))), "\n";
+        exit;
+    }
     verifyOriginalSchema($db, $name, $live);
 
     if ($phase === 'managed-target' || $phase === 'managed-restore') {
@@ -344,51 +371,40 @@ try {
     }
 
     $stage = 'drained staging data and verified restore coverage';
-    $rolloutState = $argv[7];
+    $rolloutState = $argv[8];
     $restore = json_decode(file_get_contents("$backup/restore.json"), true, flags: JSON_THROW_ON_ERROR);
     if ($phase === 'baseline') {
         requireCheck(hash_equals($restore['archive'], hash_file('sha256', "$backup/database.sql.gz"))
             && layout($db) === $restore['layout'] && snapshot($db, $restore['layout']) === $restore['rows']);
-        privateWrite("$rolloutState/migration-014-backup", basename($backup) . "\n");
+        privateWrite("$rolloutState/migration-$number-backup", basename($backup) . "\n");
         echo "Drained staging schema and data match the privately restored archive.\n";
         exit;
     }
-    requireCheck($phase === 'migrate' && trim(file_get_contents("$rolloutState/migration-014-backup")) === basename($backup)
-        && !file_exists("$rolloutState/migration-014-started"));
+    requireCheck($phase === 'migrate' && trim(file_get_contents("$rolloutState/migration-$number-backup")) === basename($backup)
+        && !file_exists("$rolloutState/migration-$number-started"));
 
     $stage = 'approved DDL login and exact candidate ledger';
-    $ddl = migrationConnection($pinPath);
+    $ddl = migrationConnection($pinPath, $number);
     verifyTarget($ddl, $pin);
+    requireCheck(migrationStatus($ddl, $name, $candidate, $version) === [true, true, false]);
     $runner = new MigrationRunner($ddl, "$candidate/database/migrations", $name);
-    $status = $runner->status();
-    $before = array_keys($runner->appliedVersions());
-    sort($before, SORT_STRING);
-    requireCheck(count($before) === 13 && $before === array_keys($status, 'applied', true)
-        && array_keys($status, 'pending', true) === [MIGRATION_014]);
     $ddl->exec('SET SESSION lock_wait_timeout = 20, innodb_lock_wait_timeout = 20');
-    $stage = 'migration 014 DDL';
-    privateWrite("$rolloutState/migration-014-started", gmdate(DATE_ATOM) . "\n");
-    requireCheck(($runner->migrate()[MIGRATION_014] ?? null) === 'applied');
+    $stage = "migration $number DDL";
+    privateWrite("$rolloutState/migration-$number-started", gmdate(DATE_ATOM) . "\n");
+    requireCheck(($runner->migrate()[$version] ?? null) === 'applied');
 
-    $stage = 'post-migration ledger, recovery defaults and preserved data';
+    $stage = 'post-migration ledger, empty new tables and preserved data';
     verifyTarget($db, $pin);
     SchemaReadiness::verify($db, $name, "$candidate/database/migrations", require "$candidate/database/readiness.php");
     $after = layout($db);
-    foreach (RECOVERY_TABLES as $table) {
+    foreach (ADDITIVE_MIGRATIONS[$version] as $table) {
         requireCheck((int) $db->query('SELECT COUNT(*) FROM ' . identifier($table))->fetchColumn() === 0);
         unset($after[$table]);
     }
-    requireCheck((int) $db->query('SELECT COUNT(*) FROM users
-        WHERE email_verified_at IS NOT NULL OR password_reset_at IS NOT NULL')->fetchColumn() === 0);
-    foreach (RECOVERY_COLUMNS as $column) {
-        requireCheck(($after['users']['columns'][$column]['Type'] ?? null) === 'datetime(6)'
-            && ($after['users']['columns'][$column]['Null'] ?? null) === 'YES');
-        unset($after['users']['columns'][$column]);
-    }
-    requireCheck($after === $restore['layout'] && snapshot($db, $restore['layout'], true) === $restore['rows']);
-    privateWrite("$rolloutState/migration-014-verified", gmdate(DATE_ATOM) . "\n");
-    echo "Migration 014 applied. Verified the full ledger, empty recovery tables, null user timestamps and preserved original data.\n";
+    requireCheck($after === $restore['layout'] && snapshot($db, $restore['layout'], $version) === $restore['rows']);
+    privateWrite("$rolloutState/migration-$number-verified", gmdate(DATE_ATOM) . "\n");
+    echo "Migration $number applied. Verified the full ledger, empty new tables and preserved original data.\n";
 } catch (Throwable) {
-    echo "Migration 014 rollout check failed during $stage. Inspect privately before retrying.\n";
+    echo "Migration $number rollout check failed during $stage. Inspect privately before retrying.\n";
     exit(1);
 }

@@ -40,6 +40,7 @@
       "@php tests/auth_http.php",
       "@php tests/account_mail.php",
       "@php tests/account_recovery_http.php",
+      "@php tests/signup_http.php",
       "@php tests/library_http.php",
       "@php tests/open_library_library.php",
       "@php tests/import_http.php",

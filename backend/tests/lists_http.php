@@ -161,18 +161,20 @@ try {
     $users = [];
     $tokens = [];
     $passwords = [];
+    $insertFixtureUser = $database->prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)');
     foreach ($clients as $index => $client) {
         $initialToken = token($client);
         $passwords[$index] = bin2hex(random_bytes(16));
-        $registered = $client->request('POST', '/api/v1/auth/register', [
+        $insertFixtureUser->execute([$emails[$index], password_hash($passwords[$index], PASSWORD_DEFAULT)]);
+        $login = $client->request('POST', '/api/v1/auth/login', [
             'email' => $emails[$index], 'password' => $passwords[$index],
         ], $initialToken);
-        verifyLists($registered['status'] === 201, 'Test account registration failed.');
-        $users[] = $registered['json']['data']['user']['id'];
+        verifyLists($login['status'] === 200, 'Fixture account login failed.');
+        $users[] = $login['json']['data']['user']['id'];
         $tokens[] = token($client);
         verifyLists($client->request('GET', '/api/v1/auth/me')['json']['data']['user']['id'] === $users[$index]
             && $client->request('GET', '/api/v1/profile')['json']['data']['user']['id'] === $users[$index],
-            'Registered account must be available from /me and Profile.');
+            'Fixture account must be available from /me and Profile.');
     }
     [$a, $b] = $clients;
     [$aToken, $bToken] = $tokens;

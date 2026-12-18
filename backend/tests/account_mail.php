@@ -75,6 +75,7 @@ $env = [
     'DB_USERNAME' => 'unused_fixture',
     'DB_PASSWORD' => 'unused_fixture_password',
     'ACCOUNT_RECOVERY_ENABLED' => 'false',
+    'EMAIL_SIGNUP_ENABLED' => 'false',
     'ACCOUNT_MAIL_ENABLED' => 'false',
     'ACCOUNT_MAIL_SCHEDULE_ENABLED' => 'false',
     'ACCOUNT_MAIL_ORIGIN' => 'https://recovery.example.test:8443',
@@ -90,6 +91,8 @@ check(mailCli(array_replace($env, ['ACCOUNT_MAIL_ENABLED' => 'true'])) === $disa
     'Delivery alone must leave Account Recovery off.');
 $recoveryEnabled = array_replace($env, ['ACCOUNT_RECOVERY_ENABLED' => 'true']);
 check(mailCli($recoveryEnabled) === $disabled, 'Account Recovery alone must leave delivery off.');
+check(mailCli(array_replace($env, ['EMAIL_SIGNUP_ENABLED' => 'true'])) === $disabled,
+    'Email signup alone must leave delivery off.');
 check(mailCli(array_replace($recoveryEnabled, ['ACCOUNT_MAIL_ENABLED' => 'true']), '--scheduled') === $disabled,
     'Scheduled runs require a separate opt-in.');
 check(mailCli($env, '--check-config') === [0, 'Account mail configuration valid.', ''],

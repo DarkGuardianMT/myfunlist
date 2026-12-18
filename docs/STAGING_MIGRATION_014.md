@@ -2,6 +2,8 @@
 
 Migration 014 was applied to staging on 16 December 2026. The procedure below records the controlled rollout and the checks for the managed restore target. [Release evidence](PROJECT_HISTORY.md#account-recovery-schema-staging-release--16-december-2026)
 
+Use the [current additive migration procedure](STAGING_ADDITIVE_MIGRATIONS.md) for migration 015. The dispatch instructions below record the historical 014 rollout.
+
 The read-only migration preflight stays separate from the owner-approved manual mode of **Deploy staging**. The main-push path filter lets the owner merge changes confined to the listed rollout tooling before a separate dispatch. A push that also changes a path outside that list triggers the normal staging deployment. A manual rollout requires the full reviewed main SHA and the full currently served staging SHA.
 
 ## Before dispatch

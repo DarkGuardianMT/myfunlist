@@ -15,38 +15,6 @@ final class AuthService
     ) {
     }
 
-    public function register(array $input): array
-    {
-        if (array_diff(array_keys($input), ['email', 'password']) !== []) {
-            throw new ApiException(422, 'validation_error', 'Check the supplied fields.', [
-                'account' => 'Supply only email and password.',
-            ]);
-        }
-        $email = self::normalizeEmail($input['email'] ?? null);
-        $password = $input['password'] ?? null;
-        $fields = [];
-
-        if ($email === null) {
-            $fields['email'] = 'Enter a valid email address.';
-        }
-        if (!is_string($password) || !$this->passwords->acceptsLength($password)) {
-            $fields['password'] = 'Use a password between 12 and 128 characters.';
-        }
-        if ($fields !== []) {
-            throw new ApiException(422, 'validation_error', 'Check the supplied fields.', $fields);
-        }
-
-        if ($this->users->findByEmail($email) !== null) {
-            throw new ApiException(409, 'email_in_use', 'This email address is already registered.');
-        }
-
-        try {
-            return $this->users->create($email, $this->passwords->hash($password));
-        } catch (DuplicateEmail) {
-            throw new ApiException(409, 'email_in_use', 'This email address is already registered.');
-        }
-    }
-
     public function login(array $input): array
     {
         if (array_diff(array_keys($input), ['email', 'password']) !== []) {

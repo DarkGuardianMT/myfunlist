@@ -51,10 +51,10 @@ final class UserRepository
         return self::accountUser($user);
     }
 
-    public function create(string $email, string $passwordHash): array
+    public function createVerified(string $email, string $passwordHash, PDO $connection): void
     {
-        $statement = $this->connection()->prepare(
-            'INSERT INTO users (email, password_hash) VALUES (?, ?)',
+        $statement = $connection->prepare(
+            'INSERT INTO users (email, password_hash, email_verified_at) VALUES (?, ?, UTC_TIMESTAMP(6))',
         );
 
         try {
@@ -66,9 +66,6 @@ final class UserRepository
 
             throw $exception;
         }
-
-        // De versie bij de INSERT blijft bepalend, ook als een andere sessie het wachtwoord intussen wijzigt.
-        return ['user' => $this->findById((string) $this->connection()->lastInsertId()), 'sessionVersion' => 1];
     }
 
     public function updateDisplayName(string $id, ?string $displayName): void

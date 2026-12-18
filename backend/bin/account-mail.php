@@ -33,7 +33,9 @@ try {
 
 try {
     $value = static fn (string $key): string => (string) ($_ENV[$key] ?? $_SERVER[$key] ?? getenv($key));
-    if ($mode !== '--check-config' && ($value('ACCOUNT_RECOVERY_ENABLED') !== 'true'
+    $recoveryEnabled = $value('ACCOUNT_RECOVERY_ENABLED') === 'true';
+    $signupEnabled = $value('EMAIL_SIGNUP_ENABLED') === 'true';
+    if ($mode !== '--check-config' && ((!$recoveryEnabled && !$signupEnabled)
         || $value('ACCOUNT_MAIL_ENABLED') !== 'true'
         || ($mode === '--scheduled' && $value('ACCOUNT_MAIL_SCHEDULE_ENABLED') !== 'true'))) {
         echo "Account mail disabled.\n";
@@ -89,7 +91,7 @@ try {
 }
 
 try {
-    $counts = $worker->drain();
+    $counts = $worker->drain($recoveryEnabled, $signupEnabled);
     printf("Account mail accepted=%d failed=%d skipped=%d\n", $counts['sent'], $counts['failed'], $counts['skipped']);
     exit($counts['failed'] === 0 ? 0 : 1);
 } catch (Throwable) {

@@ -59,6 +59,11 @@ SQL)->fetchAll(PDO::FETCH_COLUMN);
                     $missing[] = $name . ' (covering index)';
                 }
             }
+            foreach ($requirement['uniqueIndexes'] ?? [] as $name => $expectedColumns) {
+                if (!self::hasCoveringIndex($pdo, $name, $expectedColumns, unique: true)) {
+                    $missing[] = $name . ' (unique index)';
+                }
+            }
             foreach ($requirement['innodbTables'] ?? [] as $table) {
                 $engine = $pdo->prepare('SELECT engine FROM information_schema.tables
                     WHERE table_schema = DATABASE() AND table_name = ?');
@@ -89,7 +94,7 @@ SQL)->fetchAll(PDO::FETCH_COLUMN);
                 . $source . '`)(?:\s*\))*\s*\)$/iD', $expression) === 1;
     }
 
-    private static function hasCoveringIndex(PDO $pdo, string $name, array $expected): bool
+    private static function hasCoveringIndex(PDO $pdo, string $name, array $expected, bool $unique = false): bool
     {
         [$table, $index] = explode('.', $name, 2);
         $statement = $pdo->prepare('SELECT * FROM information_schema.statistics
@@ -101,6 +106,7 @@ SQL)->fetchAll(PDO::FETCH_COLUMN);
             $part = array_change_key_case($part, CASE_LOWER);
             if (($part['column_name'] ?? null) !== $expected[$offset] || (int) $part['seq_in_index'] !== $offset + 1
                 || $part['sub_part'] !== null || $part['index_type'] !== 'BTREE'
+                || ($unique && (int) $part['non_unique'] !== 0)
                 || ($part['is_visible'] ?? 'YES') !== 'YES' || ($part['ignored'] ?? 'NO') !== 'NO') {
                 return false;
             }

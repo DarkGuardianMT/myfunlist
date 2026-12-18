@@ -11,15 +11,23 @@ on:
       - 'scripts/deploy/staging-release.sh'
       - 'scripts/deploy/staging-migration-014.sh'
       - 'scripts/deploy/staging-migration-014.php'
+      - 'scripts/deploy/staging-additive-migration.sh'
+      - 'scripts/deploy/staging-additive-migration.php'
       - 'docs/STAGING_MIGRATION_014.md'
       - 'tests/stagingDeployment.test.js'
   workflow_dispatch:
     inputs:
-      confirm_migration_014:
+      confirm_migration:
         description: Confirm approved staging DDL credentials, maintenance window, drained non-web writers and mail off
         type: boolean
         required: true
         default: false
+      migration:
+        description: Reviewed additive migration to apply
+        type: choice
+        required: true
+        options:
+          - 015_create_pending_signups
       expected_main_sha:
         description: Full reviewed main SHA to migrate and deploy
         type: string
@@ -38,7 +46,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'push' || (github.ref == 'refs/heads/main' && inputs.confirm_migration_014)
+    if: github.event_name == 'push' || (github.ref == 'refs/heads/main' && inputs.confirm_migration)
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 45 || 15 }}
     env:
@@ -46,15 +54,17 @@ jobs:
       OPEN_LIBRARY_EXPECTED_ACCESS_MODE: ${{ vars.OPEN_LIBRARY_EXPECTED_ACCESS_MODE }}
       APPROVED_MAIN_SHA: ${{ inputs.expected_main_sha }}
       APPROVED_STAGING_SHA: ${{ inputs.expected_staging_sha }}
+      APPROVED_MIGRATION: ${{ inputs.migration }}
     defaults:
       run:
         shell: bash
 
     steps:
-      - name: Require exact approved revisions for migration 014
+      - name: Require exact approved migration and revisions
         if: github.event_name == 'workflow_dispatch'
         run: |
-          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$APPROVED_MAIN_SHA" == "$GITHUB_SHA" && "$APPROVED_STAGING_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$APPROVED_MAIN_SHA" == "$GITHUB_SHA" &&
+            "$APPROVED_STAGING_SHA" =~ ^[a-f0-9]{40}$ && "$APPROVED_MIGRATION" =~ ^[0-9]{3}_[a-z0-9_]+$ ]]
 
       - name: Check out source
         uses: actions/checkout@v7.0.1
@@ -80,6 +90,7 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             export VITE_ACCOUNT_RECOVERY_ENABLED=false
+            export VITE_EMAIL_SIGNUP_ENABLED=false
           fi
           npm run build
 
@@ -125,9 +136,10 @@ jobs:
           migration_sources=()
           migration=''
           if [[ "${GITHUB_EVENT_NAME:-push}" == workflow_dispatch ]]; then
-            [[ "$APPROVED_MAIN_SHA" == "$GITHUB_SHA" && "$APPROVED_STAGING_SHA" =~ ^[a-f0-9]{40}$ ]]
-            migration_sources+=(scripts/deploy/staging-migration-014.sh scripts/deploy/staging-migration-014.php)
-            migration=" '$APPROVED_STAGING_SHA'"
+            [[ "$APPROVED_MAIN_SHA" == "$GITHUB_SHA" && "$APPROVED_STAGING_SHA" =~ ^[a-f0-9]{40}$ &&
+              "$APPROVED_MIGRATION" =~ ^[0-9]{3}_[a-z0-9_]+$ ]]
+            migration_sources+=(scripts/deploy/staging-additive-migration.sh scripts/deploy/staging-additive-migration.php)
+            migration=" '$APPROVED_STAGING_SHA' '$APPROVED_MIGRATION'"
           fi
           ssh -F "$ssh_config" staging "mkdir -m 700 -- '$incoming'"
           rsync -rtz -e "ssh -F $ssh_config" dist scripts/deploy/verify-https.php \

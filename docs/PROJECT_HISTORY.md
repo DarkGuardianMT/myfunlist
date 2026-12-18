@@ -2,6 +2,10 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Email-first registration candidate — 17 December 2026
+
+Migration 015 adds a dedicated pending signup table. Existing clients use the same login and session contracts. New accounts require single-use email proof and are verified when created. Signup mail uses the existing CLI and Resend transport with a separate allocation. The manual additive rollout reuses the verified managed restore path and maintenance gate. Signup defaults off pending live delivery verification, and staging remains on migration 014. [Signup contracts](DEVELOPMENT.md#email-first-registration) · [Migration rollout](STAGING_ADDITIVE_MIGRATIONS.md)
+
 ## Resend Account Recovery worker — 17 December 2026
 
 The CLI adds Resend delivery for verification links, password reset links and reset notices using the queue from migration 014. The worker and scheduler are opt-in. Isolated manual tests can use Resend's test sender with one controlled inbox. The follow-up from PR #44 covers exhaustion of the dedicated notice quota and the verification queue's 429 contract. Live sender setup and scheduling await separate activation. [Worker configuration](DEPLOYMENT.md#account-recovery-mail)

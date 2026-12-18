@@ -105,12 +105,9 @@ test('Detail return survives auth switching, refresh, validation errors and retr
   state.library = []
   const book = records.book[0]
   const detail = `/media/book/google-books/${book.sourceId}`
-  const validRegister = sandbox.apiResponses['POST /api/v1/auth/register']
+  const validLogin = sandbox.apiResponses['POST /api/v1/auth/login']
   sandbox.apiResponses['POST /api/v1/auth/login'] = {
     status: 401, json: { error: { code: 'invalid_credentials', message: 'Synthetic login rejected.' } },
-  }
-  sandbox.apiResponses['POST /api/v1/auth/register'] = {
-    status: 422, json: { error: { code: 'validation_error', message: 'Check the fields.', fields: { email: 'Synthetic email rejected.' } } },
   }
   await page.goto(detail)
   await link(page, 'Log in to add to Library').click()
@@ -120,14 +117,12 @@ test('Detail return survives auth switching, refresh, validation errors and retr
   await link(page, 'Register').click()
   expect(returnUrl(page, page.url())).toBe(detail)
   await page.reload()
-  await submitAuth(page, 'Register')
-  await expect(page.locator('#register-error')).toHaveText('Synthetic email rejected.')
+  await expect(page.getByRole('heading', { name: 'Register' })).toBeVisible()
   expect(returnUrl(page, page.url())).toBe(detail)
   await link(page, 'Login').click()
   expect(returnUrl(page, page.url())).toBe(detail)
-  await link(page, 'Register').click()
-  sandbox.apiResponses['POST /api/v1/auth/register'] = validRegister
-  await submitAuth(page, 'Register')
+  sandbox.apiResponses['POST /api/v1/auth/login'] = validLogin
+  await submitAuth(page, 'Login')
   await expect(page).toHaveURL(detail)
   await expect(page.getByRole('button', { name: /^Add to Library:/ })).toBeEnabled()
   expect(writes(sandbox)).toHaveLength(0)
@@ -158,17 +153,13 @@ test('an in-app Login retry returns to the public detail and retains Discover Ba
 })
 
 test('direct and invalid auth targets fall back to Library', async ({ page, sandbox }) => {
-  const { state } = fullApp(sandbox, false)
+  fullApp(sandbox, false)
   const invalid = ['/login', '//example.test/library', '/%252flibrary', '/lists/1', '/discover?provider=open-library']
   for (const candidate of invalid) {
     await page.goto(`/login?returnTo=${encodeURIComponent(candidate)}`)
     await expect(link(page, 'Register')).toHaveAttribute('href', '/register')
   }
   await submitAuth(page, 'Login')
-  await expect(page).toHaveURL('/library')
-  state.authenticated = false
-  await page.goto('/register')
-  await submitAuth(page, 'Register')
   await expect(page).toHaveURL('/library')
 })
 
@@ -177,9 +168,9 @@ test('a refreshed auth page rebuilds the public Discover target from the URL', a
   state.library = []
   const id = records.book[0].sourceId
   const target = `/discover?type=book&provider=google-books&q=orbit&lang=en#result-${id}`
-  await page.goto(`/register?returnTo=${encodeURIComponent(target)}`)
+  await page.goto(`/login?returnTo=${encodeURIComponent(target)}`)
   await page.reload()
-  await submitAuth(page, 'Register')
+  await submitAuth(page, 'Login')
   await expect(page).toHaveURL(target)
   await expect(page.locator(`#result-${id}`)).toBeFocused()
   await expect(page.locator('#book-query')).toHaveValue('orbit')

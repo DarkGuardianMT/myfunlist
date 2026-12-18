@@ -10,8 +10,9 @@ import test from 'node:test'
 const releaseScript = fileURLToPath(new URL('../scripts/deploy/staging-release.sh', import.meta.url))
 const verifier = fileURLToPath(new URL('../scripts/deploy/verify-https.php', import.meta.url))
 const workflow = fileURLToPath(new URL('../.github/workflows/deploy-staging.yml', import.meta.url))
-const migrationVerifier = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.php', import.meta.url))
-const migrationScript = fileURLToPath(new URL('../scripts/deploy/staging-migration-014.sh', import.meta.url))
+const migrationVerifier = fileURLToPath(new URL('../scripts/deploy/staging-additive-migration.php', import.meta.url))
+const migrationScript = fileURLToPath(new URL('../scripts/deploy/staging-additive-migration.sh', import.meta.url))
+const approvedMigration = '015_create_pending_signups'
 const linuxOnly = { skip: process.platform !== 'linux' && 'Requires Linux deployment tools' }
 
 test('the documented mail launcher blocks unresolved deployments and bounds worker lock time', linuxOnly, context => {
@@ -66,9 +67,17 @@ test('migration verifier fails closed unless called with arguments or explicitly
 })
 
 test('the retired socket restore phase fails before reading staging configuration', () => {
-  const result = spawnSync('php', [migrationVerifier, 'restore', 'candidate', 'live', 'pin', 'private', 'backup'], {
+  const result = spawnSync('php', [migrationVerifier, 'restore', approvedMigration, 'candidate', 'live', 'pin', 'private', 'backup'], {
     encoding: 'utf8',
   })
+  assert.ifError(result.error)
+  assert.equal(result.status, 2, result.stderr)
+  assert.equal(result.stdout, '')
+})
+
+test('an unapproved migration is rejected before reading staging configuration', () => {
+  const result = spawnSync('php', [migrationVerifier, 'migrate', '014_add_account_recovery',
+    'candidate', 'live', 'pin', 'private', 'backup', 'state'], { encoding: 'utf8' })
   assert.ifError(result.error)
   assert.equal(result.status, 2, result.stderr)
   assert.equal(result.stdout, '')
@@ -99,7 +108,7 @@ test('managed restore accepts table rows and rejects SQL outside the pinned tabl
   const check = sql => {
     writeFileSync(archive, gzipSync(sql))
     return spawnSync('php', ['-r', String.raw`
-      define('MYFUNLIST_MIGRATION_014_LIBRARY', true);
+      define('MYFUNLIST_STAGING_MIGRATION_LIBRARY', true);
       require $argv[1];
       try {
           $statements = iterator_to_array(managedRestoreStatements($argv[2], json_decode($argv[3], true)));
@@ -136,7 +145,7 @@ test('managed restore accepts the dedicated name and requires literal grants on 
   const required = 'GRANT SELECT, INSERT, CREATE ON `u123456789\\_restore`.* TO `restore`@`localhost`'
   const check = (grants, expected, database = 'u123456789_restore', liveDatabase = 'u123456789_staging') => {
     const result = spawnSync('php', ['-r', String.raw`
-      define('MYFUNLIST_MIGRATION_014_LIBRARY', true);
+      define('MYFUNLIST_STAGING_MIGRATION_LIBRARY', true);
       require $argv[1];
       echo validManagedRestoreName($argv[3], $argv[4])
         && managedRestoreGrants(json_decode($argv[2], true), $argv[3]) ? 'yes' : 'no';
@@ -166,7 +175,7 @@ home=$2
 migration_private="$home/private"
 migration_backup="$home/backup"
 mkdir "$migration_private"
-migration_014_php() {
+migration_php() {
   printf 'fixture-identity\n' > "$home/myfunlist-staging-database.identity"
   printf 'fixture_db\n' > "$migration_private/database"
   printf 'SELECT 1;\n' > "$migration_private/identity.sql"
@@ -188,7 +197,7 @@ mariadb-dump() {
   printf '%s\n' "$@" > "$home/dump-options"
   printf 'CREATE TABLE \x60users\x60 (\n  id INT\n);\n-- Dump completed on fixture\n'
 }
-take_migration_014_backup
+take_migration_backup
 `
   for (const supported of ['yes', 'no']) {
     const home = mkdtempSync(join(tmpdir(), 'myfunlist-dump-options-'))
@@ -215,17 +224,23 @@ checkout="$home/checkout"
 previous=old
 release=new
 run=1-1
+migration_number=015
+migration_version=015_create_pending_signups
+say_error() { echo "$*" >&2; }
 git() {
   if [[ "$3" == diff ]]; then
-    printf 'A\tbackend/database/migrations/014_add_account_recovery.php\n'
+    if [[ "$FAILURE" == diff ]]; then
+      printf 'M\tbackend/database/migrations/014_add_account_recovery.php\n'
+    fi
+    printf 'A\tbackend/database/migrations/015_create_pending_signups.php\n'
   fi
 }
-probe_pending_migration_014() { echo preflight; }
-migration_014_php() {
+probe_pending_migration() { echo preflight; }
+migration_php() {
   echo "$1"
   [[ "$1" != managed-target || "$FAILURE" != target ]]
 }
-take_migration_014_backup() {
+take_migration_backup() {
   echo backup
   mkdir "$migration_backup"
   (
@@ -235,9 +250,10 @@ take_migration_014_backup() {
     if [[ "$FAILURE" == archive ]]; then printf 'changed' > database.sql.gz; fi
   )
 }
-prepare_migration_014
+prepare_migration
 `
   for (const [failure, status, steps] of [
+    ['diff', 1, []],
     ['target', 1, ['preflight', 'managed-target']],
     ['archive', 1, ['preflight', 'managed-target', 'backup']],
     ['', 0, ['preflight', 'managed-target', 'backup', 'managed-restore']],
@@ -249,7 +265,8 @@ prepare_migration_014
     })
     assert.ifError(result.error)
     assert.equal(result.status, status, result.stderr)
-    assert.deepEqual(result.stdout.trim().split('\n'), steps)
+    assert.deepEqual(result.stdout.trim().split('\n').filter(Boolean), steps)
+    if (failure === 'diff') assert.match(result.stderr, /must add migration 015 only/)
   }
 })
 
@@ -285,7 +302,7 @@ function fixture(context, { migrationChange = false, migrationRollout = false } 
     git('add', 'backend/database/migrations')
   }
   if (migrationRollout) {
-    put('checkout/backend/database/migrations/014_add_account_recovery.php', '<?php return ["new fixture"];')
+    put('checkout/backend/database/migrations/015_create_pending_signups.php', '<?php return ["new fixture"];')
     git('add', 'backend/database/migrations')
   }
   git('commit', '-qam', 'candidate')
@@ -305,24 +322,24 @@ function fixture(context, { migrationChange = false, migrationRollout = false } 
   put('web/index.html', migrationRollout ? `<meta name="myfunlist-release" content="${previous}">` : 'old application')
   if (migrationRollout) {
     put('checkout/backend/.release', previous)
-    put('myfunlist-incoming-1-1/staging-migration-014.php', '<?php // shell fixture')
-    put('myfunlist-incoming-1-1/staging-migration-014.sh', `
-prepare_migration_014() {
+    put('myfunlist-incoming-1-1/staging-additive-migration.php', '<?php // shell fixture')
+    put('myfunlist-incoming-1-1/staging-additive-migration.sh', `
+prepare_migration() {
   test "$FAIL_ACTIVATION" != backup || { say_error 'Fixture backup failed'; return 1; }
   cmp -s "$web/.htaccess" <(printf 'original rules')
   echo 'Fixture backup and restore verified'
 }
-migrate_014_under_gate() {
+migrate_under_gate() {
   gate_is_live
   test "$(git -C "$checkout" rev-parse HEAD)" = "$previous"
   case "$FAIL_ACTIVATION" in
     coverage|drift) say_error 'Fixture restore does not cover drained staging'; return 1 ;;
   esac
-  printf 'started' > "$state/migration-014-started"
+  printf 'started' > "$state/migration-015-started"
   test "$FAIL_ACTIVATION" != migration || { say_error 'Fixture migration failed'; return 1; }
-  printf 'verified' > "$state/migration-014-verified"
+  printf 'verified' > "$state/migration-015-verified"
 }
-probe_pending_migration_014() {
+probe_pending_migration() {
   test "$FAIL_ACTIVATION" != drift
 }
 `)
@@ -371,6 +388,8 @@ elif [[ "$target" == */pilot/open-library/search ]]; then
   printf 422
 elif [[ "$target" == */account/email-verification ]]; then
   if [[ "$FAIL_ACTIVATION" == recovery ]]; then printf 401; else printf 404; fi
+elif [[ "$target" == */api/v1/auth/register* ]]; then
+  if [[ "$FAIL_ACTIVATION" == signup ]]; then printf 405; else printf 404; fi
 else
   if [[ "$FAIL_ACTIVATION" == frontend && -f "$FIXTURE_CHECKOUT/backend/.release" ]]; then
     printf 'stale frontend' > "$out"
@@ -383,8 +402,8 @@ fi`)
     return spawnSync('bash', ['-c', `
       source "$RELEASE_SCRIPT"
       home="$FIXTURE_HOME" checkout="$FIXTURE_CHECKOUT" web="$FIXTURE_WEB" origin=https://fixture.invalid
-      deploy "$1" public 1-1 "$2"
-    `, 'fixture', candidate, expectedPrevious], {
+      if [[ -n "$2" ]]; then deploy "$1" public 1-1 "$2" "$3"; else deploy "$1" public 1-1; fi
+    `, 'fixture', candidate, expectedPrevious, approvedMigration], {
       encoding: 'utf8',
       timeout: 20000,
       env: { ...process.env, PATH: `${executables}:${process.env.PATH}`, RELEASE_SCRIPT: releaseScript,
@@ -398,7 +417,7 @@ fi`)
     mkdirSync(runnerScripts, { recursive: true })
     renameSync(join(runner, 'verify-https.php'), join(runnerScripts, 'verify-https.php'))
     if (expectedPrevious) {
-      for (const file of ['staging-migration-014.sh', 'staging-migration-014.php']) {
+      for (const file of ['staging-additive-migration.sh', 'staging-additive-migration.php']) {
         renameSync(join(runner, file), join(runnerScripts, file))
       }
     }
@@ -435,7 +454,7 @@ exec /usr/bin/flock "$@"`)
         ...process.env, PATH: `${executables}:${process.env.PATH}`, RUNNER_TEMP: runner,
         GITHUB_SHA: release, GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1', OPEN_LIBRARY_EXPECTED_ACCESS_MODE: 'public',
         GITHUB_EVENT_NAME: expectedPrevious ? 'workflow_dispatch' : 'push',
-        APPROVED_MAIN_SHA: release, APPROVED_STAGING_SHA: expectedPrevious,
+        APPROVED_MAIN_SHA: release, APPROVED_STAGING_SHA: expectedPrevious, APPROVED_MIGRATION: approvedMigration,
         REMOTE_INPUT: '/home/u403470553/myfunlist-incoming-1-1', FIXTURE_INPUT: input,
         FIXTURE_HOME: home, FIXTURE_CHECKOUT: checkout, FIXTURE_WEB: web, FAIL_ACTIVATION: 'no',
       },
@@ -533,7 +552,7 @@ test('manual migration keeps the original gate provenance and deploys after gate
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /Fixture backup and restore verified/)
   assert.equal(f.git('rev-parse', 'HEAD'), f.release)
-  assert.equal(f.read('myfunlist-previous-release/migration-014-verified'), 'verified')
+  assert.equal(f.read('myfunlist-previous-release/migration-015-verified'), 'verified')
   assert.equal(f.read('myfunlist-previous-release/access.previous'), 'original rules')
   f.verifyPrivateAndPublicFiles()
 })
@@ -555,7 +574,7 @@ test('a coverage mismatch stops before DDL and restores access after verifying t
   assert.match(result.stderr, /Fixture restore does not cover drained staging/)
   assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
   assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active')))
-  assert.ok(!existsSync(join(f.home, 'myfunlist-incoming-1-1/recovered/migration-014-started')))
+  assert.ok(!existsSync(join(f.home, 'myfunlist-incoming-1-1/recovered/migration-015-started')))
   assert.match(result.stdout, /Original access rules restored/)
   f.verifyPrivateAndPublicFiles()
 })
@@ -566,18 +585,18 @@ test('database drift before DDL leaves maintenance active for recovery', linuxOn
   assert.equal(result.status, 1, result.stderr)
   assert.match(result.stderr, /Migration rollout stopped/)
   assert.equal(f.git('rev-parse', 'HEAD'), f.previous)
-  assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active/migration-014-started')))
+  assert.ok(!existsSync(join(f.home, 'myfunlist-deployment-active/migration-015-started')))
   assert.match(f.read('web/.htaccess'), /staged activation/)
 })
 
-for (const failure of ['migration', 'recovery']) {
+for (const failure of ['migration', 'recovery', 'signup']) {
   test(`manual rollout retains the gate and evidence on ${failure} failure`, linuxOnly, context => {
     const f = fixture(context, { migrationRollout: true })
     const result = f.deploy(f.release, failure, f.previous)
     assert.equal(result.status, 1, result.stderr)
     assert.match(result.stderr, /Migration rollout stopped/)
     assert.equal(f.git('rev-parse', 'HEAD'), failure === 'migration' ? f.previous : f.release)
-    assert.equal(f.read('myfunlist-deployment-active/migration-014-started'), 'started')
+    assert.equal(f.read('myfunlist-deployment-active/migration-015-started'), 'started')
     assert.match(f.read('web/.htaccess'), /staged activation/)
   })
 }

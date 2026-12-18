@@ -9,6 +9,7 @@ use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Auth\PasswordHasher;
 use MyFunList\Auth\ProfileService;
 use MyFunList\Auth\PublicProfileService;
+use MyFunList\Auth\SignupService;
 use MyFunList\Community\CommunityService;
 use MyFunList\Domain\MediaRules;
 use MyFunList\Http\Controllers\AccountRecoveryController;
@@ -22,6 +23,7 @@ use MyFunList\Http\Controllers\MediaController;
 use MyFunList\Http\Controllers\OpenLibraryController;
 use MyFunList\Http\Controllers\ProfileController;
 use MyFunList\Http\Controllers\PublicProfileController;
+use MyFunList\Http\Controllers\SignupController;
 use MyFunList\Http\Controllers\TierListController;
 use MyFunList\Http\JsonResponse;
 use MyFunList\Http\Middleware\AuthMiddleware;
@@ -107,9 +109,19 @@ $router->add('GET', '/api/v1/media/book/open-library/{sourceId}',
     $limits->ip('media_detail_ip', static fn (string $sourceId): JsonResponse => $media->show('book', 'open-library', $sourceId)),
     ['sourceId' => static fn (string $sourceId): bool => MediaRules::isValidSourceId('open-library', $sourceId)]);
 $router->add('GET', '/api/v1/auth/csrf', [$auth, 'csrf']);
-$router->add('POST', '/api/v1/auth/register', $middleware->csrf(
-    $limits->ip('register_ip', [$auth, 'register']),
-));
+$signupPath = '/api/v1/auth/register';
+$value = static fn (string $key): mixed => $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
+if ($value('EMAIL_SIGNUP_ENABLED') === 'true' && $value('ACCOUNT_MAIL_ENABLED') === 'true') {
+    $signup = new SignupController(new SignupService($database, $users, $passwords, $limiter));
+    $router->add('POST', $signupPath . '/request', $middleware->csrf(
+        $middleware->releaseSession($limits->ip('signup_request_ip_day',
+            $limits->ip('register_ip', [$signup, 'request']),
+        )),
+    ));
+    $router->add('POST', $signupPath . '/complete', $middleware->csrf(
+        $middleware->releaseSession($limits->ip('signup_submit_ip', [$signup, 'complete'])),
+    ));
+}
 $router->add('POST', '/api/v1/auth/login', $middleware->csrf($limits->login([$auth, 'login'])));
 $router->add('POST', '/api/v1/auth/logout', $middleware->requireUser(
     $middleware->csrf([$auth, 'logout']),
@@ -127,7 +139,7 @@ $router->add('POST', '/api/v1/account/password', $middleware->requireUser(
 ));
 $recoveryPath = '/api/v1/auth/recovery';
 $verificationPath = '/api/v1/account/email-verification';
-if (($_ENV['ACCOUNT_RECOVERY_ENABLED'] ?? $_SERVER['ACCOUNT_RECOVERY_ENABLED'] ?? getenv('ACCOUNT_RECOVERY_ENABLED')) === 'true') {
+if ($value('ACCOUNT_RECOVERY_ENABLED') === 'true') {
     $recovery = new AccountRecoveryController(new AccountRecoveryService($database, $users, $passwords, $limiter));
     $router->add('POST', $recoveryPath . '/request', $middleware->csrf(
         $middleware->releaseSession($limits->ip('reset_request_ip', [$recovery, 'requestReset'])),
@@ -261,5 +273,5 @@ foreach ($tierListsEnabled ? ['lists', 'tier-lists'] : ['lists'] as $kind) {
 
 return new Application($router, [
     $tierListsPath, '/api/v1/list-sharing', '/api/v1/shared', '/api/v1/profile', '/api/v1/public-profiles', '/api/v1/community',
-    $recoveryPath, $verificationPath,
+    $signupPath, $recoveryPath, $verificationPath,
 ], $libraryDelete);

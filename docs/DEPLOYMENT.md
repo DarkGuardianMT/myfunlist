@@ -150,7 +150,7 @@ In Discover, Open Library is the default Books provider when the frontend gate i
 
 To roll back to testers, set private public access false, refresh workers, set expected mode `tester-only` and require anonymous 401/non-tester 403. For an emergency stop, disable the main pilot and public switch, refresh workers and require health 200/pilot 404. Then use an approved rollback PR/deployment to pair the frontend flag false with expected mode `disabled`. This build defaults to Google Books. Never reset MySQL state, clear a reservation or rotate the stable secret during rollback. [Worker and rollback details](OPEN_LIBRARY_PUBLIC_ACCESS.md#rollback)
 
-PHP sessions use an HttpOnly, SameSite=Lax, Path=/, host-only `__Host-myfunlist_session` cookie with Secure in production. Local development on HTTP loopback uses a separate non-Secure cookie. Login, registration, and password changes rotate the session ID and CSRF token; logout destroys the session and expires the cookie. Ensure `SESSION_SAVE_PATH` exists, is writable by every PHP worker, survives requests/restarts, and is not shared with a public file server. The app does not use browser localStorage for authentication.
+PHP sessions use an HttpOnly, SameSite=Lax, Path=/, host-only `__Host-myfunlist_session` cookie with Secure in production. Local development on HTTP loopback uses a separate non-Secure cookie. Login and password changes rotate the session ID and CSRF token. Logout destroys the session and expires the cookie. Completing signup leaves the caller's session intact. Ensure `SESSION_SAVE_PATH` exists, is writable by every PHP worker, survives requests/restarts, and is not shared with a public file server. The app does not use browser localStorage for authentication.
 
 The `004_create_rate_limit_counters` migration supplies durable login, registration, discovery, import, and password-change counters. The application uses server-observed `REMOTE_ADDR` and never trusts `X-Forwarded-For` automatically. In staging, verify whether `REMOTE_ADDR` is the real client address. If a reverse proxy hides it, arrange a deliberate trusted-proxy configuration at the host before relying on per-client IP limits. A missing secret or counter storage failure makes protected requests return a generic 503; blocked requests return 429 and `Retry-After`.
 
@@ -166,7 +166,8 @@ Account Recovery, Resend delivery and scheduled runs are separately opt-in. Befo
 | `ACCOUNT_MAIL_ORIGIN` | Canonical app origin, for example `https://app.example.test`. An explicit port is allowed. Omit the trailing slash, path, query, fragment and credentials. |
 | `RESEND_API_KEY` | Backend-only sending key. Restrict access to the private config and use separate keys per environment. |
 | `ACCOUNT_MAIL_RESEND_TEST_RECIPIENT` | Leave empty outside isolated manual testing. |
-| `ACCOUNT_RECOVERY_ENABLED`, `ACCOUNT_MAIL_ENABLED` | Both must be exactly `true` for the worker to drain. The UI also needs `VITE_ACCOUNT_RECOVERY_ENABLED=true` in the matching frontend build. |
+| `ACCOUNT_RECOVERY_ENABLED`, `ACCOUNT_MAIL_ENABLED` | Both must be exactly `true` for the worker to drain recovery jobs. The recovery UI also needs `VITE_ACCOUNT_RECOVERY_ENABLED=true` in the matching frontend build. |
+| `EMAIL_SIGNUP_ENABLED` | Exact `true` with `ACCOUNT_MAIL_ENABLED=true` enables signup endpoints and lets the same worker send signup links. The matching frontend build uses `VITE_EMAIL_SIGNUP_ENABLED=true`. |
 | `ACCOUNT_MAIL_SCHEDULE_ENABLED` | Additionally required for the `--scheduled` invocation. Leave off until the manual worker is verified. |
 
 Use the release's PHP 8.2+ CLI with cURL, PDO MySQL and a trusted CA bundle. `php backend/bin/account-mail.php --check-config` validates the worker configuration with the switches off and makes no database or provider requests. Verify key and sender acceptance with a controlled delivery test. A manual run processes up to 20 due jobs, and a scheduled run uses the same worker. The worker commits token issuance, quota consumption and queue removal before calling Resend over HTTPS. A transport failure stops the batch and leaves later jobs for the next run. The attempted job is never replayed, and any issued link remains usable until expiry in case the request reached Resend.
@@ -206,7 +207,15 @@ Batch output reports counts accepted by Resend, failed and skipped. Acceptance p
 
 Staging deployment takes its exclusive lock without waiting. If a mail worker holds it, retry the deployment after the batch finishes or pause cron and drain the worker before retrying. Before any migration rollout or restore drill, disable the cron entry and let the existing worker drain. Keep manual runs paused until operator verification is complete. If the launcher reports unresolved deployment state, follow the [interrupted rollout recovery procedure](#database-backup-and-rollback) before resuming mail.
 
-To pause delivery, disable the schedule and delivery switches, disable the cron entry and let any in-flight worker finish under the lock. Disable the recovery backend switch as well to stop new requests. A rollback to a release before the worker exists requires removing its cron entry. Keep migration 014 in place.
+To pause delivery, disable the schedule and delivery switches, disable the cron entry and let any in-flight worker finish under the lock. Disable the recovery backend switch as well to stop new recovery requests. A rollback to a release before the worker exists requires removing its cron entry. Keep the applied migrations in place.
+
+### Email-first registration
+
+Leave `EMAIL_SIGNUP_ENABLED` and `VITE_EMAIL_SIGNUP_ENABLED` off until the owner approves activation after verifying delivery. Use the existing Resend worker and launcher. After separate approval, a delivery smoke test can use the restriction to one controlled inbox and the test sender on the disposable loopback database with scheduling off. Use the existing restricted-mode instructions and verify inbox receipt and successful explicit completion. A verified sender domain, deployed migration 015 and compatible web/CLI configuration are required before public activation. Confirm provider limits can accommodate the 60 daily mail attempts and leave tracking disabled. [Mail test setup](DEVELOPMENT.md#account-recovery-and-email-verification) · [Migration 015 rollout](STAGING_ADDITIVE_MIGRATIONS.md)
+
+Before opening signup to the public, verify that `REMOTE_ADDR` contains the real client IP. Clients that appear under the same IP share one request limit. Verify that the every-minute launcher above runs successfully with `ACCOUNT_MAIL_SCHEDULE_ENABLED=true`. Queued signup requests expire after 15 minutes.
+
+To pause signup, set its backend flag false, refresh workers and verify both signup endpoints return 404. Keep the existing login path available and include the false frontend flag in the matching build. Use the deployment lock to drain any in-flight mail batch if an immediate pause is required. Recovery can continue on its own flags.
 
 ## Database, backup, and rollback
 
@@ -249,7 +258,7 @@ Run `npm run build`, then `npm run preview -- --host 127.0.0.1 --port 4173 --str
 - [ ] **Infrastructure:** HTTPS/certificate and intended host; frontend assets and direct-route SPA fallback; `/api/v1` reaches PHP and API errors stay JSON; only `backend/public` exposed; private backend secrets, logs, and persistent writable session path; correct production database.
 - [ ] **Security:** Secure/HttpOnly/SameSite/host-only cookie; no secret or stack-trace exposure; 429 limiter and 503 storage behavior; determine actual `REMOTE_ADDR` behind host proxy; security headers and tested CSP; restricted Google Books browser key.
 - [ ] **Database:** backup captured; target and migration status checked; migrations applied and rechecked; Library/List data survives F5 and worker restart; isolated restore drill succeeds.
-- [ ] **Application:** register, login, logout, Profile edit, password change; Book, Movie, TV, and Game searches; Library add/update/remove; Lists create/edit/membership/delete; F5 persistence; second account cannot read or mutate the first account's data.
+- [ ] **Application:** login, logout, Profile edit, password change, and the expected email signup state for this release. Verify searches, Library and Lists edits, persistence after refresh, and account isolation.
 - [ ] **Operations:** private server logs capture safe 500/503 and provider failure categories; test provider unavailability; verify backup location, access, and restore record.
 
 ## Resource protection release verification

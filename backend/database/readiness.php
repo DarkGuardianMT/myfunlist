@@ -73,4 +73,13 @@ return [
         ],
         'innodbTables' => ['account_mail_queue', 'account_recovery_tokens'],
     ],
+    '015_create_pending_signups' => [
+        'columns' => ['pending_signups.email', 'pending_signups.token_digest', 'pending_signups.expires_at'],
+        'coveringIndexes' => ['pending_signups.idx_pending_signup_expiry' => ['expires_at']],
+        'uniqueIndexes' => [
+            'pending_signups.PRIMARY' => ['email'],
+            'pending_signups.uq_pending_signup_token' => ['token_digest'],
+        ],
+        'innodbTables' => ['pending_signups'],
+    ],
 ];

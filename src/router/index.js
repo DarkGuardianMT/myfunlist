@@ -38,6 +38,7 @@ const router = createRouter({
     { path: '/profile', component: ProfileView },
     { path: '/login', component: LoginView },
     { path: '/register', component: RegisterView },
+    { path: '/complete-signup', component: () => import('../views/CompleteSignupView.vue') },
     ...(accountRecoveryEnabled ? [
       { path: '/forgot-password', component: () => import('../views/ForgotPasswordView.vue') },
       { path: '/reset-password', component: () => import('../views/ResetPasswordView.vue') },

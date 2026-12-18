@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use MyFunList\Auth\PasswordHasher;
 use MyFunList\Config;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\SessionSettings;
@@ -93,41 +94,25 @@ try {
     check($anonymous['status'] === 401 && $anonymous['json']['error']['code'] === 'unauthenticated',
         'Anonymous /me must be rejected.');
 
-    $registerBody = jsonBody(['email' => '  ' . strtoupper($email) . '  ', 'password' => $password]);
-    check($client->request('POST', '/api/v1/auth/register', $registerBody)['status'] === 403,
-        'Registration must reject a missing CSRF token.');
-    check($client->request('POST', '/api/v1/auth/register', $registerBody, 'wrong')['status'] === 403,
-        'Registration must reject an invalid CSRF token.');
-    check($client->request('POST', '/api/v1/auth/register', '{', $token)['status'] === 400,
-        'Registration must reject malformed JSON.');
-    check($client->request('POST', '/api/v1/auth/register', jsonBody([
-        'email' => 'invalid', 'password' => $password,
-    ]), $token)['status'] === 422, 'Registration must validate email.');
-    check($client->request('POST', '/api/v1/auth/register', jsonBody([
-        'email' => $email, 'password' => 'short',
-    ]), $token)['status'] === 422, 'Registration must validate password length.');
-    check($client->request('POST', '/api/v1/auth/register', jsonBody([
-        'email' => $email, 'password' => $password, 'userId' => '1',
-    ]), $token)['status'] === 422, 'Registration must reject unexpected fields.');
-
-    $registered = $client->request('POST', '/api/v1/auth/register', $registerBody, $token);
-    $user = $registered['json']['data']['user'] ?? null;
-    check($registered['status'] === 201 && is_array($user)
-        && is_string($user['id'] ?? null) && ($user['email'] ?? null) === $email,
-        'Registration must return normalized email and string ID.');
-    check(!str_contains($registered['body'], 'password') && !str_contains($registered['body'], 'session'),
-        'Registration response exposed a secret.');
-    check($client->cookie('myfunlist_session') !== $initialSession,
-        'Registration must rotate the session ID.');
+    $insertFixtureUser = $database->prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)');
+    $hash = (new PasswordHasher())->hash($password);
+    $insertFixtureUser->execute([$email, $hash]);
     $stored = $database->prepare('SELECT password_hash FROM users WHERE email = ?');
-    $stored->execute([$email]);
-    $hash = $stored->fetchColumn();
-    check(is_string($hash) && $hash !== $password && password_verify($password, $hash),
-        'Registration must store a verifiable hash.');
+    $credentials = jsonBody(['email' => '  ' . strtoupper($email) . '  ', 'password' => $password]);
+    check($client->request('POST', '/api/v1/auth/login', $credentials)['status'] === 403
+        && $client->request('POST', '/api/v1/auth/login', $credentials, 'wrong')['status'] === 403,
+        'Login must require a valid CSRF token.');
+    $signedIn = $client->request('POST', '/api/v1/auth/login', $credentials, $token);
+    $user = $signedIn['json']['data']['user'] ?? null;
+    check($signedIn['status'] === 200 && is_string($user['id'] ?? null) && ($user['email'] ?? null) === $email,
+        'Unverified legacy accounts must sign in with normalized email and a string ID.');
+    check(!str_contains($signedIn['body'], 'password') && !str_contains($signedIn['body'], 'session'),
+        'Login response exposed a secret.');
+    check($client->cookie('myfunlist_session') !== $initialSession, 'Login must rotate the session ID.');
 
     $me = $client->request('GET', '/api/v1/auth/me');
     check($me['status'] === 200 && $me['json']['data']['user'] === $user,
-        'Authenticated /me must return the registered user.');
+        'Authenticated /me must return the signed-in user.');
     check($client->request('POST', '/api/v1/auth/logout', '{}', $token)['status'] === 403,
         'Authentication must rotate the CSRF token.');
     check($client->request('POST', '/api/v1/auth/logout')['status'] === 403,
@@ -171,20 +156,13 @@ try {
         'Null must clear a display name.');
 
     $otherToken = csrf($other);
-    check($other->request('POST', '/api/v1/auth/register', jsonBody([
-        'email' => $rehashEmail, 'password' => $password,
-    ]), $authenticatedToken)['status'] === 403,
+    $otherCredentials = jsonBody(['email' => $otherEmail, 'password' => $password]);
+    check($other->request('POST', '/api/v1/auth/login', $otherCredentials, $authenticatedToken)['status'] === 403,
         'A CSRF token from another session must be rejected.');
-    $duplicate = $other->request('POST', '/api/v1/auth/register', jsonBody([
-        'email' => strtoupper($email), 'password' => $password,
-    ]), $otherToken);
-    check($duplicate['status'] === 409 && $duplicate['json']['error']['code'] === 'email_in_use',
-        'Duplicate normalized email must be rejected.');
-    $otherRegistration = $other->request('POST', '/api/v1/auth/register', jsonBody([
-        'email' => $otherEmail, 'password' => $password,
-    ]), $otherToken);
-    $otherId = $otherRegistration['json']['data']['user']['id'] ?? null;
-    check($otherRegistration['status'] === 201 && is_string($otherId), 'Second account must register.');
+    $insertFixtureUser->execute([$otherEmail, $hash]);
+    $otherLogin = $other->request('POST', '/api/v1/auth/login', $otherCredentials, $otherToken);
+    $otherId = $otherLogin['json']['data']['user']['id'] ?? null;
+    check($otherLogin['status'] === 200 && is_string($otherId), 'Second account must sign in.');
     check($other->request('GET', '/api/v1/library', accountId: $user['id'])['status'] === 401
         && $other->request('POST', '/api/v1/library/import', '{', csrf($other), $user['id'])['status'] === 401
         && $other->request('GET', '/api/v1/library', accountId: $otherId)['status'] === 200,
@@ -359,11 +337,8 @@ try {
 
     $database->exec('DELETE FROM rate_limit_counters');
     for ($attempt = 0; $attempt < 10; $attempt++) {
-        $limiter->check('register_ip', '127.0.0.1');
         $limiter->check('password_user', $user['id']);
     }
-    check($client->request('POST', '/api/v1/auth/register', $registerBody, $loginCsrf)['status'] === 429,
-        'Registration traffic must be bounded by the observed IP.');
     check($client->request('POST', '/api/v1/account/password', jsonBody([
         'currentPassword' => $changedPassword, 'newPassword' => $password,
     ]), $loginCsrf)['status'] === 429, 'Password guessing must be bounded per authenticated user.');
