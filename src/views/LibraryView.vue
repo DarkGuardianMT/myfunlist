@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import GuestAuthActions from '../components/GuestAuthActions.vue'
 import LibraryItemCard from '../components/LibraryItemCard.vue'
+import LibraryStatistics from '../components/LibraryStatistics.vue'
 import MediaTypeSelector from '../components/MediaTypeSelector.vue'
 import RawgAttribution from '../components/RawgAttribution.vue'
 import TmdbAttribution from '../components/TmdbAttribution.vue'
@@ -143,75 +144,79 @@ function handleRemove(item) {
       <button class="text-button" type="button" @click="readLibrary">Try again</button>
     </div>
     <p v-else-if="isLibraryLoading || !isLibraryLoaded" class="library-empty" role="status">Loading your Library…</p>
-    <div v-else-if="!libraryItems.length" class="library-empty">
-      <p>Your Library is empty.</p>
-      <RouterLink class="inline-link" to="/discover">Discover media to add</RouterLink>
-    </div>
+    <template v-else>
+      <LibraryStatistics :items="libraryItems" />
 
-    <section v-else aria-labelledby="saved-media-title">
-      <div class="collection-toolbar">
-        <div class="collection-search"><label for="library-title-query">Search your Library</label><input id="library-title-query" ref="titleSearch" v-model="titleQuery" type="search" maxlength="200" placeholder="Find a title in your collection…" /></div>
-        <div class="collection-view" role="group" aria-label="Library view">
-          <button v-for="mode in ['comfortable', 'compact', 'list']" :key="mode" type="button" :aria-pressed="viewMode === mode" @click="selectView(mode)">{{ mode[0].toUpperCase() + mode.slice(1) }}</button>
-        </div>
+      <div v-if="!libraryItems.length" class="library-empty">
+        <p>Your Library is empty.</p>
+        <RouterLink class="inline-link" to="/discover">Discover media to add</RouterLink>
       </div>
 
-      <div class="library-filterbar"><MediaTypeSelector id="library-media-filter" v-model="mediaTypeFilter" label="Library media type" include-all />
-
-      <div class="library-toolbar" role="group" aria-label="Library display options">
-
-        <div v-if="mediaTypeFilter !== 'all'" class="library-toolbar__field">
-          <label for="library-status-filter">Filter by status</label>
-          <select id="library-status-filter" v-model="statusFilter">
-            <option value="all">All statuses</option>
-            <option v-for="option in statusOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
+      <section v-else aria-labelledby="saved-media-title">
+        <div class="collection-toolbar">
+          <div class="collection-search"><label for="library-title-query">Search your Library</label><input id="library-title-query" ref="titleSearch" v-model="titleQuery" type="search" maxlength="200" placeholder="Find a title in your collection…" /></div>
+          <div class="collection-view" role="group" aria-label="Library view">
+            <button v-for="mode in ['comfortable', 'compact', 'list']" :key="mode" type="button" :aria-pressed="viewMode === mode" @click="selectView(mode)">{{ mode[0].toUpperCase() + mode.slice(1) }}</button>
+          </div>
         </div>
 
-        <div class="library-toolbar__field">
-          <label for="library-sort-order">Sort by</label>
-          <select id="library-sort-order" v-model="sortOrder">
-            <option value="recent">Recently Added</option>
-            <option value="title">Title A–Z</option>
-            <option value="rating-high-low">Rating High–Low</option>
-            <option value="rating-low-high">Rating Low–High</option>
-          </select>
+        <div class="library-filterbar"><MediaTypeSelector id="library-media-filter" v-model="mediaTypeFilter" label="Library media type" include-all />
+
+        <div class="library-toolbar" role="group" aria-label="Library display options">
+
+          <div v-if="mediaTypeFilter !== 'all'" class="library-toolbar__field">
+            <label for="library-status-filter">Filter by status</label>
+            <select id="library-status-filter" v-model="statusFilter">
+              <option value="all">All statuses</option>
+              <option v-for="option in statusOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
+          </div>
+
+          <div class="library-toolbar__field">
+            <label for="library-sort-order">Sort by</label>
+            <select id="library-sort-order" v-model="sortOrder">
+              <option value="recent">Recently Added</option>
+              <option value="title">Title A–Z</option>
+              <option value="rating-high-low">Rating High–Low</option>
+              <option value="rating-low-high">Rating Low–High</option>
+            </select>
+          </div>
         </div>
-      </div>
 
-      </div>
-      <div class="collection-caption"><h2 id="saved-media-title">Saved media <span>{{ visibleLibraryItems.length }}</span></h2><p>Collected by you. Enjoyed at your pace.</p></div>
+        </div>
+        <div class="collection-caption"><h2 id="saved-media-title">Saved media <span>{{ visibleLibraryItems.length }}</span></h2><p>Collected by you. Enjoyed at your pace.</p></div>
 
-      <div v-if="!visibleLibraryItems.length" class="library-empty" role="status">
-        <p v-if="!displayLibraryItems.length">Your Library items are pending removal. Use Undo to keep them.</p>
-        <p v-else>No items match the selected filters.</p>
-        <button
-          v-if="displayLibraryItems.length"
-          class="text-button"
-          type="button"
-          @click="clearFilters"
-        >
-          Clear filters
-        </button>
-      </div>
+        <div v-if="!visibleLibraryItems.length" class="library-empty" role="status">
+          <p v-if="!displayLibraryItems.length">Your Library items are pending removal. Use Undo to keep them.</p>
+          <p v-else>No items match the selected filters.</p>
+          <button
+            v-if="displayLibraryItems.length"
+            class="text-button"
+            type="button"
+            @click="clearFilters"
+          >
+            Clear filters
+          </button>
+        </div>
 
-      <div v-else class="library-grid collection-grid" :class="[`collection-grid--${viewMode}`, { 'collection-grid--games': mediaTypeFilter === 'game' }]">
-        <LibraryItemCard
-          v-for="item in visibleLibraryItems"
-          :key="item.userMedia.mediaKey"
-          :item="item"
-          :busy="busyMediaKeys.has(item.userMedia.mediaKey)"
-          :layout="viewMode"
-          :landscape="mediaTypeFilter === 'game'"
-          @status-change="handleStatusChange"
-          @rating-change="handleRatingChange"
-          @remove="handleRemove"
-        />
-      </div>
-      <TmdbAttribution v-if="hasVisibleTmdbMedia" />
-      <RawgAttribution v-if="hasVisibleGames" />
-    </section>
+        <div v-else class="library-grid collection-grid" :class="[`collection-grid--${viewMode}`, { 'collection-grid--games': mediaTypeFilter === 'game' }]">
+          <LibraryItemCard
+            v-for="item in visibleLibraryItems"
+            :key="item.userMedia.mediaKey"
+            :item="item"
+            :busy="busyMediaKeys.has(item.userMedia.mediaKey)"
+            :layout="viewMode"
+            :landscape="mediaTypeFilter === 'game'"
+            @status-change="handleStatusChange"
+            @rating-change="handleRatingChange"
+            @remove="handleRemove"
+          />
+        </div>
+        <TmdbAttribution v-if="hasVisibleTmdbMedia" />
+        <RawgAttribution v-if="hasVisibleGames" />
+      </section>
+    </template>
   </div>
 </template>
