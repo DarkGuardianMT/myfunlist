@@ -2,6 +2,10 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Library Statistics v1 review candidate
+
+The Library shows the total, media type counts, status counts and average personal rating across the signed-in account's complete collection. Shared status values are counted together with their existing labels. The average uses rated items and displays one decimal place out of 10. Pending removals count until the delete succeeds. The overview derives from the existing Library response and follows its loading, error and account reset states.
+
 ## Email-first registration staging release — 18 December 2026
 
 PR #46 was squash-merged on 18 December 2026 and deployed to staging at `6f57835e99177e0a58673d7fceb45dd04c786e91`. Required CI passed on the approved head and base. The owner waived the final Opus recheck. The automatic push deployment stopped before maintenance because migration 015 was pending. The manual additive rollout succeeded on its first attempt. [PR #46](https://github.com/DarkGuardianMT/myfunlist/pull/46) · [CI](https://github.com/DarkGuardianMT/myfunlist/actions/runs/50269039996) · [Expected automatic stop](https://github.com/DarkGuardianMT/myfunlist/actions/runs/50275849833) · [Successful rollout](https://github.com/DarkGuardianMT/myfunlist/actions/runs/50276165874)
