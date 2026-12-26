@@ -32,6 +32,24 @@ test('Discover return parameters are scoped to the provider and media type', () 
   assert.equal(validateAuthReturn(cases[1][0]), null)
 })
 
+test('All Discover returns use category-qualified card identities and the selected book catalogue', () => {
+  for (const [provider, id] of [
+    ['google-books', 'movie.42'], ['open-library', 'tv.42'], ['open-library', 'game.42'],
+    ['google-books', 'book.test-1'], ['open-library', 'book.OL101W.OL202M'],
+  ]) {
+    const query = { type: 'all', q: 'lantern', provider }
+    const hash = `#result-${id}`
+    assert.deepEqual(validateAuthReturn(`/discover?${new URLSearchParams(query)}${hash}`, { openLibraryEnabled: true }),
+      { path: '/discover', query, hash })
+  }
+  for (const suffix of ['provider=other#result-movie.42', 'provider=google-books#result-42',
+    'provider=google-books#result-movie.test-1', 'provider=google-books&field=title#result-book.test-1',
+    'provider=open-library#result-book.OL101W.OL202M']) {
+    assert.equal(validateAuthReturn(`/discover?type=all&q=lantern&${suffix}`), null)
+  }
+  assert.equal(validateAuthReturn('/discover?type=all#result-movie.42'), null)
+})
+
 test('invalid inputs never resolve to redirects, authentication loops, private details, or unsupported media', () => {
   for (const value of [
     null, ['/library', '/discover'], 'https://example.test/discover', '//example.test/library',

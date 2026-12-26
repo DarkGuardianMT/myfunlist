@@ -3,6 +3,7 @@ import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import OpenLibraryDiscover from '../components/OpenLibraryDiscover.vue'
+import OpenLibraryWorkCard from '../components/OpenLibraryWorkCard.vue'
 import BookCard from '../components/BookCard.vue'
 import GameCard from '../components/GameCard.vue'
 import LibraryAddButton from '../components/LibraryAddButton.vue'
@@ -84,7 +85,8 @@ const discoveryTypes = orderMediaCategories([
   },
 ])
 
-const { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, bookFilters, bookFilterAdvice,
+const { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, allGroups, waitingForOpenLibrary,
+  retryAllGroup, bookFilters, bookFilterAdvice,
   setBookFilter, selectMediaType, handleSearch: submitSearch, resultFilters, resultOptions, visibleResults, hasResultFilters, setResultFilter, clearResultFilters } = useDiscoverSearch({ openLibraryEnabled: () => props.openLibraryEnabled })
 const idleMovies = computed(() => route.path === '/discover' && activeMediaType.value === 'movie'
   && activeSearch.value.status === 'idle' && !activeSearch.value.searchedQuery && !route.query.q)
@@ -121,10 +123,25 @@ const resultPresentation = {
   tv: { component: TvCard, prop: 'show', grid: 'media-grid', label: 'TV show search results' },
   game: { component: GameCard, prop: 'game', grid: 'game-grid', label: 'Game search results' },
 }
-const activeType = computed(
-  () => discoveryTypes.find((type) => type.id === activeMediaType.value) || discoveryTypes[0],
-)
-const activeResultPresentation = computed(() => resultPresentation[activeMediaType.value])
+const allType = {
+  id: 'all', heading: 'Discover all media', searchTitle: 'Search all media',
+  searchLabel: 'Title, author, or ISBN', placeholder: 'For example: The Hobbit',
+  idleMessage: 'Enter a search to find movies, TV shows, books, and games.',
+}
+const isAll = computed(() => activeMediaType.value === 'all')
+const activeType = computed(() => isAll.value ? allType : discoveryTypes.find(type => type.id === activeMediaType.value))
+const isSearching = computed(() => activeSearch.value.status === 'loading'
+  || Object.values(allGroups.value).some(group => group.status === 'loading'))
+const displayGroups = computed(() => {
+  if (isAll.value) return discoveryTypes.filter(type => allGroups.value[type.id]).map(type => ({
+    type, ...allGroups.value[type.id],
+    openLibrary: type.id === 'book' && bookProvider.value === 'open-library',
+  }))
+  if (cinema.value || activeSearch.value.status === 'success') {
+    return [{ type: activeType.value, results: cinema.value?.items ?? visibleResults.value }]
+  }
+  return []
+})
 const addingMediaKeys = ref(new Set())
 const libraryFeedback = ref('')
 const libraryFeedbackType = ref('status')
@@ -191,10 +208,16 @@ function isAdding(media) {
   return Boolean(mediaKey && addingMediaKeys.value.has(mediaKey))
 }
 
-function cardProps(media) {
-  return { [activeResultPresentation.value.prop]: media, poster: true,
+function cardProps(media, type) {
+  return { [resultPresentation[type].prop]: media, poster: true,
     ...(cinema.value ? { rank: media.rank } : {}),
-    ...(activeMediaType.value === 'book' ? { compactMetadata: true, showProviderLink: true } : {}) }
+    ...(type === 'book' ? { compactMetadata: true, showProviderLink: true } : {}) }
+}
+
+function editionLogin(work) {
+  return discoverAuthLocation(router, {
+    mediaType: 'book', source: 'open-library', sourceId: work.selectedEdition?.editionId,
+  }, activeSearch.value.searchedQuery, work.workId)
 }
 </script>
 
@@ -203,13 +226,13 @@ function cardProps(media) {
     <section class="page-intro" aria-labelledby="page-title">
       <p class="discover-eyebrow cinematic-eyebrow">Make room for a new favourite</p>
       <h1 id="page-title">{{ activeType.heading }}</h1>
-      <p>{{ activeType.intro }}</p>
+      <p v-if="activeType.intro">{{ activeType.intro }}</p>
     </section>
 
     <div class="discover-toolbar">
-      <MediaTypeSelector :model-value="activeMediaType" label="Choose a discovery type" @update:model-value="selectMediaType" />
+      <MediaTypeSelector :model-value="activeMediaType" label="Choose a discovery type" include-all @update:model-value="selectMediaType" />
 
-      <div v-if="activeMediaType === 'book'" class="book-provider-choice">
+      <div v-if="activeMediaType === 'book' || isAll" class="book-provider-choice">
         <label for="book-provider">Book catalogue</label>
         <select id="book-provider" :value="bookProvider" @change="setBookProvider($event.target.value)">
           <option value="google-books">Google Books</option>
@@ -218,13 +241,13 @@ function cardProps(media) {
       </div>
     </div>
     <OpenLibraryDiscover v-if="activeMediaType === 'book' && bookProvider === 'open-library'" :enabled="openLibraryEnabled" />
-    <section v-else class="discovery-search" :class="{ 'book-discovery': activeMediaType === 'book' }" :aria-labelledby="`${activeMediaType}-search-title`">
+    <section v-else class="discovery-search" :class="{ 'book-discovery': activeMediaType === 'book', 'all-discovery': isAll }" :aria-labelledby="`${activeMediaType}-search-title`">
       <div class="discovery-search-panel" :class="{ 'book-search-panel': activeMediaType === 'book' }">
         <div class="discovery-search-heading">
           <h2 :id="`${activeMediaType}-search-title`">{{ activeType.searchTitle }}</h2>
 
           <p v-if="activeMediaType === 'book'" class="google-attribution"><a href="https://books.google.com" target="_blank" rel="noopener noreferrer"><img src="https://books.google.com/googlebooks/images/poweredby.png" alt="Powered by Google" /></a></p>
-          <span v-else class="catalogue-badge">{{ activeType.provider }}</span>
+          <span v-else-if="activeType.provider" class="catalogue-badge">{{ activeType.provider }}</span>
         </div>
         <form class="discovery-search__form" role="search" @submit.prevent="handleSearch">
           <label :for="`${activeMediaType}-query`">{{ activeMediaType === 'book' ? bookSearchLabel : activeType.searchLabel }}</label>
@@ -240,7 +263,7 @@ function cardProps(media) {
             />
             <button
               type="submit"
-              :disabled="activeSearch.status === 'loading' || !activeSearch.query.trim()"
+              :disabled="isSearching || !activeSearch.query.trim() || isAll && activeSearch.query.trim() === activeSearch.searchedQuery"
             >
               {{ activeSearch.status === 'loading' ? 'Searching…' : 'Search' }}
             </button>
@@ -265,7 +288,7 @@ function cardProps(media) {
             </div>
           </div>
         </form>
-        <div v-if="activeMediaType !== 'book' && !cinema" class="returned-result-filters">
+        <div v-if="!isAll && activeMediaType !== 'book' && !cinema" class="returned-result-filters">
           <div class="result-filter-heading"><span>Filter returned results</span><button v-if="hasResultFilters" type="button" class="text-button" @click="clearResultFilters">Clear result filters</button></div>
           <div class="book-search-filters">
             <div>
@@ -302,9 +325,12 @@ function cardProps(media) {
         {{ cinema ? 'This film is no longer in the list.' : 'The cinema list is unavailable.' }}
         <RouterLink class="inline-link" :to="getMediaDetailRoute(missingCinemaMovie)">Open film details</RouterLink>
       </p>
-      <div v-if="activeSearch.status === 'idle' && !cinema && !missingCinemaMovie" class="discovery-welcome" aria-hidden="true"><MediaTypeIcon :type="activeMediaType" /><span>A little curiosity.<br /><strong>A whole new world.</strong></span></div>
+      <div v-if="!isAll && activeSearch.status === 'idle' && !cinema && !missingCinemaMovie" class="discovery-welcome" aria-hidden="true"><MediaTypeIcon :type="activeMediaType" /><span>A little curiosity.<br /><strong>A whole new world.</strong></span></div>
 
-      <div v-if="!cinema && !missingCinemaMovie" class="discovery-search__feedback catalogue-summary" :class="{ 'catalogue-state': activeSearch.status !== 'success', 'catalogue-state--error': activeSearch.status === 'error' }" aria-live="polite" aria-atomic="true">
+      <div v-if="isAll" class="catalogue-summary" aria-live="polite">
+        <p>{{ activeSearch.searchedQuery ? `Results for “${activeSearch.searchedQuery}”` : activeType.idleMessage }}</p>
+      </div>
+      <div v-else-if="!cinema && !missingCinemaMovie" class="discovery-search__feedback catalogue-summary" :class="{ 'catalogue-state': activeSearch.status !== 'success', 'catalogue-state--error': activeSearch.status === 'error' }" aria-live="polite" aria-atomic="true">
         <span v-if="activeSearch.status === 'success'" class="result-source">{{ activeType.provider }} search results</span>
         <p v-if="activeSearch.status === 'idle'">{{ activeType.idleMessage }}</p>
         <p v-else-if="activeSearch.status === 'loading'" role="status">
@@ -327,7 +353,7 @@ function cardProps(media) {
         </p>
       </div>
 
-      <div v-if="activeSearch.status === 'loading'" class="catalogue-skeletons" aria-hidden="true">
+      <div v-if="!isAll && activeSearch.status === 'loading'" class="catalogue-skeletons" aria-hidden="true">
         <div v-for="index in 4" :key="index" class="catalogue-skeleton"><span /><div><i /><i /><i /></div></div>
       </div>
 
@@ -353,45 +379,84 @@ function cardProps(media) {
       </p>
 
       <button v-if="activeSearch.status === 'error'" class="catalogue-retry" type="button" @click="handleSearch">Retry search</button>
-      <div v-if="activeSearch.status === 'success' && !visibleResults.length" class="catalogue-state" role="status"><p>No returned results match these filters. Clear them or try a different search.</p><button class="text-button" type="button" @click="clearResultFilters">Show all returned results</button></div>
+      <div v-if="!isAll && activeSearch.status === 'success' && !visibleResults.length" class="catalogue-state" role="status"><p>No returned results match these filters. Clear them or try a different search.</p><button class="text-button" type="button" @click="clearResultFilters">Show all returned results</button></div>
       <component
-        :is="cinema ? 'ol' : 'div'"
-        v-if="cinema || activeSearch.status === 'success'"
-        :class="[activeResultPresentation.grid, { 'cinema-grid': cinema }]"
-        :role="cinema ? 'list' : undefined"
-        :aria-labelledby="cinema ? 'cinema-list-title' : undefined"
-        :aria-label="cinema ? undefined : activeResultPresentation.label"
+        :is="isAll ? 'section' : 'div'"
+        v-for="group in displayGroups"
+        :key="group.type.id"
+        :class="{ 'all-discovery-group': isAll }"
+        :aria-labelledby="isAll ? `all-results-${group.type.id}` : undefined"
       >
+        <template v-if="isAll">
+          <h3 :id="`all-results-${group.type.id}`">{{ group.type.label }}</h3>
+          <div class="all-group-feedback" aria-live="polite" aria-atomic="true">
+            <p v-if="group.status === 'loading'">Searching…</p>
+            <p v-else-if="group.status === 'empty'">No {{ group.type.plural }} found.</p>
+            <p v-else-if="group.status === 'error'" class="discovery-search__error">{{ group.errorMessage }}</p>
+            <p v-else>{{ group.results.length }} {{ group.openLibrary ? (group.results.length === 1 ? 'Work' : 'Works') : (group.results.length === 1 ? group.type.singular : group.type.plural) }} found.</p>
+          </div>
+          <button v-if="group.status === 'error' && group.retryable !== false" class="catalogue-retry" type="button"
+            :disabled="group.openLibrary && waitingForOpenLibrary" @click="retryAllGroup(group.type.id)">
+            {{ group.openLibrary && waitingForOpenLibrary ? 'Wait before retrying Books' : `Retry ${group.type.label}` }}
+          </button>
+        </template>
+        <template v-if="group.openLibrary">
+          <div v-if="group.results.length" class="open-library-results" aria-label="Open Library Work search results">
+            <OpenLibraryWorkCard v-for="work in group.results" :key="work.workId" :work="work" all-results
+              :login-location="editionLogin(work)" :can-renew="!waitingForOpenLibrary" @renew-search="retryAllGroup('book')" />
+          </div>
+          <p class="catalogue-attribution">Book metadata and covers: <a href="https://openlibrary.org" target="_blank" rel="noopener noreferrer">Open Library</a>.</p>
+        </template>
         <component
-          :is="activeResultPresentation.component"
-          v-for="(media, index) in cinema ? cinema.items : visibleResults"
-          :key="getMediaKey(media) || index"
-          :id="discoverResultId(media)"
-          tabindex="-1"
-          v-bind="cardProps(media)"
+          :is="cinema ? 'ol' : 'div'"
+          v-else-if="group.results.length || !isAll"
+          :class="[resultPresentation[group.type.id].grid, { 'cinema-grid': cinema }]"
+          :role="cinema ? 'list' : undefined"
+          :aria-labelledby="cinema ? 'cinema-list-title' : undefined"
+          :aria-label="cinema ? undefined : resultPresentation[group.type.id].label"
         >
-          <RouterLink
-            v-if="!currentUser && !isAuthLoading && discoverResultId(media)"
-            class="library-add-button"
-            :to="discoverAuthLocation(router, media, activeSearch.searchedQuery)"
-            :aria-label="`Log in to add: ${media.title}`"
-          >Log in to add</RouterLink>
-          <LibraryAddButton
-            v-else
-            :media="media"
-            :is-library-loaded="isLibraryLoaded"
-            :is-anonymous="!currentUser && !isAuthLoading"
-            :has-load-error="Boolean(libraryError)"
-            :is-added="hasLibraryItem(media)"
-            :is-adding="isAdding(media)"
-            :has-identity="Boolean(discoverResultId(media))"
-            @add="handleAddToLibrary"
-          />
+          <component
+            :is="resultPresentation[group.type.id].component"
+            v-for="(media, index) in group.results"
+            :key="getMediaKey(media) || index"
+            :id="discoverResultId(media, undefined, isAll)"
+            tabindex="-1"
+            v-bind="cardProps(media, group.type.id)"
+          >
+            <RouterLink
+              v-if="!currentUser && !isAuthLoading && discoverResultId(media)"
+              class="library-add-button"
+              :to="discoverAuthLocation(router, media, activeSearch.searchedQuery)"
+              :aria-label="`Log in to add: ${media.title}`"
+            >Log in to add</RouterLink>
+            <LibraryAddButton
+              v-else
+              :media="media"
+              :is-library-loaded="isLibraryLoaded"
+              :is-anonymous="!currentUser && !isAuthLoading"
+              :has-load-error="Boolean(libraryError)"
+              :is-added="hasLibraryItem(media)"
+              :is-adding="isAdding(media)"
+              :has-identity="Boolean(discoverResultId(media))"
+              @add="handleAddToLibrary"
+            />
+          </component>
         </component>
+        <p v-if="isAll && group.type.id === 'book' && !group.openLibrary" class="google-attribution"><a href="https://books.google.com" target="_blank" rel="noopener noreferrer"><img src="https://books.google.com/googlebooks/images/poweredby.png" alt="Powered by Google" /></a></p>
       </component>
 
-      <TmdbAttribution v-if="activeMediaType === 'movie' || activeMediaType === 'tv'" />
-      <RawgAttribution v-if="activeMediaType === 'game'" />
+      <TmdbAttribution v-if="activeMediaType === 'movie' || activeMediaType === 'tv' || isAll && displayGroups.length" />
+      <RawgAttribution v-if="activeMediaType === 'game' || isAll && displayGroups.length" />
     </section>
   </div>
 </template>
+
+<style scoped>
+.discover-toolbar :deep(.media-type-selector--all) { margin-bottom: 0; }
+.all-discovery .discovery-search__form { grid-column: 1 / -1; }
+.all-discovery-group { padding-block: 1.25rem 1.75rem; border-top: 1px solid var(--color-border); min-width: 0; }
+.all-discovery-group h3 { margin: 0; font-size: 1.25rem; }
+.all-group-feedback p { margin: 0.5rem 0 1rem; color: var(--color-text-muted); }
+.all-group-feedback .discovery-search__error { color: var(--color-danger-ink); }
+.all-discovery-group .google-attribution { margin-top: 1rem; }
+</style>

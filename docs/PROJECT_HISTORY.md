@@ -2,6 +2,10 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Discover All review candidate
+
+The All tab accepts one search and shows separate Movies, TV Shows, Games and Books groups using the selected book catalogue. Groups render and recover independently. The Vue implementation uses the existing provider endpoints, bounded state, cards and Library actions. Open Library keeps its exact-Edition save and cooldown. Individual search and the idle Movies cinema pilot stay available. [Search behavior](DISCOVER_PROVIDER_STATE.md#all-media-search)
+
 ## Library Statistics v1 review candidate
 
 The Library shows the total, media type counts, status counts and average personal rating across the signed-in account's complete collection. Shared status values are counted together with their existing labels. The average uses rated items and displays one decimal place out of 10. Pending removals count until the delete succeeds. The overview derives from the existing Library response and follows its loading, error and account reset states.
