@@ -115,6 +115,87 @@ test('All Discover uses the Books catalogue choice and ignores a late response a
   expect(counts(sandbox)).toEqual([1, 1, 1, 1, 1])
 })
 
+test('All Discover resubmission retries old errors and reuses only fresh results', async ({ page, sandbox }) => {
+  const { records } = fullApp(sandbox)
+  let moviesUnavailable = true
+  sandbox.apiResponses['GET /api/v1/discover/movie'] = request => {
+    const query = new URL(request.url()).searchParams.get('q')
+    if (query === 'lantern' && moviesUnavailable) {
+      return { status: 503, json: { error: { code: 'provider_unavailable' } } }
+    }
+    return { json: { data: [{ ...records.movie[0], title: `Movie for ${query}` }] } }
+  }
+  const started = Date.now()
+  await page.clock.setFixedTime(started)
+  await page.goto('/discover?type=all')
+  const input = page.locator('#all-query')
+  const movies = group(page, 'Movies')
+  async function submit(query) {
+    await input.fill(query)
+    await searchButton(page).click()
+    await expect(page.getByText(`Results for “${query}”`, { exact: true })).toBeVisible()
+  }
+
+  await submit('lantern')
+  await expect(movies).toContainText('TMDB is temporarily unavailable')
+  await submit('orbit')
+  await expect(movies).toContainText('Movie for orbit')
+  expect(counts(sandbox)).toEqual([2, 2, 2, 2, 0])
+
+  moviesUnavailable = false
+  await page.goBack()
+  await expect(movies).toContainText('TMDB is temporarily unavailable')
+  await page.goForward()
+  await expect(movies).toContainText('Movie for orbit')
+  expect(counts(sandbox)).toEqual([2, 2, 2, 2, 0])
+
+  await submit('lantern')
+  await expect(movies).toContainText('Movie for lantern')
+  expect(counts(sandbox)).toEqual([3, 2, 2, 2, 0])
+
+  await page.clock.setFixedTime(started + 6 * 60 * 1000)
+  await page.goBack()
+  await expect(movies).toContainText('Movie for orbit')
+  expect(counts(sandbox)).toEqual([3, 2, 2, 2, 0])
+  await submit('lantern')
+  await expect.poll(() => counts(sandbox)).toEqual([4, 3, 3, 3, 0])
+  await expect(movies).toContainText('Movie for lantern')
+})
+
+test('All Discover reuses Open Library results without extending the provider cache lifetime', async ({ page, sandbox }) => {
+  fullApp(sandbox)
+  sandbox.openLibraryHarness = true
+  sandbox.pilotRespond = url => ({ json: { data: openLibraryResult([{
+    ...openLibraryWork, workTitle: `Work for ${url.searchParams.get('q')}`,
+  }]) } })
+  const started = Date.now()
+  await page.clock.setFixedTime(started)
+  await page.goto('/tests/ui/open-library.html?type=book')
+  await expect.poll(() => sandbox.apiCalls.includes('GET /api/v1/library')).toBe(true)
+  await page.locator('#open-library-query').fill('lantern')
+  await searchButton(page).click()
+  await expect(page.locator('.open-library-results')).toContainText('Work for lantern')
+  expect(sandbox.pilotRequests).toBe(1)
+
+  await page.clock.setFixedTime(started + 4 * 60 * 1000)
+  await selectAll(page)
+  const input = page.locator('#all-query')
+  const books = group(page, 'Books')
+  await input.fill('lantern')
+  await searchButton(page).click()
+  await expect(books).toContainText('Work for lantern')
+  expect(sandbox.pilotRequests).toBe(1)
+
+  await page.clock.setFixedTime(started + 6 * 60 * 1000)
+  await input.fill('orbit')
+  await searchButton(page).click()
+  await expect(books).toContainText('Work for orbit')
+  await input.fill('lantern')
+  await searchButton(page).click()
+  await expect(books).toContainText('Work for lantern')
+  expect(sandbox.pilotSearches.map(search => search.q)).toEqual(['lantern', 'orbit', 'lantern'])
+})
+
 test('All Discover keeps Open Library cooldown and exact Edition saving scoped to Books', async ({ page, sandbox }) => {
   const { state } = fullApp(sandbox)
   sandbox.openLibraryHarness = true

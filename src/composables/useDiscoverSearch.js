@@ -58,14 +58,12 @@ function searchKey(type, query, options) {
   return JSON.stringify([type, query, ...(type === 'book' ? [options.field, options.sort, options.language] : [])])
 }
 
-function search(type, query, options, refresh = false) {
+function search(type, query, options, { refresh = false, restoreSnapshot = !refresh } = {}) {
   const key = searchKey(type, query, options)
   if (pending.has(key)) return pending.get(key)
   // Een terugkeer herstelt ook verlopen, lege en mislukte zoekacties zonder providerverkeer.
-  const previous = getDiscoverSnapshot(type, key)
-  if (!refresh && previous) {
-    return Promise.resolve(previous)
-  }
+  const previous = restoreSnapshot && getDiscoverSnapshot(type, key)
+  if (previous) return Promise.resolve(previous)
   const cached = cache.get(key)
   if (!refresh && cached && cached.expiresAt > Date.now()) {
     cache.delete(key)
@@ -79,14 +77,18 @@ function search(type, query, options, refresh = false) {
     return state
   }
   const request = searches[type](query, type === 'book' ? options : undefined, refresh).then((results) => {
-    if (version !== cacheVersion || pending.get(key) !== request) return { results, status: results.length ? 'success' : 'empty', errorMessage: '' }
-    const now = Date.now()
-    for (const [key, entry] of cache) {
-      if (entry.expiresAt <= now) cache.delete(key)
+    const state = { results, status: results.length ? 'success' : 'empty', errorMessage: '' }
+    if (version !== cacheVersion || pending.get(key) !== request) return state
+    // Open Library bewaakt zelf de houdbaarheid van de API-cache.
+    if (type !== 'open-library') {
+      const now = Date.now()
+      for (const [key, entry] of cache) {
+        if (entry.expiresAt <= now) cache.delete(key)
+      }
+      cache.set(key, { results, expiresAt: now + DISCOVER_CACHE_TTL })
+      while (cache.size > DISCOVER_CACHE_LIMIT) cache.delete(cache.keys().next().value)
     }
-    cache.set(key, { results, expiresAt: now + DISCOVER_CACHE_TTL })
-    while (cache.size > DISCOVER_CACHE_LIMIT) cache.delete(cache.keys().next().value)
-    return remember({ results, status: results.length ? 'success' : 'empty', errorMessage: '' })
+    return remember(state)
   }).catch(error => {
     const catalogueError = type === 'open-library' ? openLibraryError(error) : null
     return remember({ results: [], status: 'error', errorMessage: catalogueError?.message ?? messages[type](error),
@@ -203,7 +205,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     if (cooldown) cooldownTimer = setTimeout(syncOpenLibraryCooldown, cooldown.retryAt - Date.now())
   }
 
-  async function loadAllGroup(type, query, refresh, version) {
+  async function loadAllGroup(type, query, version, searchOptions) {
     const openLibrary = type === 'book' && bookProvider.value === 'open-library'
     allGroups.value[type] = { status: 'loading', results: [] }
     if (openLibrary && !toValue(openLibraryEnabled)) {
@@ -217,7 +219,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     const epoch = getAuthEpoch()
     const source = openLibrary ? 'open-library' : type
     const options = normalizeBookSearchOptions()
-    const state = await search(source, query, options, refresh)
+    const state = await search(source, query, options, searchOptions)
     if (version !== generation) return
     if (openLibrary) syncOpenLibraryCooldown()
     if (openLibrary && epoch !== getAuthEpoch()) {
@@ -248,7 +250,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
       syncOpenLibraryCooldown()
       return
     }
-    return loadAllGroup(type, query, true, generation)
+    return loadAllGroup(type, query, generation, { refresh: true })
   }
 
   async function load(refresh = false) {
@@ -272,14 +274,15 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
       if (!refresh && draft?.submittedQuery !== query) {
         activeSearch.value.query = getDiscoverSnapshot('all', allDraftKey(query))?.inputQuery ?? input
       }
-      await Promise.all(MEDIA_TYPES.map(mediaType => loadAllGroup(mediaType, query, false, version)))
+      const searchOptions = { restoreSnapshot: !refresh }
+      await Promise.all(MEDIA_TYPES.map(mediaType => loadAllGroup(mediaType, query, version, searchOptions)))
       if (version === generation) activeSearch.value.status = 'success'
       return
     }
     if (type === 'book' && bookProvider.value === 'open-library') { activeSearch.value.status = 'idle'; return }
     if (!query) return
     try {
-      const state = await search(type, query, options, refresh)
+      const state = await search(type, query, options, { refresh })
       if (version !== generation) return
       const { inputQuery, ...display } = state
       Object.assign(activeSearch.value, display)
