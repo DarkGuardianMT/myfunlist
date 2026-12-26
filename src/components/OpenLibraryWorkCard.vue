@@ -4,14 +4,15 @@ import OpenLibraryEditionSave from './OpenLibraryEditionSave.vue'
 import { isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
 import { discoverResultId } from '../router/authReturn.js'
 
-const props = defineProps({ work: { type: Object, required: true }, canRenew: { type: Boolean, default: false }, loginLocation: Object })
+const props = defineProps({ work: { type: Object, required: true }, canRenew: { type: Boolean, default: false },
+  loginLocation: Object, allResults: Boolean })
 const emit = defineEmits(['renew-search'])
 const failedCover = ref(false)
 const chosen = ref(false)
 const edition = computed(() => props.work.selectedEdition)
 const resultId = computed(() => discoverResultId({
   mediaType: 'book', source: 'open-library', sourceId: edition.value?.editionId,
-}, props.work.workId))
+}, props.work.workId, props.allResults))
 const unavailableReason = computed(() => {
   if (!edition.value) return 'No supported edition was supplied. This Work cannot be saved as an edition.'
   if (typeof props.work.workId !== 'string' || props.work.workId.trim() !== props.work.workId || !/^OL[1-9][0-9]{0,28}W$/.test(props.work.workId)

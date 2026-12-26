@@ -148,7 +148,7 @@ test('Discover enables compact metadata for rendered Hobbit fixture results, inc
   assert.equal(router.currentRoute.value.query.q, 'The Hobbit')
 })
 
-test('all four keyboard-focusable type selectors expose one active state and restore each cached query', async () => {
+test('Discover type selectors expose one active state and restore each cached query', async () => {
   const calls = []
   globalThis.fetch = async (path) => {
     calls.push(path)
@@ -164,26 +164,33 @@ test('all four keyboard-focusable type selectors expose one active state and res
   const { view, router } = await render(Discover, {})
   const types = ['movie', 'tv', 'game', 'book']
   const queries = ['Dune', 'Severance', 'Portal', 'The Hobbit']
-  function assertActive(index) {
+  function assertActive(type) {
     const buttons = view.findAll('.discover-type-switcher__button')
-    assert.deepEqual(buttons.map((button) => button.text()), ['Movies', 'TV Shows', 'Games', 'Books'])
-    assert.deepEqual(buttons.map((button) => button.attributes('aria-pressed')), types.map((_, i) => String(i === index)))
-    buttons[index].element.focus()
-    assert.equal(document.activeElement, buttons[index].element)
+    assert.deepEqual(buttons.map((button) => button.text()), ['All', 'Movies', 'TV Shows', 'Games', 'Books'])
+    assert.deepEqual(buttons.map((button) => button.attributes('aria-pressed')), ['all', ...types].map(id => String(id === type)))
+    const active = view.get(`.discover-type-switcher__button[value="${type}"]`)
+    active.element.focus()
+    assert.equal(document.activeElement, active.element)
   }
+  const movies = view.get('.discover-type-switcher__button[value="movie"]')
+  await movies.trigger('keydown', { key: 'Home' })
+  await flushPromises()
+  assertActive('all')
+  assert.equal(view.get('#all-query').element.value, '')
+  assert.equal(calls.length, 0)
   for (let index = 0; index < types.length; index++) {
-    await view.findAll('.discover-type-switcher__button')[index].trigger('click')
+    await view.get(`.discover-type-switcher__button[value="${types[index]}"]`).trigger('click')
     await flushPromises()
-    assertActive(index)
+    assertActive(types[index])
     await view.get(`#${types[index]}-query`).setValue(queries[index])
     await view.get('form').trigger('submit')
     await flushPromises()
   }
   assert.equal(calls.length, 4)
   for (let index = 0; index < types.length; index++) {
-    await view.findAll('.discover-type-switcher__button')[index].trigger('click')
+    await view.get(`.discover-type-switcher__button[value="${types[index]}"]`).trigger('click')
     await flushPromises()
-    assertActive(index)
+    assertActive(types[index])
     assert.equal(view.get(`#${types[index]}-query`).element.value, queries[index])
     assert.equal(router.currentRoute.value.query.q, queries[index])
     assert.equal(router.currentRoute.value.query.type || 'book', types[index])

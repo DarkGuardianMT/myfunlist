@@ -2,8 +2,7 @@ import { computed, onScopeDispose } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { resolveBookProvider } from '../domain/bookProviders.js'
 import { normalizeBookSearchOptions } from '../domain/bookSearch.js'
-import { resolveDiscoverType } from '../domain/discoverRoute.js'
-import { MEDIA_TYPES } from '../domain/libraryMedia.js'
+import { DISCOVER_TYPES, resolveDiscoverType } from '../domain/discoverRoute.js'
 import { isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
 import { normalizeResultFilters, RESULT_FILTER_PARAMS } from '../domain/resultFilters.js'
 import { normalizeOpenLibraryOptions } from '../services/openLibrary.js'
@@ -11,12 +10,11 @@ import { normalizeOpenLibraryOptions } from '../services/openLibrary.js'
 const controls = /[\u0000-\u001f\u007f]/
 const discoverSources = { book: 'google-books', movie: 'tmdb', tv: 'tmdb', game: 'rawg' }
 
-export function discoverResultId(media, workId) {
+export function discoverResultId(media, workId, all = false) {
   if (!isSupportedMediaIdentity(media)) return undefined
   if (media.source === 'open-library' && !/^OL[1-9][0-9]{0,28}W$/.test(workId ?? '')) return undefined
-  return media.source === 'open-library'
-    ? `result-${workId}.${media.sourceId}`
-    : `result-${media.sourceId}`
+  const id = media.source === 'open-library' ? `${workId}.${media.sourceId}` : media.sourceId
+  return `result-${all ? `${media.mediaType}.` : ''}${id}`
 }
 
 export function cinemaReturnMovie(route) {
@@ -39,21 +37,27 @@ function discoverOptions(mediaType, query, bookProvider) {
 
 function discoverReturn(query, hash, openLibraryEnabled) {
   const { type, q, provider } = query
-  if (type !== undefined && !MEDIA_TYPES.includes(type) || q !== undefined && (!q.trim() || q.length > 200)) return null
+  if (type !== undefined && !DISCOVER_TYPES.includes(type) || q !== undefined && (!q.trim() || q.length > 200)) return null
   const mediaType = resolveDiscoverType(query)
   const bookProvider = resolveBookProvider(provider, openLibraryEnabled)
   if (mediaType === 'book' && (provider !== undefined && provider !== bookProvider
     || bookProvider === 'open-library' && !openLibraryEnabled)) return null
-  const validOptions = discoverOptions(mediaType, query, bookProvider)
+  const all = mediaType === 'all'
+  const validOptions = all ? { provider: bookProvider } : discoverOptions(mediaType, query, bookProvider)
   if (!Object.entries(query).every(([key, value]) => key === 'type' || key === 'q'
     || Object.hasOwn(validOptions, key) && validOptions[key] === value)) return null
 
   if (hash) {
-    const openLibrary = validOptions.provider === 'open-library'
-    const match = openLibrary ? /^#result-(OL\d+W)\.(OL\d+M)$/.exec(hash) : /^#result-([A-Za-z0-9_-]+)$/.exec(hash)
+    const [, resultType, suffix] = all ? /^#result-(movie|tv|book|game)\.(.+)$/.exec(hash) || [] : []
+    if (all && (!q || !resultType)) return null
+    const cardType = all ? resultType : mediaType
+    const openLibrary = cardType === 'book' && validOptions.provider === 'open-library'
+    if (openLibrary && !openLibraryEnabled) return null
+    const cardHash = all ? `#result-${suffix}` : hash
+    const match = openLibrary ? /^#result-(OL\d+W)\.(OL\d+M)$/.exec(cardHash) : /^#result-([A-Za-z0-9_-]+)$/.exec(cardHash)
     if (!match) return null
-    const source = validOptions.provider || discoverSources[mediaType]
-    const id = discoverResultId({ source, mediaType, sourceId: openLibrary ? match[2] : match[1] }, match[1])
+    const source = cardType === 'book' ? bookProvider : discoverSources[cardType]
+    const id = discoverResultId({ source, mediaType: cardType, sourceId: openLibrary ? match[2] : match[1] }, match[1], all)
     if (!id || hash !== `#${id}`) return null
   }
   return { path: '/discover', query, hash }
@@ -87,12 +91,17 @@ export function authLocation(path, returnTo) {
 }
 
 export function discoverAuthLocation(router, media, displayedQuery, workId) {
-  const resultId = discoverResultId(media, workId)
+  const { query: current, meta } = router.currentRoute.value
+  const all = current.type === 'all'
+  const resultId = discoverResultId(media, workId, all)
   if (!resultId) return undefined
-  const current = router.currentRoute.value.query
-  const query = { type: media.mediaType, q: displayedQuery || undefined }
-  for (const [key, value] of Object.entries(discoverOptions(media.mediaType, current, media.source))) {
-    if (key === 'provider' || current[key] !== undefined) query[key] = value
+  const query = { type: all ? 'all' : media.mediaType, q: displayedQuery || undefined }
+  if (all) {
+    query.provider = resolveBookProvider(current.provider, meta.openLibraryEnabled)
+  } else {
+    for (const [key, value] of Object.entries(discoverOptions(media.mediaType, current, media.source))) {
+      if (key === 'provider' || current[key] !== undefined) query[key] = value
+    }
   }
   const returnTo = router.resolve({ path: '/discover', query, hash: `#${resultId}` }).fullPath
   return authLocation('/login', returnTo)

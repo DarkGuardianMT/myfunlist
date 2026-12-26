@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { clearOpenLibraryCache, forgetOpenLibraryEdition, forgetOpenLibrarySearch, getOpenLibraryCooldown, normalizeOpenLibraryOptions, searchOpenLibrary, openLibraryError, validIsbn } from '../src/services/openLibrary.js'
 import { resolveBookProvider } from '../src/domain/bookProviders.js'
 import { getMediaDetailRoute } from '../src/domain/mediaIdentity.js'
+import { advanceAuthEpoch } from '../src/services/apiClient.js'
 
 const originalFetch = globalThis.fetch
 const work = { provider: 'open-library', workId: 'OL1W', workTitle: 'A modern book', authors: [],
@@ -56,6 +57,26 @@ test('forgetting a pending Open Library query cannot suppress its provider-prote
   finish({ ok: false, status: 503, headers: new Headers({ 'Retry-After': '60' }), json: async () => ({ error: { code: 'provider_unavailable' } }) })
   await assert.rejects(pending)
   assert.ok(getOpenLibraryCooldown())
+})
+
+test('default Open Library searches share cached and pending results only within the current session', async () => {
+  let release
+  let calls = 0
+  globalThis.fetch = () => {
+    calls++
+    if (calls === 1) return new Promise(resolve => { release = resolve })
+    return Promise.resolve(ok(result([])))
+  }
+  const first = searchOpenLibrary('shared')
+  const duplicate = searchOpenLibrary('shared')
+  assert.equal(calls, 1)
+  advanceAuthEpoch()
+  assert.deepEqual((await searchOpenLibrary('shared')).items, [])
+  release(ok(result()))
+  assert.deepEqual((await first).items, [work])
+  assert.deepEqual((await duplicate).items, [work])
+  assert.deepEqual((await searchOpenLibrary('shared')).items, [])
+  assert.equal(calls, 2)
 })
 
 test('discarding rejected Edition snapshots does not bypass an existing provider cooldown', async () => {

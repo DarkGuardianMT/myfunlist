@@ -1,14 +1,17 @@
 import { computed, onScopeDispose, ref, toValue, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useAuth } from './useAuth.js'
 import { openLibraryDiscoverEnabled, resolveBookProvider } from '../domain/bookProviders.js'
 import { clearDiscoverSnapshots, forgetDiscoverSnapshot, getDiscoverSnapshot, rememberDiscoverSnapshot } from '../services/discoverSnapshots.js'
 import { MEDIA_TYPES } from '../domain/libraryMedia.js'
-import { resolveDiscoverType } from '../domain/discoverRoute.js'
+import { DISCOVER_TYPES, resolveDiscoverType } from '../domain/discoverRoute.js'
 import { isDiscoverSubmission } from '../router/discoverSubmission.js'
 import { normalizeBookSearchOptions } from '../domain/bookSearch.js'
 import { filterDiscoveryResults, normalizeResultFilters, resultFilterOptions, RESULT_FILTER_PARAMS } from '../domain/resultFilters.js'
 import { discoverReturnLocation, useBrowsingReady } from '../router/browsingContext.js'
 import { getGoogleBooksErrorMessage, searchBooks } from '../services/googleBooks.js'
+import { getAuthEpoch } from '../services/apiClient.js'
+import { getOpenLibraryCooldown, openLibraryError, searchOpenLibrary } from '../services/openLibrary.js'
 import {
   getRawgErrorMessage, getTmdbErrorMessage, searchGames, searchMovies, searchTvShows,
 } from '../services/mediaDiscovery.js'
@@ -19,7 +22,9 @@ const cache = new Map()
 const pending = new Map()
 const queriesByType = new Map()
 let cacheVersion = 0
-const searches = { book: searchBooks, movie: searchMovies, tv: searchTvShows, game: searchGames }
+let selectedBookProvider
+const searches = { book: searchBooks, movie: searchMovies, tv: searchTvShows, game: searchGames,
+  'open-library': async (query, _, refresh) => (await searchOpenLibrary(query, {}, { refresh })).items }
 const messages = { book: getGoogleBooksErrorMessage, movie: getTmdbErrorMessage, tv: getTmdbErrorMessage, game: getRawgErrorMessage }
 
 export function clearDiscoverCache() {
@@ -28,6 +33,7 @@ export function clearDiscoverCache() {
   pending.clear()
   clearDiscoverSnapshots()
   queriesByType.clear()
+  selectedBookProvider = undefined
 }
 
 function routeQuery(value) {
@@ -37,6 +43,7 @@ function routeQuery(value) {
 function location(type, query, options = {}) {
   const { field, sort, language } = normalizeBookSearchOptions(options)
   return { path: '/discover', query: { type, ...(query ? { q: query } : {}),
+    ...(type === 'all' && options.provider ? { provider: options.provider } : {}),
     ...(type === 'book' ? {
       ...(field !== 'all' ? { field } : {}),
       ...(sort !== 'relevance' ? { sort } : {}),
@@ -46,17 +53,17 @@ function location(type, query, options = {}) {
 }
 
 function searchKey(type, query, options) {
+  if (type === 'all') return JSON.stringify([type, query, options.provider])
+  if (type === 'open-library') return JSON.stringify([type, query, getAuthEpoch()])
   return JSON.stringify([type, query, ...(type === 'book' ? [options.field, options.sort, options.language] : [])])
 }
 
-function search(type, query, options, refresh = false) {
+function search(type, query, options, { refresh = false, restoreSnapshot = !refresh } = {}) {
   const key = searchKey(type, query, options)
   if (pending.has(key)) return pending.get(key)
   // Een terugkeer herstelt ook verlopen, lege en mislukte zoekacties zonder providerverkeer.
-  const previous = getDiscoverSnapshot(type, key)
-  if (!refresh && previous) {
-    return Promise.resolve(previous)
-  }
+  const previous = restoreSnapshot && getDiscoverSnapshot(type, key)
+  if (previous) return Promise.resolve(previous)
   const cached = cache.get(key)
   if (!refresh && cached && cached.expiresAt > Date.now()) {
     cache.delete(key)
@@ -69,16 +76,24 @@ function search(type, query, options, refresh = false) {
     if (version === cacheVersion && pending.get(key) === request) rememberDiscoverSnapshot(type, key, state)
     return state
   }
-  const request = searches[type](query, type === 'book' ? options : undefined).then((results) => {
-    if (version !== cacheVersion || pending.get(key) !== request) return { results, status: results.length ? 'success' : 'empty', errorMessage: '' }
-    const now = Date.now()
-    for (const [key, entry] of cache) {
-      if (entry.expiresAt <= now) cache.delete(key)
+  const request = searches[type](query, type === 'book' ? options : undefined, refresh).then((results) => {
+    const state = { results, status: results.length ? 'success' : 'empty', errorMessage: '' }
+    if (version !== cacheVersion || pending.get(key) !== request) return state
+    // Open Library bewaakt zelf de houdbaarheid van de API-cache.
+    if (type !== 'open-library') {
+      const now = Date.now()
+      for (const [key, entry] of cache) {
+        if (entry.expiresAt <= now) cache.delete(key)
+      }
+      cache.set(key, { results, expiresAt: now + DISCOVER_CACHE_TTL })
+      while (cache.size > DISCOVER_CACHE_LIMIT) cache.delete(cache.keys().next().value)
     }
-    cache.set(key, { results, expiresAt: now + DISCOVER_CACHE_TTL })
-    while (cache.size > DISCOVER_CACHE_LIMIT) cache.delete(cache.keys().next().value)
-    return remember({ results, status: results.length ? 'success' : 'empty', errorMessage: '' })
-  }).catch(error => remember({ results: [], status: 'error', errorMessage: messages[type](error) }))
+    return remember(state)
+  }).catch(error => {
+    const catalogueError = type === 'open-library' ? openLibraryError(error) : null
+    return remember({ results: [], status: 'error', errorMessage: catalogueError?.message ?? messages[type](error),
+      ...(catalogueError?.state === 'invalid' ? { retryable: false } : {}) })
+  })
     .finally(() => { if (pending.get(key) === request) pending.delete(key) })
   pending.set(key, request)
   return request
@@ -87,6 +102,7 @@ function search(type, query, options, refresh = false) {
 export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnabled } = {}) {
   const route = useRoute()
   const router = useRouter()
+  const { currentUser, isAuthLoading, bootstrapAuth } = useAuth()
   const activeMediaType = computed(() => resolveDiscoverType(route.query))
   const bookProvider = computed(() => resolveBookProvider(route.query.provider, toValue(openLibraryEnabled)))
   const bookFilters = computed(() => normalizeBookSearchOptions({
@@ -100,6 +116,9 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     return suggestions.length ? `Try ${suggestions.join(' or ')} to broaden your search.` : ''
   })
   const activeSearch = ref({ query: '', searchedQuery: '', results: [], status: 'idle', errorMessage: '', languageSummary: null })
+  const allGroups = ref({})
+  const waitingForOpenLibrary = ref(false)
+  let cooldownTimer
   const resultFilters = computed(() => normalizeResultFilters(activeMediaType.value, route.query))
   const visibleResults = computed(() => filterDiscoveryResults(activeMediaType.value, activeSearch.value.results, resultFilters.value))
   const resultOptions = computed(() => resultFilterOptions(activeMediaType.value, activeSearch.value.results))
@@ -111,6 +130,11 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
       activeSearch.value.query = value
       drafts.set(activeMediaType.value, { submittedQuery: activeSearch.value.searchedQuery, query: value })
       if (!value.trim()) { clearActiveSearch(); return }
+      if (activeMediaType.value === 'all') {
+        const query = routeQuery(route.query.q)
+        if (query) rememberDiscoverSnapshot('all', allDraftKey(query), { inputQuery: value })
+        return
+      }
       const saved = getDiscoverSnapshot(activeMediaType.value, searchKey(activeMediaType.value, routeQuery(route.query.q), bookFilters.value))
       if (saved) saved.inputQuery = value
     },
@@ -119,10 +143,15 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
   let refreshLocation = null
   let clearedLocation = null
 
+  function allDraftKey(query) {
+    return searchKey('all', query, { provider: bookProvider.value })
+  }
+
   function rememberContext(query = routeQuery(route.query.q)) {
     const type = activeMediaType.value
     const options = bookFilters.value
-    const context = location(type, query, options)
+    const context = location(type, query, type === 'all' ? { provider: bookProvider.value } : options)
+    if (type === 'all' || type === 'book') selectedBookProvider = bookProvider.value
     if (type === 'book' && (bookProvider.value === 'open-library' || route.query.provider)) {
       context.query.provider = bookProvider.value
       if (bookProvider.value === 'open-library') {
@@ -145,10 +174,18 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     generation++
     refreshLocation = null
     const type = activeMediaType.value
-    const key = searchKey(type, routeQuery(route.query.q), bookFilters.value)
-    forgetDiscoverSnapshot(type, key)
-    cache.delete(key)
-    pending.delete(key)
+    const queryValue = routeQuery(route.query.q)
+    if (type === 'all') {
+      forgetDiscoverSnapshot('all', allDraftKey(queryValue))
+      allGroups.value = {}
+      activeSearch.value.searchedQuery = ''
+      activeSearch.value.status = 'idle'
+    } else {
+      const key = searchKey(type, queryValue, bookFilters.value)
+      forgetDiscoverSnapshot(type, key)
+      cache.delete(key)
+      pending.delete(key)
+    }
     drafts.delete(type)
     if (activeSearch.value.status === 'loading') activeSearch.value.status = activeSearch.value.results.length ? 'success' : 'idle'
     rememberContext('')
@@ -159,6 +196,61 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     // Alleen deze vervanging behoudt het huidige raster; een echte terugkeer wordt weer idle.
     clearedLocation = router.resolve(target).fullPath
     return router.replace(target)
+  }
+
+  function syncOpenLibraryCooldown() {
+    clearTimeout(cooldownTimer)
+    const cooldown = getOpenLibraryCooldown()
+    waitingForOpenLibrary.value = Boolean(cooldown)
+    if (cooldown) cooldownTimer = setTimeout(syncOpenLibraryCooldown, cooldown.retryAt - Date.now())
+  }
+
+  async function loadAllGroup(type, query, version, searchOptions) {
+    const openLibrary = type === 'book' && bookProvider.value === 'open-library'
+    allGroups.value[type] = { status: 'loading', results: [] }
+    if (openLibrary && !toValue(openLibraryEnabled)) {
+      allGroups.value.book = { status: 'error', results: [], retryable: false,
+        errorMessage: 'Open Library discovery is currently unavailable. Choose Google Books above to search books.' }
+      return
+    }
+    if (openLibrary && isAuthLoading.value) await bootstrapAuth()
+    if (version !== generation) return
+    const accountId = currentUser.value?.id ?? null
+    const epoch = getAuthEpoch()
+    const source = openLibrary ? 'open-library' : type
+    const options = normalizeBookSearchOptions()
+    const state = await search(source, query, options, searchOptions)
+    if (version !== generation) return
+    if (openLibrary) syncOpenLibraryCooldown()
+    if (openLibrary && epoch !== getAuthEpoch()) {
+      allGroups.value.book = sessionChanged()
+      return
+    }
+    allGroups.value[type] = { ...state, ...(openLibrary ? { accountId } : {}) }
+    // Een API-cachetreffer blijft ook na de TTL beschikbaar bij terugkeer.
+    const key = searchKey(source, query, options)
+    if (!getDiscoverSnapshot(source, key)) rememberDiscoverSnapshot(source, key, state)
+  }
+
+  function sessionChanged() {
+    return { status: 'error', results: [], errorMessage: 'Search books again for your current session.' }
+  }
+
+  watch(() => currentUser.value?.id ?? null, (accountId) => {
+    const group = allGroups.value.book
+    if (group && Object.hasOwn(group, 'accountId') && group.accountId !== accountId) allGroups.value.book = sessionChanged()
+  })
+
+  function retryAllGroup(type) {
+    const group = allGroups.value[type]
+    const query = routeQuery(route.query.q)
+    if (route.path !== '/discover' || activeMediaType.value !== 'all' || !query
+      || !group || group.status === 'loading' || group.retryable === false) return
+    if (type === 'book' && bookProvider.value === 'open-library' && getOpenLibraryCooldown()) {
+      syncOpenLibraryCooldown()
+      return
+    }
+    return loadAllGroup(type, query, generation, { refresh: true })
   }
 
   async function load(refresh = false) {
@@ -176,10 +268,21 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     const draft = drafts.get(type)
     const input = draft?.submittedQuery === query ? draft.query : query
     activeSearch.value = { query: input, searchedQuery: query, results: [], status: query ? 'loading' : 'idle', errorMessage: '', languageSummary: null }
+    allGroups.value = {}
+    if (type === 'all') {
+      if (!query) return
+      if (!refresh && draft?.submittedQuery !== query) {
+        activeSearch.value.query = getDiscoverSnapshot('all', allDraftKey(query))?.inputQuery ?? input
+      }
+      const searchOptions = { restoreSnapshot: !refresh }
+      await Promise.all(MEDIA_TYPES.map(mediaType => loadAllGroup(mediaType, query, version, searchOptions)))
+      if (version === generation) activeSearch.value.status = 'success'
+      return
+    }
     if (type === 'book' && bookProvider.value === 'open-library') { activeSearch.value.status = 'idle'; return }
     if (!query) return
     try {
-      const state = await search(type, query, options, refresh)
+      const state = await search(type, query, options, { refresh })
       if (version !== generation) return
       const { inputQuery, ...display } = state
       Object.assign(activeSearch.value, display)
@@ -196,7 +299,8 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
   // Lokale resultaatfilters mogen ook na het verlopen van de cache geen zoekactie starten.
   watch([() => route.path, () => route.query.type, () => route.query.q,
     () => toValue(openLibraryEnabled),
-    ...['provider', 'field', 'sort', 'lang', 'mode'].map(name => () => activeMediaType.value === 'book' ? route.query[name] : undefined),
+    () => ['book', 'all'].includes(activeMediaType.value) ? route.query.provider : undefined,
+    ...['field', 'sort', 'lang', 'mode'].map(name => () => activeMediaType.value === 'book' ? route.query[name] : undefined),
   ], () => {
     if (clearedLocation === route.fullPath) {
       clearedLocation = null
@@ -211,11 +315,17 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
   watch(() => [route.query.resultYear, route.query.resultLanguage, route.query.resultPlatform], () => {
     if (route.path === '/discover') rememberContext()
   })
-  onScopeDispose(() => { generation++ })
-  useBrowsingReady('/discover', computed(() => activeSearch.value.status !== 'loading'))
+  onScopeDispose(() => { generation++; clearTimeout(cooldownTimer) })
+  useBrowsingReady('/discover', computed(() => activeSearch.value.status !== 'loading'
+    && !Object.values(allGroups.value).some(group => group.status === 'loading')))
 
   function selectMediaType(type) {
-    if (type === activeMediaType.value || !MEDIA_TYPES.includes(type)) return
+    if (type === activeMediaType.value || !DISCOVER_TYPES.includes(type)) return
+    if (type === 'all') {
+      const previous = queriesByType.get(type)
+      const provider = selectedBookProvider ?? resolveBookProvider(undefined, toValue(openLibraryEnabled))
+      return router.push(previous?.query.provider === provider ? previous : location(type, '', { provider }))
+    }
     return router.push(queriesByType.get(type) || location(type, ''))
   }
 
@@ -229,16 +339,28 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
   function handleSearch() {
     const query = routeQuery(activeSearch.value.query)
     if (!query || activeSearch.value.status === 'loading') return
-    drafts.delete(activeMediaType.value)
+    const type = activeMediaType.value
+    if (type === 'all' && Object.values(allGroups.value).some(group => group.status === 'loading')) return
+    if (query === routeQuery(route.query.q) && type === 'all') return
+    drafts.delete(type)
     if (route.path === '/discover' && query === routeQuery(route.query.q)) return load(true)
-    const target = location(activeMediaType.value, query, bookFilters.value)
-    if (activeMediaType.value === 'book' && route.query.provider) target.query.provider = bookProvider.value
-    refreshLocation = router.resolve(target).fullPath
-    return router.push(target)
+    const target = location(type, query, type === 'all' ? { provider: bookProvider.value } : bookFilters.value)
+    if (type === 'book' && route.query.provider) target.query.provider = bookProvider.value
+    const fullPath = router.resolve(target).fullPath
+    if (refreshLocation === fullPath) return
+    if (type === 'all') forgetDiscoverSnapshot('all', allDraftKey(query))
+    refreshLocation = fullPath
+    return router.push(target).finally(() => {
+      if (refreshLocation === fullPath) refreshLocation = null
+    })
   }
 
   function setBookProvider(provider) {
-    if (!['open-library', 'google-books'].includes(provider)) return
+    if (!['open-library', 'google-books'].includes(provider) || provider === bookProvider.value) return
+    if (activeMediaType.value === 'all') {
+      drafts.set('all', { submittedQuery: '', query: activeSearch.value.query })
+      return router.push(location('all', '', { provider }))
+    }
     return router.push({ path: '/discover', query: { type: 'book', provider, ...(routeQuery(route.query.q) ? { q: routeQuery(route.query.q) } : {}) } })
   }
 
@@ -260,6 +382,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     return router.push({ path: '/discover', query })
   }
 
-  return { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, bookFilters, bookFilterAdvice, setBookFilter, selectMediaType, handleSearch,
+  return { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, allGroups, waitingForOpenLibrary, retryAllGroup,
+    bookFilters, bookFilterAdvice, setBookFilter, selectMediaType, handleSearch,
     resultFilters, resultOptions, visibleResults, hasResultFilters, setResultFilter, clearResultFilters }
 }

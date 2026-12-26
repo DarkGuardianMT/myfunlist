@@ -1,4 +1,4 @@
-import { ApiError, request } from './apiClient.js'
+import { ApiError, getAuthEpoch, request } from './apiClient.js'
 import { clearDiscoverSnapshots } from './discoverSnapshots.js'
 
 const cache = new Map()
@@ -27,7 +27,7 @@ export function getOpenLibrarySearchKey(query, options = {}) {
 }
 
 export function forgetOpenLibrarySearch(query, options = {}) {
-  const key = getOpenLibrarySearchKey(query, options)
+  const key = JSON.stringify([getAuthEpoch(), getOpenLibrarySearchKey(query, options)])
   // Alleen deze lokale zoekactie vervalt; afkoeling en gedeelde serverstatus blijven intact.
   cache.delete(key)
   pending.delete(key)
@@ -95,7 +95,10 @@ export async function searchOpenLibrary(query, options = {}, { refresh = false, 
   if (!q || [...q].length > 200 || /[\x00-\x1f\x7f]/.test(q) || normalized.field === 'isbn' && !validIsbn(q)) {
     throw new ApiError('Enter a valid search or ISBN checksum.', 422, 'validation_error')
   }
-  const key = getOpenLibrarySearchKey(q, normalized)
+  const params = getOpenLibrarySearchKey(q, normalized)
+  // De testerpilot kan per sessie andere toegang hebben; deel alleen binnen dezelfde sessie.
+  const epoch = getAuthEpoch()
+  const key = JSON.stringify([epoch, params])
   if (reuse && pending.has(key)) return pending.get(key)
   const cached = reuse && cache.get(key)
   if (!refresh && cached && cached.expiresAt > Date.now()) {
@@ -105,7 +108,7 @@ export async function searchOpenLibrary(query, options = {}, { refresh = false, 
   }
   if (reuse) cache.delete(key)
   const version = generation
-  const promise = request(`/api/v1/pilot/open-library/search?${key}`, { timeoutMs: 11000, handleUnauthorized: false, isCurrent })
+  const promise = request(`/api/v1/pilot/open-library/search?${params}`, { timeoutMs: 11000, handleUnauthorized: false, isCurrent })
     .then(validateOpenLibraryResponse).then((data) => {
       const code = { en: 'eng', nl: 'dut', tr: 'tur' }[normalized.language]
       if (data.items.some(item => normalized.languageMode === 'strict' &&
@@ -113,7 +116,7 @@ export async function searchOpenLibrary(query, options = {}, { refresh = false, 
         normalized.field === 'isbn' && !item.selectedEdition?.isbns.includes(q))) {
         throw new ApiError('Invalid edition selection.', 502, 'invalid_response')
       }
-      if (reuse && version === generation && pending.get(key) === promise) {
+      if (reuse && version === generation && epoch === getAuthEpoch() && pending.get(key) === promise) {
         for (const [key, entry] of cache) if (entry.expiresAt <= Date.now()) cache.delete(key)
         cache.set(key, { data, expiresAt: Date.now() + 300000 })
         while (cache.size > 20) cache.delete(cache.keys().next().value)

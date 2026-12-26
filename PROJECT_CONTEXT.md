@@ -14,6 +14,7 @@ Hostinger staging released `6f57835e99177e0a58673d7fceb45dd04c786e91` on 18 Dece
 | Staging verified | Custom Tier List Covers ([PR #36](https://github.com/DarkGuardianMT/myfunlist/pull/36)) and Account Recovery schema ([PR #38](https://github.com/DarkGuardianMT/myfunlist/pull/38)) |
 | Pilot candidate | Discover Top Lists starts with TMDB's Netherlands Now Playing list. [Activation gate](docs/DEPLOYMENT.md#netherlands-cinema-pilot) |
 | Review candidate | Library Statistics v1 adds a personal overview to the Library page. [Scope and calculation](docs/PROJECT_HISTORY.md#library-statistics-v1-review-candidate) |
+| Review candidate | Discover All searches Movies, TV Shows, Books and Games from one submission. [Search and return behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search) |
 | Then | Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
 
 Future PR numbers are provisional. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
@@ -36,6 +37,8 @@ Account Recovery adds opt-in verification for existing accounts and recovery for
 Desktop navigation is Discover, Library, Lists and Community, with Home on the logo. Mobile adds Home to the same destinations in its bottom bar. Lists opens My Lists at `/lists`, with Custom Lists preselected and a Tier Lists tab at `/tier-lists` when enabled. Each type retains its own creation flow, details, editor and sharing links. [Navigation and Lists hub](docs/DEVELOPMENT.md#navigation-and-lists-hub)
 
 TMDb and RAWG use PHP. Google Books discovery runs in the browser, with separate server-side save/detail resolution. Movies is the Discover default. Books defaults to Open Library when its frontend flag is enabled, otherwise Google Books. Explicit provider choices take precedence. Open Library uses trusted exact-Edition identities and fail-closed shared MySQL admission. Browser caches for public results are bounded and held in memory. Private return and cache state stay account-scoped. [Discover state](docs/DISCOVER_PROVIDER_STATE.md) · [Edition integration](docs/OPEN_LIBRARY_LIBRARY_INTEGRATION.md) · [MySQL budget](docs/OPEN_LIBRARY_MYSQL_BUDGET.md)
+
+Discover All groups results by media type and displays each group as it finishes. It uses the selected book catalogue and existing provider requests. Separate retries recover failed groups. [All search behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search)
 
 Home and idle Movies Discover share a single bounded Netherlands Now Playing snapshot when the pilot is enabled. Its private filesystem cache refreshes on demand after 24 hours through existing TMDB admission. Library status stays account-scoped. [Cache and activation](docs/DEPLOYMENT.md#netherlands-cinema-pilot)
 
