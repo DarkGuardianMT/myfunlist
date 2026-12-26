@@ -13,7 +13,7 @@ Hostinger staging released `6f57835e99177e0a58673d7fceb45dd04c786e91` on 18 Dece
 | Completed | Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)), Navigation & Lists Hub ([PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34)), UI/UX Refinement & Auth Continuity ([PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35)) |
 | Staging verified | Custom Tier List Covers ([PR #36](https://github.com/DarkGuardianMT/myfunlist/pull/36)) and Account Recovery schema ([PR #38](https://github.com/DarkGuardianMT/myfunlist/pull/38)) |
 | Pilot candidate | Discover Top Lists starts with TMDB's Netherlands Now Playing list. [Activation gate](docs/DEPLOYMENT.md#netherlands-cinema-pilot) |
-| Then | Library Statistics |
+| Review candidate | Library Statistics v1 adds a personal overview to the Library page. [Scope and calculation](docs/PROJECT_HISTORY.md#library-statistics-v1-review-candidate) |
 | Then | Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
 
 Future PR numbers are provisional. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
