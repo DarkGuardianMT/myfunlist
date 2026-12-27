@@ -35,10 +35,12 @@ final class DiscoverController
         } catch (ProviderException $exception) {
             // Log alleen bron en foutcategorie; de provider-URL kan een sleutel bevatten.
             error_log('Provider discovery failed: ' . $mediaType . ' HTTP ' . $exception->status);
-            if ($exception->status === 503) {
-                throw new ApiException(503, 'provider_unavailable', 'Media provider is unavailable.');
-            }
-            throw new ApiException(502, 'provider_error', 'Media provider could not complete the search.');
+            $headers = $exception->retryAfter > 0
+                ? ['Retry-After' => (string) min(86400, $exception->retryAfter), 'Cache-Control' => 'no-store']
+                : [];
+            return $exception->status === 503
+                ? JsonResponse::error(503, 'provider_unavailable', 'Media provider is unavailable.', $headers)
+                : JsonResponse::error(502, 'provider_error', 'Media provider could not complete the search.', $headers);
         }
 
         return JsonResponse::data($results, headers: ['Cache-Control' => 'no-store']);

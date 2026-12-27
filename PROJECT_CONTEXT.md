@@ -14,7 +14,8 @@ Hostinger staging released `6f57835e99177e0a58673d7fceb45dd04c786e91` on 18 Dece
 | Staging verified | Custom Tier List Covers ([PR #36](https://github.com/DarkGuardianMT/myfunlist/pull/36)) and Account Recovery schema ([PR #38](https://github.com/DarkGuardianMT/myfunlist/pull/38)) |
 | Pilot candidate | Discover Top Lists starts with TMDB's Netherlands Now Playing list. [Activation gate](docs/DEPLOYMENT.md#netherlands-cinema-pilot) |
 | Review candidate | Library Statistics v1 adds a personal overview to the Library page. [Scope and calculation](docs/PROJECT_HISTORY.md#library-statistics-v1-review-candidate) |
-| Review candidate | Discover All searches Movies, TV Shows, Books and Games from one submission. [Search and return behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search) |
+| Completed | Discover All searches Movies, TV Shows, Books and Games from one submission ([PR #49](https://github.com/DarkGuardianMT/myfunlist/pull/49)). [Search and return behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search) |
+| Review candidate | Discover previews recent matches while typing and permits a small number of debounced Movies and TV searches. [Preview behavior and budget](docs/DISCOVER_PROVIDER_STATE.md#search-preview) |
 | Then | Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
 
 Future PR numbers are provisional. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)

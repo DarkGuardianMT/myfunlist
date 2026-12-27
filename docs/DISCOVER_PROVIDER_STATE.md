@@ -48,6 +48,16 @@ Select **All** in Discover, enter a query, and submit it. All uses the existing 
 
 An explicit All submission reuses matching in-flight requests and results within the five-minute API cache lifetime. Returning to a submitted URL in the same session restores retained success, empty and error snapshots. An explicit group retry refreshes only that group and uses the existing provider admission, result limits and Open Library cooldown. Open Library All results for tester-authorized sessions are scoped to the current authentication context. Result links and Library actions use the existing cards, with category-qualified sign-in return anchors for overlapping provider IDs.
 
+## Search preview
+
+Typing at least three trimmed characters can show up to five linked matches beneath the input. The preview uses exact category, query and applicable Books options from the five-minute API cache. In All, it can show partial cached results for the selected catalogues. Open Library remains submission-only. The preview leaves the URL, submitted cards, filters and cinema list in place. Restoring a draft after returning to Discover does not schedule a preview request.
+
+On a cache miss, Movies and TV Shows can each use the existing single-category TMDB search after 450 ms. All, Books and Games issue zero live preview searches. An explicit submission can join a matching request or reuse a still-fresh preview and render the full result set. Submitting the current query again in an individual category keeps its manual refresh behavior.
+
+Movies and TV share a budget for the current page session. One automatic request may be in flight, with at most two automatic starts per rolling minute. The budget skips automatic starts within ten seconds of a TMDB Discover start or when four TMDB Discover starts already occupy the rolling minute. Cache hits and joining matching requests do not spend this budget. Manual searches can still start when only the preview budget is exhausted. Backend limits still apply across accounts, tabs and shared provider routes.
+
+Discover honors a server-supplied `Retry-After` before starting another search in the affected provider or Discover-wide scope. The search API forwards the provider's parsed retry hint with the existing error response, up to 24 hours. A failed preview pauses live previews for at least one minute. Typing again or explicitly submitting is required to send a new request after a pause. Late responses cannot change the active preview after editing, clearing, submitting or navigating away.
+
 ## Verification
 
 The meaningful findings from PR #14's 18 November QA report are retained here. Its temporary report and six screenshots were removed during final review cleanup, alongside PR #13's temporary evidence, after preserving both records in permanent documentation. The [original report](https://github.com/DarkGuardianMT/myfunlist/blob/d47c90f057c2cc128fe7ea15ca6d851b45b5906d/qa/reviews/discover-provider-state/report.md) and [six inspected images](https://github.com/DarkGuardianMT/myfunlist/tree/d47c90f057c2cc128fe7ea15ca6d851b45b5906d/qa/reviews/discover-provider-state) remain available at an immutable Git checkpoint. These are recorded implementation checks; documentation-only cleanup does not claim a new application/browser run.

@@ -85,7 +85,7 @@ const discoveryTypes = orderMediaCategories([
   },
 ])
 
-const { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, allGroups, waitingForOpenLibrary,
+const { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, preview, restoreDraft, allGroups, waitingForOpenLibrary,
   retryAllGroup, bookFilters, bookFilterAdvice,
   setBookFilter, selectMediaType, handleSearch: submitSearch, resultFilters, resultOptions, visibleResults, hasResultFilters, setResultFilter, clearResultFilters } = useDiscoverSearch({ openLibraryEnabled: () => props.openLibraryEnabled })
 const idleMovies = computed(() => route.path === '/discover' && activeMediaType.value === 'movie'
@@ -105,7 +105,7 @@ watch(missingCinemaMovie, (movie) => {
 }, { flush: 'post' })
 watch(cinema, (list) => {
   const draft = getDiscoverSnapshot('nl-cinema', 'idle')?.inputQuery
-  if (list && !activeQuery.value && draft) activeQuery.value = draft
+  if (list && !activeQuery.value && draft) restoreDraft(draft)
 })
 watch(activeQuery, (query) => {
   if (cinema.value) rememberDiscoverSnapshot('nl-cinema', 'idle', { inputQuery: query })
@@ -130,6 +130,8 @@ const allType = {
 }
 const isAll = computed(() => activeMediaType.value === 'all')
 const activeType = computed(() => isAll.value ? allType : discoveryTypes.find(type => type.id === activeMediaType.value))
+const previewSources = computed(() => new Set(preview.value?.results.map(media => media.source)))
+const previewTypeLabels = Object.fromEntries(discoveryTypes.map(type => [type.id, type.singular]))
 const isSearching = computed(() => activeSearch.value.status === 'loading'
   || Object.values(allGroups.value).some(group => group.status === 'loading'))
 const displayGroups = computed(() => {
@@ -287,6 +289,22 @@ function editionLogin(work) {
               </select>
             </div>
           </div>
+          <div class="search-preview" aria-live="polite" aria-atomic="true">
+            <p v-if="preview" id="search-preview-label">
+              {{ preview.results.length ? 'Preview' : 'No preview matches' }} for “{{ preview.query }}”
+            </p>
+          </div>
+          <ul v-if="preview?.results.length" class="search-preview-list" aria-labelledby="search-preview-label">
+            <li v-for="media in preview.results" :key="getMediaKey(media)">
+              <RouterLink class="inline-link" :to="getMediaDetailRoute(media)">{{ media.title }}</RouterLink>
+              <span v-if="isAll || media.releaseYear || media.firstAirYear || media.publishedYear">
+                {{ [isAll ? previewTypeLabels[media.mediaType] : null, media.releaseYear || media.firstAirYear || media.publishedYear].filter(Boolean).join(' · ') }}
+              </span>
+            </li>
+          </ul>
+          <p v-if="isAll && !allGroups.book && previewSources.has('google-books')" class="google-attribution search-preview">
+            <a href="https://books.google.com" target="_blank" rel="noopener noreferrer"><img src="https://books.google.com/googlebooks/images/poweredby.png" alt="Powered by Google" /></a>
+          </p>
         </form>
         <div v-if="!isAll && activeMediaType !== 'book' && !cinema" class="returned-result-filters">
           <div class="result-filter-heading"><span>Filter returned results</span><button v-if="hasResultFilters" type="button" class="text-button" @click="clearResultFilters">Clear result filters</button></div>
@@ -445,8 +463,8 @@ function editionLogin(work) {
         <p v-if="isAll && group.type.id === 'book' && !group.openLibrary" class="google-attribution"><a href="https://books.google.com" target="_blank" rel="noopener noreferrer"><img src="https://books.google.com/googlebooks/images/poweredby.png" alt="Powered by Google" /></a></p>
       </component>
 
-      <TmdbAttribution v-if="activeMediaType === 'movie' || activeMediaType === 'tv' || isAll && displayGroups.length" />
-      <RawgAttribution v-if="activeMediaType === 'game' || isAll && displayGroups.length" />
+      <TmdbAttribution v-if="activeMediaType === 'movie' || activeMediaType === 'tv' || isAll && (displayGroups.length || previewSources.has('tmdb'))" />
+      <RawgAttribution v-if="activeMediaType === 'game' || isAll && (displayGroups.length || previewSources.has('rawg'))" />
     </section>
   </div>
 </template>
@@ -459,4 +477,10 @@ function editionLogin(work) {
 .all-group-feedback p { margin: 0.5rem 0 1rem; color: var(--color-text-muted); }
 .all-group-feedback .discovery-search__error { color: var(--color-danger-ink); }
 .all-discovery-group .google-attribution { margin-top: 1rem; }
+.search-preview, .search-preview-list { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.search-preview p { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--color-text-muted); }
+.search-preview-list { list-style: none; margin: 0; padding: 0; }
+.search-preview-list li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.5rem; border-bottom: 1px solid var(--color-border); }
+.search-preview-list a { display: inline-flex; align-items: center; min-height: 44px; min-width: 0; }
+.search-preview-list span { font-size: 0.8125rem; color: var(--color-text-muted); }
 </style>

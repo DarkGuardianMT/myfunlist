@@ -2,7 +2,11 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
-## Discover All review candidate
+## Discover search preview candidate
+
+Discover adds a five-match preview backed by the existing result cache, with a shared TMDB request budget for debounced Movies and TV Shows searches. An explicit submission can use a matching preview or join its request. All, Books and Games preview from eligible cache entries. Open Library keeps its existing submission flow. [Preview behavior and budget](DISCOVER_PROVIDER_STATE.md#search-preview)
+
+## Discover All
 
 The All tab accepts one search and shows separate Movies, TV Shows, Games and Books groups using the selected book catalogue. Groups render and recover independently. The Vue implementation uses the existing provider endpoints, bounded state, cards and Library actions. Open Library keeps its exact-Edition save and cooldown. Individual search and the idle Movies cinema pilot stay available. [Search behavior](DISCOVER_PROVIDER_STATE.md#all-media-search)
 
