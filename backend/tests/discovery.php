@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use MyFunList\Http\Application;
 use MyFunList\Http\Controllers\DiscoverController;
+use MyFunList\Http\JsonResponse;
 use MyFunList\Http\Router;
 use MyFunList\Provider\ProviderException;
 use MyFunList\Provider\ProviderHttpClient;
@@ -21,6 +22,7 @@ function verifyDiscovery(bool $condition, string $message): void
 final class DiscoveryProviderHttp implements ProviderHttpClient
 {
     public string $mode = 'success';
+    public int $retryAfter = 0;
     public string $lastUrl = '';
     public array $lastHeaders = [];
     public int $calls = 0;
@@ -31,7 +33,7 @@ final class DiscoveryProviderHttp implements ProviderHttpClient
         $this->lastUrl = $url;
         $this->lastHeaders = $headers;
         if ($this->mode === 'failure') {
-            throw new ProviderException(503, 'provider_unavailable', 'secret fixture-token fixture-key');
+            throw new ProviderException(503, 'provider_unavailable', 'secret fixture-token fixture-key', $this->retryAfter);
         }
         if ($this->mode === 'malformed') {
             return ['results' => 'invalid'];
@@ -175,11 +177,22 @@ try {
 
     $_GET = ['q' => 'secret'];
     $http->mode = 'failure';
+    $headers = new ReflectionProperty(JsonResponse::class, 'headers');
     $failure = $application->handle('GET', '/api/v1/discover/movie');
-    verifyDiscovery($failure->status === 503 && !str_contains($failure->body(), 'fixture-token')
+    verifyDiscovery($failure->status === 503 && !isset($headers->getValue($failure)['Retry-After'])
+        && !str_contains($failure->body(), 'fixture-token')
         && !str_contains($failure->body(), 'fixture-key')
         && json_decode($failure->body(), true, 512, JSON_THROW_ON_ERROR)['error']['code']
             === 'provider_unavailable', 'Provider failure must not expose credentials.');
+    foreach ([75 => '75', PHP_INT_MAX => '86400'] as $providerWait => $expectedWait) {
+        $http->retryAfter = $providerWait;
+        $busy = $application->handle('GET', '/api/v1/discover/tv');
+        $busyHeaders = $headers->getValue($busy);
+        verifyDiscovery($busy->status === 503 && $busy->body() === $failure->body()
+            && ($busyHeaders['Retry-After'] ?? null) === $expectedWait
+            && ($busyHeaders['Cache-Control'] ?? null) === 'no-store',
+            'Discovery should relay the bounded retry hint with the same safe error response.');
+    }
     $http->mode = 'malformed';
     $malformed = $application->handle('GET', '/api/v1/discover/movie');
     verifyDiscovery($malformed->status === 502

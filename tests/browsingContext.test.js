@@ -391,12 +391,12 @@ test('Movies is the bare default, legacy Books canonicalizes, and every book act
   assert.equal(router.currentRoute.value.query.type, 'book')
 })
 
-test('explicit searches refresh revisited queries and repeated submits share an in-flight request', async () => {
+test('explicit searches reuse a fresh preview and repeated refreshes share an in-flight request', async () => {
   const { view } = await page('/discover?type=movie&q=First')
   await submit(view, 'Second')
   assert.equal(providerCalls().length, 2)
   await submit(view, 'First')
-  assert.equal(providerCalls().length, 3)
+  assert.equal(providerCalls().length, 2)
   let finish
   globalThis.fetch = path => {
     calls.push(path)
@@ -405,7 +405,7 @@ test('explicit searches refresh revisited queries and repeated submits share an 
   await view.get('form').trigger('submit')
   await view.get('form').trigger('submit')
   await settle()
-  assert.equal(providerCalls().length, 4)
+  assert.equal(providerCalls().length, 3)
   finish(providerReply('movie', 'Manually refreshed'))
   await settle()
   assert.equal(view.get('article h3').text(), 'Manually refreshed')
