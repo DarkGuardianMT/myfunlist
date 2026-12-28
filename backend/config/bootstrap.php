@@ -16,6 +16,7 @@ use MyFunList\Http\Controllers\AccountRecoveryController;
 use MyFunList\Http\Controllers\AuthController;
 use MyFunList\Http\Controllers\DiscoverController;
 use MyFunList\Http\Controllers\HealthController;
+use MyFunList\Http\Controllers\IgdbController;
 use MyFunList\Http\Controllers\LibraryController;
 use MyFunList\Http\Controllers\ListController;
 use MyFunList\Http\Controllers\ListSharingController;
@@ -69,7 +70,10 @@ $limiter = new RateLimiter($database, require __DIR__ . '/rate_limits.php');
 $limits = new RateLimitMiddleware($limiter);
 $providerAdmission = new ProviderAdmission($limiter);
 $pilot = OpenLibraryPilot::fromEnvironment(new CurlProviderHttpClient());
-$providers = new ProviderMediaResolver(new CurlProviderHttpClient($providerAdmission), new OpenLibraryMediaResolver($pilot,
+$providerHttp = new CurlProviderHttpClient($providerAdmission);
+$igdb = static fn (): IgdbController => new IgdbController($providerHttp, static fn (string $userId, string $id): ?array =>
+    (new MediaRepository($database->connect()))->findOwnedIgdb($userId, $id));
+$providers = new ProviderMediaResolver($providerHttp, new OpenLibraryMediaResolver($pilot,
     static fn (string $id): ?array => (new MediaRepository($database->connect()))->findByIdentity('open-library', 'book', $id)));
 $libraryService = new LibraryService($database, $providers, $limiter);
 $library = new LibraryController($libraryService, new LibraryImportService($libraryService, $providerAdmission));
@@ -101,7 +105,9 @@ foreach (['movie', 'tv', 'game'] as $mediaType) {
     $router->add('GET', '/api/v1/discover/' . $mediaType,
         $limits->ip('discover_ip', $middleware->optionalUser(
             static fn (?AuthenticatedUser $user): JsonResponse => $providerAdmission->forAccount(
-                $user?->id, fn () => $discover->search($mediaType, $_GET),
+                $user?->id, fn () => $mediaType === 'game' && ($_GET['provider'] ?? null) === 'igdb'
+                    ? $igdb()->search($user?->id, $_GET)
+                    : $discover->search($mediaType, $_GET),
             ),
         )));
 }
@@ -114,6 +120,13 @@ foreach (['book' => 'google-books', 'movie' => 'tmdb', 'tv' => 'tmdb', 'game' =>
         )),
         ['sourceId' => static fn (string $sourceId): bool => MediaRules::isValidSourceId($source, $sourceId)]);
 }
+$router->add('GET', '/api/v1/media/game/igdb/{sourceId}',
+    $limits->ip('media_detail_ip', $middleware->optionalUser(
+        static fn (?AuthenticatedUser $user, string $sourceId): JsonResponse => $providerAdmission->forAccount(
+            $user?->id, fn () => $igdb()->show($user?->id, $sourceId),
+        ),
+    )),
+    ['sourceId' => static fn (string $sourceId): bool => MediaRules::isValidSourceId('igdb', $sourceId)]);
 $router->add('GET', '/api/v1/media/book/open-library/{sourceId}',
     $limits->ip('media_detail_ip', static fn (string $sourceId): JsonResponse => $media->show('book', 'open-library', $sourceId)),
     ['sourceId' => static fn (string $sourceId): bool => MediaRules::isValidSourceId('open-library', $sourceId)]);

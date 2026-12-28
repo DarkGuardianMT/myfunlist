@@ -1,4 +1,5 @@
 <script setup>
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import TierMediaCard from '../../prototypes/tier-lists/TierMediaCard.vue'
@@ -76,6 +77,7 @@ onBeforeUnmount(() => { requestId++ })
       <p v-else class="library-empty">This list is empty.</p>
       <TmdbAttribution v-if="items.some(item => item.source === 'tmdb')" />
       <RawgAttribution v-if="items.some(item => item.source === 'rawg')" />
+      <IgdbAttribution v-if="items.some(item => item.source === 'igdb')" />
     </template>
   </div>
 </template>

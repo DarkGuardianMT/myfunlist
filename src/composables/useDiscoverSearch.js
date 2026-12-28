@@ -219,7 +219,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
   }
 
   function showPreview(query, results) {
-    preview.value = { query, results: results.filter(isSupportedMediaIdentity).slice(0, PREVIEW_RESULT_LIMIT) }
+    preview.value = { query, results: results.filter(media => isSupportedMediaIdentity(media) && media.source !== 'igdb').slice(0, PREVIEW_RESULT_LIMIT) }
   }
 
   function allDraftKey(query) {

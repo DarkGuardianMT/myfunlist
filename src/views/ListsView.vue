@@ -1,6 +1,8 @@
 <script setup>
+import RawgAttribution from '../components/RawgAttribution.vue'
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { resourceErrorMessage } from '../services/apiClient.js'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuth } from '../composables/useAuth.js'
 import { useLists } from '../composables/useLists.js'
@@ -65,6 +67,8 @@ function listPreview(list) {
   if (previewStatus.value !== 'loaded') return []
   return displayLibraryItems.value.filter(item => isListMember(list.id, item.userMedia.id)).slice(0, 3)
 }
+
+const previewSources = computed(() => new Set(lists.value.flatMap(list => listPreview(list).map(item => item.media.source))))
 
 async function readLists() {
   try { await loadLists(true) } catch { /* De gedeelde foutstatus toont de oorzaak. */ }
@@ -165,6 +169,8 @@ watch([() => currentUser.value?.id, isAuthLoading], () => {
             <RouterLink class="list-open-link" :to="`/lists/${list.id}`">Explore collection <span aria-hidden="true">↗</span></RouterLink></div>
           </li>
         </ul>
+        <RawgAttribution v-if="previewSources.has('rawg')" />
+        <IgdbAttribution v-if="previewSources.has('igdb')" />
       </section>
     </template>
   </div>

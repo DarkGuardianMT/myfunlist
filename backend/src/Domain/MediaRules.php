@@ -18,6 +18,7 @@ final class MediaRules
         'open-library' => ['book'],
         'tmdb' => ['movie', 'tv'],
         'rawg' => ['game'],
+        'igdb' => ['game'],
     ];
 
     public static function supports(string $source, string $mediaType): bool
@@ -27,6 +28,9 @@ final class MediaRules
 
     public static function isValidSourceId(string $source, string $sourceId): bool
     {
+        if ($source === 'igdb') {
+            return preg_match('/^[1-9][0-9]{0,9}$/D', $sourceId) === 1 && (int) $sourceId <= 2147483647;
+        }
         $pattern = match ($source) {
             'google-books' => '/^[A-Za-z0-9_-]{1,191}$/D',
             'open-library' => '/^OL[1-9][0-9]{0,28}M$/D',

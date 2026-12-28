@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MyFunList\TierLists;
 
+use MyFunList\Domain\IgdbPresentation;
 use MyFunList\Domain\MediaRules;
 
 final class TierListMedia
@@ -22,9 +23,16 @@ final class TierListMedia
 
     public static function card(array $row, mixed $metadata): array
     {
-        return [
+        $card = [
             'source' => $row['source'], 'mediaType' => $row['media_type'], 'sourceId' => $row['source_id'],
             'title' => $row['title'],
+        ];
+        if ($row['source'] === 'igdb') {
+            $fields = IgdbPresentation::metadata(is_array($metadata) ? $metadata : []);
+            return $card + ['artworkImage' => $fields['coverImage'] ?? null]
+                + array_intersect_key($fields, ['gameType' => true, 'versionTitle' => true]);
+        }
+        return $card + [
             'artworkImage' => self::safeImage($metadata['artworkImage'] ?? $metadata['posterImage'] ?? $metadata['coverImage'] ?? null),
         ];
     }

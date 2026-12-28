@@ -88,6 +88,20 @@ test('game Library card and discovery controls render with shared components', a
       assert.ok((await renderToString(app)).length > 0)
     }
 
+    const coverImage = 'https://images.igdb.com/igdb/image/upload/t_cover_big/coFixture.jpg'
+    const igdb = { media: { ...game, source: 'igdb', coverImage, gameType: 'Port', versionTitle: 'Handheld' },
+      userMedia: { ...item.userMedia, mediaKey: 'igdb:game:654' } }
+    const portrait = await renderToString(cardApp(LibraryItemCard, { item: igdb, busy: false, landscape: true }))
+    assert.ok(portrait.includes(coverImage))
+    assert.ok(portrait.includes('Port · Handheld'))
+    assert.doesNotMatch(portrait, /media-artwork--landscape|media-artwork__backdrop/)
+    const { default: MediaArtwork } = await server.ssrLoadModule('/src/components/MediaArtwork.vue')
+    const publicArt = media => renderToString(cardApp(MediaArtwork, { media, noReferrer: true, linked: false }))
+    assert.match(await publicArt(igdb.media), /referrerpolicy="no-referrer"/)
+    assert.doesNotMatch(await publicArt({ ...igdb.media, coverImage: coverImage + '?tracker=1' }), /<img/)
+    assert.doesNotMatch(await publicArt({ ...igdb.media, coverImage: coverImage.replace('cover_big', 'cover_big_2x') }), /<img/)
+    assert.match(await renderToString(cardApp(MediaArtwork, { media: game, landscape: true })), /media-artwork--landscape/)
+
     const stored = JSON.stringify({ version: 2, items: [
       {
         media: { source: 'google-books', sourceId: 'b1', mediaType: 'book', title: 'Example Book', authors: ['Author'] },
@@ -101,7 +115,7 @@ test('game Library card and discovery controls render with shared components', a
         media: { source: 'tmdb', sourceId: 't1', mediaType: 'tv', title: 'Example Show' },
         userMedia: { mediaKey: 'tmdb:tv:t1', status: 'watching', rating: null, addedAt: '2026-01-01' },
       },
-      item,
+      item, igdb,
     ] })
     currentUser.value = { id: '1', email: 'test@example.com' }
     isAuthLoading.value = false
@@ -118,6 +132,8 @@ test('game Library card and discovery controls render with shared components', a
       assert.ok(libraryViewHtml.includes(title), `Missing Library item: ${title}`)
     }
     assert.ok(libraryViewHtml.includes('href="https://rawg.io/"'))
+    assert.ok(libraryViewHtml.includes('href="https://www.igdb.com/"'))
+    for (const source of ['igdb', 'rawg']) assert.ok(libraryViewHtml.includes('/media/game/' + source + '/654'))
     assert.ok(libraryViewHtml.includes('TMDB API but is not endorsed'))
 
   } finally {

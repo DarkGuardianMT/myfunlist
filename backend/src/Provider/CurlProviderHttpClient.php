@@ -9,13 +9,38 @@ use DateTimeImmutable;
 use DateTimeZone;
 use JsonException;
 
-final class CurlProviderHttpClient implements ProviderHttpClient
+final class CurlProviderHttpClient implements ProviderHttpClient, IgdbTransport
 {
     public function __construct(private readonly ?ProviderAdmission $admission = null)
     {
     }
 
     public function get(string $url, array $headers = []): array
+    {
+        return $this->request($url, $headers);
+    }
+
+    public function twitchToken(string $clientId, #[\SensitiveParameter] string $secret, int $deadlineNs): array
+    {
+        return $this->request('https://id.twitch.tv/oauth2/token', ['Content-Type: application/x-www-form-urlencoded'],
+            http_build_query(['client_id' => $clientId, 'client_secret' => $secret, 'grant_type' => 'client_credentials']),
+            $deadlineNs);
+    }
+
+    public function igdbGames(string $clientId, #[\SensitiveParameter] string $token, string $query, int $deadlineNs): array
+    {
+        return $this->request('https://api.igdb.com/v4/games', [
+            'Content-Type: text/plain', 'Client-ID: ' . $clientId, 'Authorization: Bearer ' . $token,
+        ], $query, $deadlineNs, true);
+    }
+
+    private function request(
+        string $url,
+        #[\SensitiveParameter] array $headers,
+        #[\SensitiveParameter] ?string $post = null,
+        ?int $deadlineNs = null,
+        bool $list = false,
+    ): array
     {
         $handle = curl_init($url);
         if (!$handle instanceof CurlHandle) {
@@ -24,7 +49,7 @@ final class CurlProviderHttpClient implements ProviderHttpClient
 
         $body = '';
         $retryAfter = 0;
-        $configured = curl_setopt_array($handle, [
+        $options = [
             CURLOPT_HTTPHEADER => ['Accept: application/json', ...$headers],
             CURLOPT_CONNECTTIMEOUT => 3,
             CURLOPT_TIMEOUT => 8,
@@ -50,16 +75,27 @@ final class CurlProviderHttpClient implements ProviderHttpClient
 
                 return strlen($chunk);
             },
-        ]);
+        ];
+        if ($post !== null) $options[CURLOPT_POSTFIELDS] = $post;
+        $configured = curl_setopt_array($handle, $options);
 
         try {
             if (!$configured) throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
-            $this->admission?->admit((string) parse_url($url, PHP_URL_HOST), static function (int $remaining) use ($handle): void {
+            $prepare = static function (int $remaining) use ($handle, $deadlineNs): void {
+                if ($deadlineNs !== null) {
+                    $remaining = min($remaining, intdiv($deadlineNs - hrtime(true), 1_000_000));
+                    if ($remaining < 100) throw new ProviderException(503, 'provider_unavailable', 'Provider deadline exceeded.');
+                }
                 if (!curl_setopt_array($handle, [
                     CURLOPT_CONNECTTIMEOUT_MS => min(3000, $remaining),
                     CURLOPT_TIMEOUT_MS => $remaining,
                 ])) throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.');
-            });
+            };
+            if ($this->admission !== null) {
+                $this->admission->admit((string) parse_url($url, PHP_URL_HOST), $prepare);
+            } elseif ($deadlineNs !== null) {
+                $prepare(8000);
+            }
             if (!curl_exec($handle)) {
                 throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.', $retryAfter);
             }
@@ -68,11 +104,11 @@ final class CurlProviderHttpClient implements ProviderHttpClient
             curl_close($handle);
         }
 
-        if ($status === 404) {
+        if ($status === 404 && $post === null) {
             throw new ProviderException(404, 'media_not_found', 'Media was not found.', $retryAfter);
         }
         if (in_array($status, [401, 403, 429], true) || $status >= 500) {
-            throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.', $retryAfter);
+            throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.', $retryAfter, $status);
         }
         if ($status !== 200) {
             throw new ProviderException(502, 'provider_error', 'Media provider could not resolve this item.', $retryAfter);
@@ -83,7 +119,7 @@ final class CurlProviderHttpClient implements ProviderHttpClient
         } catch (JsonException) {
             throw new ProviderException(502, 'provider_error', 'Media provider returned invalid data.', $retryAfter);
         }
-        if (!is_array($decoded) || !str_starts_with(ltrim($body), '{')) {
+        if (!is_array($decoded) || !str_starts_with(ltrim($body), $list ? '[' : '{')) {
             throw new ProviderException(502, 'provider_error', 'Media provider returned invalid data.', $retryAfter);
         }
 

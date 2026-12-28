@@ -170,6 +170,7 @@ try {
         ]]) === [$source, $type, $id], 'Library identity validation must retain trimming and supported identities.');
     }
     foreach ([[], ['media' => []], ['media' => (object) ['source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => 42]],
+        ['media' => (object) ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => '42']],
         ['media' => (object) ['source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => '0']],
         ['media' => (object) ['source' => 'google-books', 'mediaType' => 'movie', 'sourceId' => '42']],
         ['media' => (object) ['source' => 'rawg', 'mediaType' => 'game', 'sourceId' => '42', 'title' => 'Untrusted']],

@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { gameVariant } from '../domain/igdb.js'
 import { getMediaDetailRoute } from '../domain/mediaIdentity.js'
 import MediaArtwork from './MediaArtwork.vue'
 
@@ -20,6 +21,7 @@ const year = computed(() => props.item.media.publishedYear || props.item.media.r
     <div class="collection-card__body">
       <div class="collection-card__identity">
         <h3><RouterLink v-if="route" :to="route" :title="item.media.title">{{ item.media.title }}</RouterLink><span v-else>{{ item.media.title }}</span></h3>
+        <p v-if="gameVariant(item.media)" :title="gameVariant(item.media)">{{ gameVariant(item.media) }}</p>
         <p :title="creator">{{ creator }}<span v-if="year && (item.media.mediaType === 'book' || item.media.mediaType === 'game')" class="collection-card__year"> · {{ year }}</span></p>
       </div>
       <slot />

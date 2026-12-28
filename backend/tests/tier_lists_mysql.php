@@ -6,8 +6,15 @@ use MyFunList\Auth\AuthenticatedUser;
 use MyFunList\Config;
 use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\Database;
+use MyFunList\Infrastructure\ListRepository;
+use MyFunList\Infrastructure\ListShareRepository;
 use MyFunList\Infrastructure\MediaRepository;
 use MyFunList\Infrastructure\Migrations\MigrationRunner;
+use MyFunList\Infrastructure\UserMediaRepository;
+use MyFunList\Library\LibraryImportService;
+use MyFunList\Library\LibraryService;
+use MyFunList\Lists\ListSharingService;
+use MyFunList\Lists\PublicListPreview;
 use MyFunList\Provider\MediaResolver;
 use MyFunList\Provider\OpenLibraryAccess;
 use MyFunList\Provider\OpenLibraryMediaResolver;
@@ -589,6 +596,81 @@ try {
     verify((int) $count->fetchColumn() === 0, 'Deleting a mixed board must cascade all placements and private metadata.');
     verify($privateCounts === array_map(static fn (string $table) => $connection->query("SELECT COUNT(*) FROM $table")->fetchColumn(), $privateTables),
         'Custom media must create no shared catalogue, Library or List records.');
+    $beforeIgdb = $checks;
+    $_ENV['IGDB_ENABLED'] = 'true';
+    $_ENV['IGDB_PUBLIC_DISPLAY_ENABLED'] = 'false';
+    $gameId = (string) random_int(1000000000, 2147483647);
+    $igdb = ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => $gameId];
+    $rawg = array_replace($igdb, ['source' => 'rawg']);
+    $cover = 'https://images.igdb.com/igdb/image/upload/t_cover_big/coFixture.jpg';
+    $mediaIds[] = $igdbId = $catalogue->create('igdb', 'game', $gameId, 'Same game', [
+        'gameType' => 'Port', 'parentGameId' => '35', 'platforms' => ['PC'], 'coverImage' => $cover, 'private' => 'hidden',
+    ]);
+    $mediaIds[] = $rawgId = $catalogue->create('rawg', 'game', $gameId, 'Same game', ['coverImage' => 'https://example.test/cover.jpg']);
+    $rawgRecord = $catalogue->findById($rawgId);
+    $library = new LibraryService($database, new PreparationFixtureResolver('Unexpected'));
+    $board = $service->create($owner, ['title' => 'Mixed catalogue'], null)['board']['id'];
+    $deny = static function (callable $operation): void {
+        try {
+            $operation();
+            throw new RuntimeException('An unavailable IGDB write was accepted.');
+        } catch (ApiException $error) {
+            verify($error->status === 422 && $error->errorCode === 'validation_error', 'Expected a controlled IGDB write rejection.');
+        }
+    };
+    $deny(fn () => $library->add($owner, ['media' => (object) $igdb]));
+    $deny(fn () => $preparation->prepare($owner, $board, static fn () => $igdb));
+    $import = (new LibraryImportService($library))->import($owner, ['items' => [(object) [
+        'media' => (object) $igdb, 'userMedia' => (object) ['status' => 'playing', 'rating' => 7, 'addedAt' => '2025-01-01T00:00:00Z'],
+    ]]]);
+    verify($import['summary']['failed'] === 1 && $catalogue->findOwnedIgdb($owner->id, $gameId) === null,
+        'A cached identity must not permit Library additions, preparation, import or unowned detail.');
+    $entries = new UserMediaRepository($connection);
+    $entryId = $entries->create($owner->id, $igdbId, 'playing');
+    $lists = new ListRepository($connection);
+    $list = $lists->create($owner->id, 'Games', null);
+    $lists->addItem($owner->id, $list, $entryId);
+    $saved = $catalogue->findOwnedIgdb($owner->id, $gameId);
+    verify($saved['coverImage'] === $cover && $saved['parentGameId'] === '35' && !isset($saved['private'])
+        && $catalogue->findOwnedIgdb($other->id, $gameId) === null, 'Saved details must be owner-scoped and filtered.');
+    $deny(fn () => $service->save($owner, $board, static fn () => draft(1, [$igdb])));
+    $insert->execute([$board, 'unranked', $igdbId, 0]);
+    $deny(fn () => $service->saveCover($owner, $board, 1, coverPng()));
+    $sharing = new ListSharingService($database);
+    $shares = new ListShareRepository($connection);
+    $neutral = ['mediaType' => 'game', 'source' => 'igdb', 'title' => 'Game', 'artworkImage' => null];
+    foreach (['lists' => $list, 'tier-lists' => $board] as $kind => $id) {
+        $token = $sharing->update($owner, $kind, $id, static fn () => ['visibility' => 'public'])['shareToken'];
+        $items = $kind === 'lists' ? 'items' : 'unranked';
+        $rows = $shares->publicPage($kind, $owner->id, null, 1);
+        $_ENV['IGDB_PUBLIC_DISPLAY_ENABLED'] = 'false';
+        verify($sharing->shared($kind, $token)[$items] === [$neutral] && PublicListPreview::cards($shares, $kind, $rows)[0]['artwork'] === [],
+            'Public cards and profile previews must withhold unauthorized IGDB metadata and images.');
+        $_ENV['IGDB_PUBLIC_DISPLAY_ENABLED'] = 'true';
+        $public = $sharing->shared($kind, $token)[$items][0];
+        verify($public['gameType'] === 'Port' && $public['artworkImage'] === $cover
+            && !isset($public['sourceId']) && !isset($public['parentGameId'])
+            && PublicListPreview::cards($shares, $kind, $rows)[0]['artwork'][0]['source'] === 'igdb',
+            'Approved public cards preserve source and variant without exposing internal identities.');
+    }
+    $_ENV['IGDB_ENABLED'] = 'false';
+    $updatedEntry = $library->update($owner, $entryId, ['rating' => 8.5, 'status' => 'completed']);
+    verify($updatedEntry['userMedia']['rating'] === 8.5 && $updatedEntry['userMedia']['mediaKey'] === "igdb:game:$gameId"
+        && !isset($updatedEntry['media']['coverImage']) && $entries->listForCustomList($owner->id, $list)[0]['media'] === $updatedEntry['media'],
+        'Paused IGDB must retain Library management and Custom List membership without artwork requests.');
+    $library->delete($owner, $entryId);
+    $mixed = $service->save($owner, $board, static function () use ($igdb, $rawg): array {
+        $draft = draft(1, [$rawg]);
+        $draft['tiers'][0]->items = [(object) $igdb];
+        return $draft;
+    });
+    verify($mixed['tiers'][0]['items'][0]['gameType'] === 'Port' && $mixed['tiers'][0]['items'][0]['artworkImage'] === null
+        && $mixed['unranked'][0]['source'] === 'rawg' && $catalogue->findOwnedIgdb($owner->id, $gameId)['source'] === 'igdb'
+        && $service->get($owner, $board) === $mixed, 'An existing IGDB placement survives Library deletion, reordering and reload.');
+    $service->save($owner, $board, static fn () => draft(2, [$rawg]));
+    $deny(fn () => $service->save($owner, $board, static fn () => draft(3, [$rawg, $igdb])));
+    verify($catalogue->findOwnedIgdb($owner->id, $gameId) === null && $catalogue->findById($rawgId) === $rawgRecord,
+        'Removing the final IGDB placement must preserve an independent RAWG record with the same numeric ID.');
 } finally {
     foreach ($processes as [$proc, $pipes]) {
         proc_terminate($proc);
@@ -613,4 +695,5 @@ echo "Tier Lists database checks passed ({$baseChecks} assertions; {$target}; is
 echo "Tier Lists custom cover database checks passed ({$customCoverChecks} assertions; {$target}; isolated test database).\n";
 echo "Tier Lists global cover database checks passed ({$globalCoverChecks} assertions; {$target}; isolated test database).\n";
 echo "Tier Lists preparation database checks passed ({$preparationChecks} assertions; {$target}; isolated test database).\n";
-echo 'Tier Lists custom media database checks passed (', $checks - $beforeCustom, " assertions; {$target}; isolated test database).\n";
+echo 'Tier Lists custom media database checks passed (', $beforeIgdb - $beforeCustom, " assertions; {$target}; isolated test database).\n";
+echo 'IGDB saved media checks passed (', $checks - $beforeIgdb, " assertions; {$target}; isolated test database).\n";

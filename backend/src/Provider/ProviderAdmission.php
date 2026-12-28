@@ -45,6 +45,8 @@ final class ProviderAdmission
         $provider = match ($host) {
             'api.themoviedb.org' => 'tmdb',
             'api.rawg.io' => 'rawg',
+            'api.igdb.com' => 'igdb',
+            'id.twitch.tv' => 'twitch',
             'www.googleapis.com' => 'google-books',
             default => throw new RateLimitUnavailable('Unknown provider for admission.'),
         };
@@ -56,6 +58,7 @@ final class ProviderAdmission
         $buckets = [
             'provider_burst' => $provider, 'provider_burst_offset' => $provider, 'provider_minute' => $provider,
         ];
+        if ($provider === 'twitch') $buckets['twitch_renew'] = $provider;
         if ($importing) {
             $buckets += ['provider_import_burst' => $provider, 'provider_import_offset' => $provider,
                 'provider_import_minute' => $provider];

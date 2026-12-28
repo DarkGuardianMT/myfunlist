@@ -1,4 +1,5 @@
 <script setup>
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { getAuthEpoch, resourceErrorMessage } from '../services/apiClient.js'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -22,6 +23,7 @@ import TmdbAttribution from '../components/TmdbAttribution.vue'
 import { useAuth } from '../composables/useAuth.js'
 import { useTierLists } from '../composables/useTierLists.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
+import { gameVariant } from '../domain/igdb.js'
 import { MEDIA_CATEGORIES } from '../domain/mediaPresentation.js'
 import { CUSTOM_MEDIA_SOURCE, tierMediaKey } from '../domain/tierListCustomMedia.js'
 import { MAX_BOARD_ITEMS, TIER_LIST_TYPES } from '../domain/tierLists.js'
@@ -75,6 +77,7 @@ const boardLanes = computed(() => draft.value ? lanes(draft.value) : [])
 const savedKeys = computed(() => new Set(saved.value?.tiers.map(tier => tier.id)))
 const discoverTypes = computed(() => draft.value?.allowedTypes.filter(type => saved.value?.allowedTypes.includes(type)) ?? [])
 const labels = Object.fromEntries(MEDIA_CATEGORIES.map(({ id, label }) => [id, label]))
+const boardSources = computed(() => new Set(boardLanes.value.flatMap(tier => tier.items.map(item => item.source))))
 const coverSources = computed(() => new Set(boards.value.flatMap(board => board.coverSources ?? [])))
 
 watch([account, () => route.name, () => route.params.id, () => saved.value?.revision, () => saved.value?.coverId,
@@ -82,6 +85,7 @@ watch([account, () => route.name, () => route.params.id, () => saved.value?.revi
   coverError.value = ''
   coverMessage.value = ''
   if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing) return
+  if (lanes(saved.value).some(tier => tier.items.some(item => item.source === 'igdb'))) return
   if (Date.now() < autoCoverBlockedUntil) {
     coverError.value = 'capacity'
     coverMessage.value = autoCoverCapacityMessage
@@ -399,6 +403,7 @@ function drop(event) {
         </div>
       </div>
       <p :class="customCoverStatus ? 'tier-muted' : 'tier-screen-reader'" role="status">{{ customCoverStatus }}</p>
+      <p v-if="boardSources.has('igdb')" class="tier-muted">IGDB games use placeholders in downloaded PNGs. Automatic covers are unavailable for boards with IGDB games.</p>
       <p v-if="pngError" class="tier-error" role="alert">{{ pngError }}</p>
       <div v-if="coverError" class="tier-cover-status">
         <p v-if="coverError === 'conflict'" role="status">The saved board changed. Reopen it to update its cover.</p>
@@ -474,6 +479,9 @@ function drop(event) {
           </ul>
         </section>
       </div>
+      <TmdbAttribution v-if="boardSources.has('tmdb')" />
+      <RawgAttribution v-if="boardSources.has('rawg')" />
+      <IgdbAttribution v-if="boardSources.has('igdb')" />
       <p class="tier-screen-reader" role="status">{{ announcement }}</p>
     </template>
 
@@ -515,7 +523,7 @@ function drop(event) {
           <p>{{ version.board.allowedTypes.map(type => labels[type]).join(', ') }}</p>
           <dl><template v-for="tier in lanes(version.board)" :key="tier.id">
             <dt>{{ tier.name }} · {{ tier.color }}</dt>
-            <dd><ol v-if="tier.items.length"><li v-for="item in tier.items" :key="tierMediaKey(item)">{{ item.title }} · {{ labels[item.mediaType] }}<span v-if="item.source === CUSTOM_MEDIA_SOURCE"> · Custom<span v-if="item.year !== null"> · {{ item.year }}</span></span></li></ol><span v-else>Empty</span></dd>
+            <dd><ol v-if="tier.items.length"><li v-for="item in tier.items" :key="tierMediaKey(item)">{{ item.title }} · {{ labels[item.mediaType] }}<span v-if="gameVariant(item)"> · {{ gameVariant(item) }}</span><span v-if="item.source === CUSTOM_MEDIA_SOURCE"> · Custom<span v-if="item.year !== null"> · {{ item.year }}</span></span></li></ol><span v-else>Empty</span></dd>
           </template></dl>
         </section>
       </div>

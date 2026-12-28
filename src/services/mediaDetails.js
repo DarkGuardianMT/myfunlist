@@ -1,3 +1,4 @@
+import { isIgdbId, isIgdbCover } from '../domain/igdb.js'
 import { getMediaDetailPath } from '../domain/mediaIdentity.js'
 import { ApiError, request } from './apiClient.js'
 
@@ -40,6 +41,10 @@ const fields = {
     numberOfEpisodes: positiveInteger, seriesStatus: text(256), originalTitle: text(2048), originalLanguage: text(32) },
   game: { releaseDate: date, platforms: names, developers: names, publishers: names },
 }
+const igdbFields = {
+  ...fields.game, gameType: text(256), versionTitle: text(512),
+  parentGameId: isIgdbId, parentGameTitle: text(512), versionParentId: isIgdbId, versionParentTitle: text(512),
+}
 const sharedFields = { artworkImage: image, backdropImage: image, description: text(20000), genres: names }
 const openLibraryFields = {
   editionId: value => typeof value === 'string' && /^OL[1-9][0-9]{0,28}M$/.test(value),
@@ -62,14 +67,19 @@ function publicFields(input, validators) {
   return result
 }
 
-export async function fetchMediaDetail(identity, { requestImpl = request } = {}) {
+export async function fetchMediaDetail(identity, { requestImpl = request, accountId } = {}) {
   const path = getMediaDetailPath(identity)
   if (!path) throw new ApiError('Media not found.', 404, 'not_found')
-  const data = await requestImpl(`/api/v1${path}`, { handleUnauthorized: false, timeoutMs: 11000 })
+  const igdb = identity.source === 'igdb'
+  const data = await requestImpl(`/api/v1${path}`, { handleUnauthorized: false, timeoutMs: 11000,
+    ...(igdb && { cache: 'no-store', headers: { 'X-Account-Id': accountId } }),
+  })
   if (!isObject(data) || !isObject(data.details) || !text(512)(data.title)
     || data.source !== identity.source || data.mediaType !== identity.mediaType || data.sourceId !== identity.sourceId) {
     throw invalid()
   }
+  if (igdb && (data.artworkImage !== undefined && !isIgdbCover(data.artworkImage, true)
+    || data.backdropImage !== undefined || data.savedSummary !== undefined && data.savedSummary !== true)) throw invalid()
   const openLibrary = data.source === 'open-library'
   if (openLibrary && (data.details.editionId !== data.sourceId || !openLibraryFields.workId(data.details.workId)
     || data.metadataSource !== 'persisted-search'
@@ -79,8 +89,9 @@ export async function fetchMediaDetail(identity, { requestImpl = request } = {})
   // Alleen het publieke contract mag in de detailpagina en de gedeelde cache terechtkomen.
   return {
     source: data.source, mediaType: data.mediaType, sourceId: data.sourceId, title: data.title,
-    details: publicFields(data.details, openLibrary ? openLibraryFields : fields[data.mediaType]),
+    details: publicFields(data.details, openLibrary ? openLibraryFields : igdb ? igdbFields : fields[data.mediaType]),
     ...(openLibrary ? { metadataSource: 'persisted-search' } : {}),
+    ...(igdb && data.savedSummary ? { savedSummary: true } : {}),
     ...publicFields(data, sharedFields),
   }
 }

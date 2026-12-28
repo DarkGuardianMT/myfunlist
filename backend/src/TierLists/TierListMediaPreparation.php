@@ -39,6 +39,9 @@ final class TierListMediaPreparation
         $type = $identity['mediaType'];
         $sourceId = $identity['sourceId'];
         self::requireType($allowedTypes, $type);
+        if ($source === 'igdb') {
+            throw TierListDraft::invalid('source', 'IGDB preparation is unavailable.');
+        }
         if ($source === 'open-library') {
             $this->openLibrary->requireResolution($user->id);
         }

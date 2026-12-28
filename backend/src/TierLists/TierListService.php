@@ -81,6 +81,18 @@ final class TierListService
             $this->retainRemovedTierItems($draft, $lanes);
             $items = array_filter(array_merge($draft['unranked'], ...array_column($draft['tiers'], 'items')),
                 static fn (array $item): bool => $item['source'] !== TierListCustomMedia::SOURCE);
+            // Alleen een bestaande plaatsing op dit vergrendelde bord mag worden verplaatst.
+            $existingIgdb = [];
+            foreach ($lanes as $lane) {
+                foreach ($lane['items'] as $item) {
+                    if ($item['source'] === 'igdb') $existingIgdb[$item['sourceId']] = true;
+                }
+            }
+            foreach ($items as $item) {
+                if ($item['source'] === 'igdb' && !isset($existingIgdb[$item['sourceId']])) {
+                    throw TierListDraft::invalid('items', 'New IGDB placements are unavailable.');
+                }
+            }
             $ids = (new MediaRepository($this->connection()))->findIdsByIdentities($items);
             foreach ($items as $item) {
                 if (!isset($ids[TierListDraft::identityKey($item)])) {
@@ -118,6 +130,10 @@ final class TierListService
             $sources = [];
             foreach ($lanes as $lane) {
                 foreach ($lane['items'] as $item) {
+                    // De herkomst van pixels in een aangeleverde PNG is niet verifieerbaar.
+                    if ($item['source'] === 'igdb') {
+                        throw TierListDraft::invalid('cover', 'Automatic covers are unavailable for boards with IGDB items.');
+                    }
                     if ($item['artworkImage'] !== null && in_array($item['source'], ['tmdb', 'rawg'], true)) {
                         $sources[$item['source']] = true;
                     }

@@ -13,6 +13,7 @@ final class ProviderException extends RuntimeException
         public readonly string $errorCode,
         string $message,
         public readonly int $retryAfter = 0,
+        public readonly ?int $upstreamStatus = null,
     ) {
         parent::__construct($message);
     }

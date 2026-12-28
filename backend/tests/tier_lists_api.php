@@ -284,12 +284,15 @@ namespace MyFunList\Infrastructure {
 }
 
 namespace {
+    use MyFunList\Domain\IgdbPresentation;
+    use MyFunList\Domain\MediaRules;
     use MyFunList\Http\Application;
     use MyFunList\Http\JsonResponse;
     use MyFunList\Infrastructure\Database;
     use MyFunList\Infrastructure\PhpSession;
     use MyFunList\Provider\CurlProviderHttpClient;
     use MyFunList\Provider\ProviderException;
+    use MyFunList\TierLists\TierListMedia;
 
     function check(bool $condition, string $message): void
     {
@@ -464,7 +467,8 @@ namespace {
         request($app, 'POST', $prepare, '{broken', 400);
         request($app, 'POST', $prepare, str_repeat(' ', 1025), 413);
         $edition = ['source' => 'open-library', 'mediaType' => 'book', 'sourceId' => 'OL202M'];
-        foreach ([$movie + ['title' => 'untrusted'], array_replace($movie, ['sourceId' => ' 1']),
+        $igdbIdentity = ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => '90'];
+        foreach ([$igdbIdentity, $movie + ['title' => 'untrusted'], array_replace($movie, ['sourceId' => ' 1']),
             array_replace($movie, ['mediaType' => 'book']), array_replace($edition, ['sourceId' => 'OL202W'])] as $invalid) {
             request($app, 'POST', $prepare, $invalid, 422);
         }
@@ -611,9 +615,34 @@ namespace {
             'Explicit removal from a deleted tier retains the other media in order.');
         check($connection->media === $catalogue && CurlProviderHttpClient::$calls === $calls,
             'Custom writes must leave the shared catalogue and provider traffic untouched.');
+        $beforeIgdb = $checks;
+        check(MediaRules::supports('igdb', 'game') && !MediaRules::supports('igdb', 'movie')
+            && MediaRules::isValidSourceId('igdb', '2147483647'), 'IGDB identities apply to games only.');
+        foreach (['0', '-1', '01', ' 1', "1\n", '2147483648', '1e3'] as $badId) {
+            check(!MediaRules::isValidSourceId('igdb', $badId), 'An invalid IGDB source ID was accepted.');
+        }
+        $cover = 'https://images.igdb.com/igdb/image/upload/t_cover_big/coFixture.jpg';
+        $row = ['source' => 'igdb', 'media_type' => 'game', 'source_id' => '90', 'title' => 'Quake'];
+        $fields = ['gameType' => 'Port', 'versionTitle' => 'Fixture', 'coverImage' => $cover, 'private' => 'hidden'];
+        $_ENV['IGDB_ENABLED'] = 'false';
+        $_ENV['IGDB_PUBLIC_DISPLAY_ENABLED'] = 'true';
+        $expectedCard = $igdbIdentity + ['title' => 'Quake', 'artworkImage' => null, 'gameType' => 'Port', 'versionTitle' => 'Fixture'];
+        check(!IgdbPresentation::publicDisplay() && TierListMedia::card($row, $fields) === $expectedCard,
+            'Paused IGDB must keep the saved variant while suppressing all image references.');
+        $_ENV['IGDB_ENABLED'] = 'true';
+        check(TierListMedia::card($row, $fields) === array_replace($expectedCard, ['artworkImage' => $cover]),
+            'A valid IGDB card uses native artwork and omits unrelated metadata.');
+        foreach ([$cover . '?secret=1', $cover . "\n", str_replace('coFixture', '../coFixture', $cover),
+            str_replace('images.', 'images.fake.', $cover), 'https://example.test/cover.jpg'] as $badCover) {
+            check(IgdbPresentation::cover($badCover) === null, 'Stored IGDB images require a canonical URL.');
+        }
+        check(IgdbPresentation::metadata(['gameType' => [], 'parentGameId' => '05', 'genres' => ['ok', null],
+            'platforms' => ['PC'], 'releaseDate' => '2024-02-31', 'backdropImage' => $cover]) === ['platforms' => ['PC']],
+            'Malformed saved fields and unsupported artwork must not leak into IGDB readers.');
         echo "Tier Lists API checks passed ({$initialChecks} assertions; no database or network I/O).\n";
         echo "Tier Lists preparation API checks passed ({$preparationChecks} assertions; no database or network I/O).\n";
-        echo 'Tier Lists custom media API checks passed (', $checks - $beforeCustom, " assertions; no database or network I/O).\n";
+        echo 'Tier Lists custom media API checks passed (', $beforeIgdb - $beforeCustom, " assertions; no database or network I/O).\n";
+        echo 'IGDB reader checks passed (', $checks - $beforeIgdb, " assertions; no database or network I/O).\n";
     } finally {
         if (session_status() === PHP_SESSION_ACTIVE) {
             $_SESSION = [];

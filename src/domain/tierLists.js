@@ -1,3 +1,4 @@
+import { isIgdbCover } from './igdb.js'
 import { isSupportedMediaIdentity } from './mediaIdentity.js'
 import { CUSTOM_MEDIA_SOURCE, customMediaCard, isCustomTierMedia, tierMediaKey } from './tierListCustomMedia.js'
 import { PALETTE, MAX_TIERS, lanes } from '../../prototypes/tier-lists/board.js'
@@ -53,6 +54,11 @@ export function catalogueCard(value) {
   if (!isSupportedMediaIdentity(value) || typeof value.title !== 'string' || !value.title.trim()
     || [...value.title].length > 512 || /\p{Cc}/u.test(value.title)
     || (value.artworkImage !== null && !image(value.artworkImage))) return null
+  if (value.source === 'igdb') {
+    return { ...mediaIdentity(value), title: value.title,
+      artworkImage: isIgdbCover(value.artworkImage) ? value.artworkImage : null,
+      gameType: text(value.gameType, 256), versionTitle: text(value.versionTitle, 512) }
+  }
   return { ...mediaIdentity(value), title: value.title, artworkImage: value.artworkImage }
 }
 
@@ -143,6 +149,10 @@ export function boardContent(board) {
 }
 
 export function boardSave(draft, saved) {
+  const existing = new Set(lanes(saved).flatMap(tier => tier.items.map(tierMediaKey)))
+  if (lanes(draft).some(tier => tier.items.some(item => item.source === 'igdb' && !existing.has(tierMediaKey(item))))) {
+    throw new Error('Adding IGDB games is unavailable.')
+  }
   const content = boardContent(draft)
   const placed = new Set(lanes(draft).flatMap(tier => tier.items.map(tierMediaKey)))
   const kept = new Set(content.tiers.map(tier => tier.key))

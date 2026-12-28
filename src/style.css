@@ -800,6 +800,7 @@ a:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.igdb-attribution,
 .rawg-attribution {
   max-width: 39rem;
   margin-top: 2rem;
@@ -810,6 +811,7 @@ a:focus-visible {
   padding-top: 1.25rem;
 }
 
+.igdb-attribution a,
 .rawg-attribution a {
   color: var(--color-primary-ink);
   font-weight: 700;

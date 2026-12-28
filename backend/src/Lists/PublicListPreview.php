@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MyFunList\Lists;
 
+use MyFunList\Domain\IgdbPresentation;
 use MyFunList\Infrastructure\ListShareRepository;
 use MyFunList\Infrastructure\TierListCoverRepository;
 use MyFunList\TierLists\TierListMedia;
@@ -17,11 +18,14 @@ final class PublicListPreview
         $ids = array_column($rows, 'id');
         $artwork = [];
         foreach ($repository->publicArtwork($kind, $ids) as $row) {
+            if ($row['source'] === 'igdb' && !IgdbPresentation::publicDisplay()) continue;
             $metadata = json_decode($row['metadata'] ?? '{}', true);
-            $image = TierListMedia::safeImage($row['custom_artwork'])
-                ?? TierListMedia::safeImage($metadata['coverImage'] ?? null)
-                ?? TierListMedia::safeImage($metadata['posterImage'] ?? null)
-                ?? TierListMedia::safeImage($metadata['artworkImage'] ?? null);
+            $image = $row['source'] === 'igdb'
+                ? IgdbPresentation::cover($metadata['coverImage'] ?? $metadata['artworkImage'] ?? null)
+                : TierListMedia::safeImage($row['custom_artwork'])
+                    ?? TierListMedia::safeImage($metadata['coverImage'] ?? null)
+                    ?? TierListMedia::safeImage($metadata['posterImage'] ?? null)
+                    ?? TierListMedia::safeImage($metadata['artworkImage'] ?? null);
             if ($image !== null) {
                 $artwork[$row['list_id']][] = [
                     'artworkImage' => $image,

@@ -2,6 +2,10 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## IGDB provider and compatibility candidate
+
+The first Games stage keeps RAWG identities and the default search intact. IGDB has an independent source key, server-only application credentials, shared admission and gated exact reads. The existing schema supports saved summaries and board identities. Generated PNGs exclude IGDB material, and mixed boards cannot upload automatic covers. The Games selector, new saves, duplicate hints and broader portrait layout remain future work. [Activation and rollback](DEVELOPMENT.md#igdb-games-pilot)
+
 ## Discover search preview candidate
 
 Discover adds a five-match preview backed by the existing result cache, with a shared TMDB request budget for debounced Movies and TV Shows searches. An explicit submission can use a matching preview or join its request. All, Books and Games preview from eligible cache entries. Open Library keeps its existing submission flow. [Preview behavior and budget](DISCOVER_PROVIDER_STATE.md#search-preview)

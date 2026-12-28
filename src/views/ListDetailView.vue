@@ -1,4 +1,6 @@
 <script setup>
+import { gameVariant } from '../domain/igdb.js'
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import GuestAuthActions from '../components/GuestAuthActions.vue'
@@ -61,8 +63,7 @@ const filteredItems = computed(() => {
   const availableIds = new Set(availableItems.value.map((item) => item.userMedia.id))
   return matchingLibraryItems.value.filter((item) => availableIds.has(item.userMedia.id))
 })
-const hasTmdbMedia = computed(() => selectedItems.value.some((item) => item.media.source === 'tmdb'))
-const hasGames = computed(() => selectedItems.value.some((item) => item.media.mediaType === 'game'))
+const selectedSources = computed(() => new Set(selectedItems.value.map(item => item.media.source)))
 useBrowsingReady('/lists', computed(() => !isDetailLoading.value && !isLibraryLoading.value))
 
 async function loadCurrentList() {
@@ -273,12 +274,13 @@ async function removeSelected(item) {
           <select id="list-library-item" v-model="selectedLibraryId" required :disabled="isAdding">
             <option value="">Choose an item</option>
             <option v-for="item in filteredItems" :key="item.userMedia.id" :value="item.userMedia.id">
-              {{ item.media.title }} ({{ item.media.mediaType }})
+              {{ item.media.title }} ({{ item.media.mediaType }}){{ item.media.source === 'igdb' ? ' · IGDB ' + gameVariant(item.media) : '' }}
             </option>
           </select>
           <p v-if="!filteredItems.length" class="list-filter-empty" role="status">{{ matchingLibraryItems.length ? 'All matching Library items are already in this list.' : 'No Library items match this filter.' }}</p>
           <button type="submit" :disabled="isAdding || !selectedLibraryId || !filteredItems.some((item) => item.userMedia.id === selectedLibraryId)">{{ isAdding ? 'Adding…' : 'Add to list' }}</button>
         </form>
+        <IgdbAttribution v-if="!selectedSources.has('igdb') && filteredItems.some(item => item.media.source === 'igdb')" />
       </details>
 
       <section aria-labelledby="list-items-heading">
@@ -290,8 +292,9 @@ async function removeSelected(item) {
           <ListMediaCard v-for="item in selectedItems" :key="item.userMedia.id"
             :item="item" :busy="busyItemId === item.userMedia.id" @remove="removeSelected" />
         </div>
-        <TmdbAttribution v-if="hasTmdbMedia" />
-        <RawgAttribution v-if="hasGames" />
+        <TmdbAttribution v-if="selectedSources.has('tmdb')" />
+        <RawgAttribution v-if="selectedSources.has('rawg')" />
+        <IgdbAttribution v-if="selectedSources.has('igdb')" />
       </section>
     </template>
   </div>

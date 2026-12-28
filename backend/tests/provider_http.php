@@ -12,16 +12,19 @@ namespace MyFunList\Provider {
         public static array $options = [];
         public static array $headers = [];
         public static int $now = 0;
+        public static string $url = '';
     }
 
     function curl_init(string $url): \CurlHandle|false
     {
+        ScriptedCurl::$url = $url;
+        ScriptedCurl::$options = [];
         return \curl_init($url);
     }
 
     function curl_setopt_array(\CurlHandle $handle, array $options): bool
     {
-        ScriptedCurl::$options = $options;
+        ScriptedCurl::$options = $options + ScriptedCurl::$options;
         return true;
     }
 
@@ -149,6 +152,41 @@ namespace {
         throw new RuntimeException('Expected an incomplete provider response.');
     } catch (ProviderException $exception) {
         verifyProviderHttp($exception->retryAfter === 172800, 'Retain the upstream retry instruction after a body timeout.');
+    }
+    ScriptedCurl::$timeout = false;
+    ScriptedCurl::$headers = [];
+    ScriptedCurl::$status = 200;
+    ScriptedCurl::$body = '{"token_type":"bearer"}';
+    $deadline = hrtime(true) + 2_000_000_000;
+    $client->twitchToken('fixture', 'fixture&secret', $deadline);
+    $options = ScriptedCurl::$options;
+    verifyProviderHttp(ScriptedCurl::$url === 'https://id.twitch.tv/oauth2/token'
+        && $options[CURLOPT_POSTFIELDS] === 'client_id=fixture&client_secret=fixture%26secret&grant_type=client_credentials'
+        && $options[CURLOPT_TIMEOUT_MS] <= 2000 && !$options[CURLOPT_FOLLOWLOCATION],
+        'Twitch must use a bounded form POST without credentials in the URL.');
+    ScriptedCurl::$body = '[{"id":42}]';
+    verifyProviderHttp($client->igdbGames('fixture', 'opaque', 'fields id;', $deadline) === [['id' => 42]]
+        && ScriptedCurl::$url === 'https://api.igdb.com/v4/games'
+        && ScriptedCurl::$options[CURLOPT_POSTFIELDS] === 'fields id;'
+        && in_array('Authorization: Bearer opaque', ScriptedCurl::$options[CURLOPT_HTTPHEADER], true)
+        && in_array('Client-ID: fixture', ScriptedCurl::$options[CURLOPT_HTTPHEADER], true),
+        'IGDB requires a list response and fixed authenticated endpoint.');
+    foreach ([[200, 502], [401, 503], [404, 502]] as [$status, $expected]) {
+        ScriptedCurl::$status = $status;
+        ScriptedCurl::$body = '{"error":"private text"}';
+        try {
+            $client->igdbGames('fixture', 'opaque', 'fields id;', $deadline);
+            throw new RuntimeException('Unexpected IGDB response accepted.');
+        } catch (ProviderException $error) {
+            verifyProviderHttp($error->status === $expected && ($status !== 401 || $error->upstreamStatus === 401)
+                && !str_contains($error->getMessage(), 'private'), 'Wrong IGDB error mapping.');
+        }
+    }
+    try {
+        $client->twitchToken('fixture', 'fixture', hrtime(true) - 1);
+        throw new RuntimeException('Expired deadline accepted.');
+    } catch (ProviderException $error) {
+        verifyProviderHttp($error->status === 503, 'Timeout setup must fail closed.');
     }
     echo 'Provider HTTP checks passed (', $checks, " assertions; no network requests).\n";
 }

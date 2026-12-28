@@ -266,7 +266,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   function addToDraft(media) {
-    if (!draftEditable() || includedKeys.value.size >= MAX_BOARD_ITEMS) return false
+    if (media?.source === 'igdb' || !draftEditable() || includedKeys.value.size >= MAX_BOARD_ITEMS) return false
     const added = addMedia(draft.value, media)
     if (added) savedMessage.value = ''
     return added
@@ -287,7 +287,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   async function prepare(media, pickerIsCurrent = () => true) {
-    if (!draft.value || !saved.value || preparationBlocked() || includedKeys.value.has(getMediaKey(media))
+    if (media?.source === 'igdb' || !draft.value || !saved.value || preparationBlocked() || includedKeys.value.has(getMediaKey(media))
       || !draft.value.allowedTypes.includes(media?.mediaType) || includedKeys.value.size >= MAX_BOARD_ITEMS) return false
     const boardIsCurrent = operation()
     const isCurrent = () => boardIsCurrent() && pickerIsCurrent()

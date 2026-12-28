@@ -60,7 +60,7 @@ async function mutate(action, failureMessage, restoreControl = () => {}) {
 }
 
 function add() {
-  if (libraryItem.value || !isSupportedMediaIdentity(props.media)) return
+  if (libraryItem.value || props.media.source === 'igdb' || !isSupportedMediaIdentity(props.media)) return
   const { source, mediaType, sourceId } = props.media
   return mutate(async () => {
     const result = await addLibraryItem({ source, mediaType, sourceId })
@@ -113,6 +113,7 @@ function remove(item) {
       @rating-change="changeRating"
       @remove="remove"
     />
+    <p v-else-if="media.source === 'igdb'">Adding IGDB games is unavailable.</p>
     <LibraryAddButton
       v-else
       :media="media"

@@ -1,5 +1,6 @@
 import { lanes, UNRANKED } from '../../prototypes/tier-lists/board.js'
 import { CUSTOM_MEDIA_SOURCE, CUSTOM_MEDIA_TYPES } from '../domain/tierListCustomMedia.js'
+import { usesIgdbHost } from '../domain/igdb.js'
 import { TIER_LIST_COVER } from '../domain/tierLists.js'
 
 const WIDTH = 1280
@@ -44,6 +45,15 @@ function wrapText(context, text, width) {
   return lines
 }
 
+// Verwijder IGDB-gegevens vóór tekstmeting, initialen en het laden van afbeeldingen.
+function exportItem(item) {
+  if (item.source === 'igdb') return { mediaType: 'game', title: 'Game', artworkImage: null }
+  if (item.artworkImage && usesIgdbHost(item.artworkImage)) {
+    return { ...item, artworkImage: null }
+  }
+  return item
+}
+
 function layoutBoard(context, board, root) {
   const style = getComputedStyle(root)
   const value = name => style.getPropertyValue(name).trim()
@@ -73,7 +83,7 @@ function layoutBoard(context, board, root) {
     const cards = []
     let rowY = top + INSET
     for (let index = 0; index < lane.items.length; index += COLUMNS) {
-      const row = lane.items.slice(index, index + COLUMNS).map((item, column) => {
+      const row = lane.items.slice(index, index + COLUMNS).map(exportItem).map((item, column) => {
         const name = paragraph(item.title, COVER_WIDTH, 17, 22, 650)
         const tags = [CUSTOM_MEDIA_TYPES[item.mediaType], item.source === CUSTOM_MEDIA_SOURCE ? 'Custom' : null, item.year]
         const metadata = paragraph(tags.filter(Boolean).join(' · '), COVER_WIDTH, 14, 19, 400)
@@ -337,7 +347,7 @@ export async function renderTierListCover(board, signal) {
     }
     paintText(context, { font, lines, lineHeight: 25 }, margin + 13, y + Math.floor((rowHeight - lines.length * 25) / 2), colors.text)
 
-    const cards = tier.items.slice(0, maxCards).map((item, index) => ({
+    const cards = tier.items.slice(0, maxCards).map(exportItem).map((item, index) => ({
       x: margin + rail + 12 + index * (cardWidth + gap),
       y: y + Math.floor((rowHeight - cardHeight) / 2),
       radius: 5, artworkImage: thumbnailArtwork(item), placeholder: Array.from(item.title.trim()).slice(0, 2).join('').toUpperCase(),

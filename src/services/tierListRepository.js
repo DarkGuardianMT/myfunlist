@@ -73,6 +73,7 @@ export function tierListRepository(requestImpl = request) {
     },
     async prepare(id, item, isCurrent) {
       const identity = mediaIdentity(item)
+      if (identity.source === 'igdb') throw new Error('Preparing IGDB games is unavailable.')
       const card = catalogueCard(await send(`${path(id)}/media/prepare`, { method: 'POST', body: identity, isCurrent }))
       if (!card || getMediaKey(card) !== getMediaKey(identity)) throw invalid()
       return card

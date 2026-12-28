@@ -6,6 +6,8 @@ namespace MyFunList\Infrastructure;
 
 use InvalidArgumentException;
 use JsonException;
+use MyFunList\Domain\IgdbPresentation;
+use MyFunList\Domain\MediaRules;
 use PDO;
 use stdClass;
 use UnexpectedValueException;
@@ -67,6 +69,26 @@ SQL);
         ]);
 
         return $this->hydrate($statement->fetch());
+    }
+
+    public function findOwnedIgdb(string $userId, string $sourceId): ?array
+    {
+        if (!MediaRules::isValidSourceId('igdb', $sourceId)) return null;
+        $statement = $this->connection->prepare(<<<'SQL'
+SELECT m.id, m.source, m.media_type, m.source_id, m.title, m.metadata
+FROM media m
+WHERE m.source = 'igdb' AND m.media_type = 'game' AND m.source_id = ?
+  AND (EXISTS (SELECT 1 FROM user_media u WHERE u.media_id = m.id AND u.user_id = ?)
+    OR EXISTS (SELECT 1 FROM tier_list_items i JOIN tier_lists l ON l.id = i.list_id
+               WHERE i.media_id = m.id AND l.user_id = ?))
+SQL);
+        $statement->execute([$sourceId, $userId, $userId]);
+        $row = $this->hydrate($statement->fetch());
+        if ($row === null || $row['source'] !== 'igdb' || $row['media_type'] !== 'game' || $row['source_id'] !== $sourceId) {
+            return null;
+        }
+        return ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => $sourceId, 'title' => $row['title']]
+            + IgdbPresentation::metadata($row['metadata']);
     }
 
     public function findIdsByIdentities(array $identities): array
