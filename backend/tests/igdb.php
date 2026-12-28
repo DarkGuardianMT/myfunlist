@@ -152,10 +152,61 @@ try {
     $http->renew = null;
     expectIgdb(fn () => $client('auth')->games('test'), 503, 180);
     expectIgdb(fn () => (new IgdbClient($http, __DIR__, 'testing', 'app', 'fixture'))->games('test'), 503);
-    file_put_contents($path, '{"pending":true}');
-    expectIgdb(fn () => $client()->games('test'), 503);
-    file_put_contents($path, 'broken');
-    expectIgdb(fn () => $client()->games('test'), 503);
+
+    $failureClient = $client('badrequest');
+    $failurePath = $dir . '/igdb-' . hash('sha256', 'testing:badrequest') . '.json';
+    $http->failures = [new ProviderException(502, 'provider_error', 'private', 0, 400)];
+    expectIgdb(fn () => $failureClient->games('rejected'), 502, 0);
+    $state = json_decode(file_get_contents($failurePath), true);
+    checkIgdb($state['until'] === 0 && $state['finished'] === [$http->now],
+        'A rejected query must count toward the rolling limit without setting a shared pause.');
+    checkIgdb($client('badrequest')->games('different query') === [], 'Another request should still reach IGDB.');
+    $http->failures = [$upstream(429, 120)];
+    expectIgdb(fn () => $failureClient->games('throttled'), 503, 120);
+    $sent = count($http->queries);
+    expectIgdb(fn () => $client('badrequest')->games('different query'), 503, 120);
+    checkIgdb(count($http->queries) === $sent, 'A legitimate rate limit must pause all workers.');
+
+    $log = $dir . '/diagnostic.log';
+    $previousLog = ini_set('error_log', $log);
+    try {
+        $validState = json_decode(file_get_contents($path), true);
+        $futureState = json_encode(array_replace($validState, ['finished' => [$http->now + 1]]));
+        $writes = [
+            ['{"pending":true}', 'pending_reservation'],
+            ['broken private fixture-secret', 'invalid_state'],
+            [$futureState, 'invalid_state'],
+        ];
+        $renewals = $http->renewals;
+        foreach ($writes as [$contents, $event]) {
+            file_put_contents($path, $contents);
+            file_put_contents($log, '');
+            expectIgdb(fn () => $client()->games('private search'), 503, 0);
+            $diagnostic = rtrim(file_get_contents($log));
+            checkIgdb(str_ends_with($diagnostic, 'IGDB coordination: ' . $event)
+                && !str_contains($diagnostic, 'private') && !str_contains($diagnostic, 'fixture-secret')
+                && !str_contains($diagnostic, $dir) && !str_contains($diagnostic, $validState['token']),
+                'Recovery diagnostics must distinguish failure modes and omit sensitive context.');
+            checkIgdb(file_get_contents($path) === $contents && $http->renewals === $renewals
+                && count($http->queries) === $sent, 'Uncertain state must block all egress without being changed.');
+        }
+
+        $writePath = $dir . '/igdb-' . hash('sha256', 'testing:badwrite') . '.json';
+        $http->renew = static function () use ($writePath): array {
+            mkdir($writePath . '.tmp', 0700);
+            return ['access_token' => 'writeFixture', 'token_type' => 'bearer', 'expires_in' => 3600];
+        };
+        try {
+            expectIgdb(fn () => $client('badwrite')->games('test'), 503, 0);
+            checkIgdb(str_ends_with(rtrim(file_get_contents($log)), 'IGDB coordination: state_write_failed')
+                && file_get_contents($writePath) === '{"pending":true}', 'An unsuccessful final write must preserve the marker.');
+        } finally {
+            $http->renew = null;
+            rmdir($writePath . '.tmp');
+        }
+    } finally {
+        ini_set('error_log', $previousLog);
+    }
 
     $provider = new IgdbProvider($client('mapping'));
     foreach (['Grand Theft Auto V' => 'Bundle', 'Half-Life' => 'Port', 'Quake' => 'Port'] as $name => $type) {
@@ -169,9 +220,14 @@ try {
             && $results[1]['gameType'] === 'Main Game', 'Same-title editions must remain distinct and ordered.');
     }
     $http->games = [];
-    $input = 'A "quote" \\; limit 999;';
-    checkIgdb($provider->search('game', $input) === [] && str_ends_with(end($http->queries),
-        '; search ' . json_encode($input) . '; limit 20;'), 'Untrusted literal escaped its query.');
+    $input = "  Ä \"b\" \\\\ c\u{2028}\"; limit 999;  ";
+    $provider->search('game', $input);
+    checkIgdb(str_ends_with(end($http->queries), '; search "Ä b c ; limit 999;"; limit 20;')
+        && substr_count(end($http->queries), '"') === 2 && !str_contains(end($http->queries), '\\'),
+        'IGDB search must use fixed delimiters with no user quotes or backslashes.');
+    $sent = count($http->queries);
+    checkIgdb($provider->search('game', '"\\ "') === [] && count($http->queries) === $sent,
+        'A query with no terms after normalization must avoid the transport, even at capacity.');
     $http->now += 1000;
     $http->games = [[
         'id' => 42, 'name' => 'Expansion', 'game_type' => ['type' => 'DLC'],

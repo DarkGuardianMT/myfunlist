@@ -111,7 +111,7 @@ final class CurlProviderHttpClient implements ProviderHttpClient, IgdbTransport
             throw new ProviderException(503, 'provider_unavailable', 'Media provider is unavailable.', $retryAfter, $status);
         }
         if ($status !== 200) {
-            throw new ProviderException(502, 'provider_error', 'Media provider could not resolve this item.', $retryAfter);
+            throw new ProviderException(502, 'provider_error', 'Media provider could not resolve this item.', $retryAfter, $status);
         }
 
         try {

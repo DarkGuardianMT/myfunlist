@@ -171,14 +171,14 @@ namespace {
         && in_array('Authorization: Bearer opaque', ScriptedCurl::$options[CURLOPT_HTTPHEADER], true)
         && in_array('Client-ID: fixture', ScriptedCurl::$options[CURLOPT_HTTPHEADER], true),
         'IGDB requires a list response and fixed authenticated endpoint.');
-    foreach ([[200, 502], [401, 503], [404, 502]] as [$status, $expected]) {
+    foreach ([[200, 502], [400, 502], [401, 503], [404, 502]] as [$status, $expected]) {
         ScriptedCurl::$status = $status;
         ScriptedCurl::$body = '{"error":"private text"}';
         try {
             $client->igdbGames('fixture', 'opaque', 'fields id;', $deadline);
             throw new RuntimeException('Unexpected IGDB response accepted.');
         } catch (ProviderException $error) {
-            verifyProviderHttp($error->status === $expected && ($status !== 401 || $error->upstreamStatus === 401)
+            verifyProviderHttp($error->status === $expected && $error->upstreamStatus === ($status === 200 ? null : $status)
                 && !str_contains($error->getMessage(), 'private'), 'Wrong IGDB error mapping.');
         }
     }

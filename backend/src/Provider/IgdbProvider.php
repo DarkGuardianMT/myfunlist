@@ -20,8 +20,11 @@ final class IgdbProvider implements MediaSearcher, MediaDetailResolver
         if ($mediaType !== 'game' || !preg_match('/^[^\p{Cc}]{1,200}$/uD', $query) || trim($query) === '') {
             throw self::invalid();
         }
-        $literal = json_encode($query, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        $rows = $this->client->games(self::FIELDS . '; search ' . $literal . '; limit 20;');
+        // APICalypse hoeft JSON-escapes niet te herkennen. Houd de aanhalingstekens vast en scheid zoektermen met spaties.
+        $terms = trim(preg_replace('/\p{Z}+/u', ' ', str_replace(['"', '\\'], ' ', $query)) ?? '');
+        if ($terms === '') return [];
+
+        $rows = $this->client->games(self::FIELDS . '; search "' . $terms . '"; limit 20;');
         if (!array_is_list($rows) || count($rows) > 20) throw self::invalid();
         $games = [];
         foreach ($rows as $row) {

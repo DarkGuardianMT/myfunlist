@@ -80,6 +80,10 @@ final class IgdbClient
             } catch (ProviderException $error) {
                 // Tel ook mislukte verzoeken. De exclusieve lock beschermt de gebruikte tokengeneratie.
                 $state['finished'][] = $this->now();
+                if ($error->upstreamStatus === 400 && $error->retryAfter === 0) {
+                    // Een geweigerde query zonder wachttijd geldt alleen voor deze aanvrager.
+                    throw new ProviderException(502, 'provider_error', 'Media provider rejected this request.');
+                }
                 if ($error->upstreamStatus === 401) {
                     $state['token'] = null;
                     $state['expires'] = 0;
@@ -124,21 +128,26 @@ final class IgdbClient
         $generation = hash_hmac('sha256', $this->clientId, $this->secret);
         $empty = ['generation' => $generation, 'token' => null, 'expires' => 0, 'until' => 0, 'finished' => []];
         clearstatcache(true, $path);
-        if (is_link($path)) throw self::unavailable();
+        if (is_link($path)) throw self::invalidState();
         if (!file_exists($path)) return $empty;
-        if (!is_file($path) || (DIRECTORY_SEPARATOR === '/' && (@fileperms($path) & 0777) !== 0600)) throw self::unavailable();
+        if (!is_file($path) || (DIRECTORY_SEPARATOR === '/' && (@fileperms($path) & 0777) !== 0600)) throw self::invalidState();
         $raw = @file_get_contents($path, length: 4097);
-        if (!is_string($raw) || strlen($raw) > 4096) throw self::unavailable();
+        if (!is_string($raw) || strlen($raw) > 4096) throw self::invalidState();
         $state = json_decode($raw, true, 4);
+        if ($state === ['pending' => true]) {
+            error_log('IGDB coordination: pending_reservation');
+            throw self::unavailable();
+        }
         if (!is_array($state) || array_keys($state) !== array_keys($empty)
             || !is_string($state['generation']) || !is_int($state['expires']) || $state['expires'] < 0
             || !is_int($state['until']) || $state['until'] < 0 || !is_array($state['finished'])
             || !array_is_list($state['finished']) || count($state['finished']) > 4
             || ($state['token'] === null ? $state['expires'] !== 0 : !self::validToken($state['token']))) {
-            throw self::unavailable();
+            throw self::invalidState();
         }
+        $now = $this->now();
         foreach ($state['finished'] as $at) {
-            if (!is_int($at) || $at < 0 || $at > $this->now()) throw self::unavailable();
+            if (!is_int($at) || $at < 0 || $at > $now) throw self::invalidState();
         }
         // Behoud de limieten bij rotatie van het geheim, maar gebruik het oude token niet opnieuw.
         if (!hash_equals($generation, $state['generation'])) {
@@ -152,7 +161,16 @@ final class IgdbClient
         $json = json_encode($state, JSON_THROW_ON_ERROR);
         $tmp = $path . '.tmp';
         if (is_link($tmp) || @file_put_contents($tmp, $json) !== strlen($json)
-            || !@chmod($tmp, 0600) || !@rename($tmp, $path)) throw self::unavailable();
+            || !@chmod($tmp, 0600) || !@rename($tmp, $path)) {
+            error_log('IGDB coordination: state_write_failed');
+            throw self::unavailable();
+        }
+    }
+
+    private static function invalidState(): ProviderException
+    {
+        error_log('IGDB coordination: invalid_state');
+        return self::unavailable();
     }
 
     private static function validToken(#[\SensitiveParameter] mixed $token): bool
