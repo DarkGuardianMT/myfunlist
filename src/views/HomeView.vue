@@ -1,4 +1,6 @@
 ﻿<script setup>
+import RawgAttribution from '../components/RawgAttribution.vue'
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { submitDiscoverSearch } from '../router/discoverSubmission.js'
@@ -28,6 +30,7 @@ const worlds = orderMediaCategories([
 const recent = computed(() => getVisibleLibraryItems(displayLibraryItems.value, 'all', 'all', 'recent'))
 const inProgress = computed(() => recent.value.filter(item => ['reading', 'watching', 'playing'].includes(item.userMedia.status)))
 const shelf = computed(() => (inProgress.value.length ? inProgress.value : recent.value).slice(0, 6))
+const shelfSources = computed(() => new Set(shelf.value.map(item => item.media.source)))
 
 async function loadHomeLibrary(force = false) {
   if (!currentUser.value || isAuthLoading.value) return
@@ -74,6 +77,8 @@ function search() {
       <div v-else-if="libraryError" class="home-state" role="alert"><p>Your Library could not be loaded.</p><button class="catalogue-retry" type="button" @click="loadHomeLibrary(true)">Try again</button></div>
       <div v-else-if="shelf.length" class="home-shelf"><HomeShelfCard v-for="item in shelf" :key="item.userMedia.id" :item="item" /></div>
       <div v-else class="home-state"><h3>Your next favourite belongs here.</h3><p>Find something you love and add it to your Library to start your collection.</p><RouterLink class="inline-link" to="/discover">Find something new →</RouterLink></div>
+      <RawgAttribution v-if="shelfSources.has('rawg')" />
+      <IgdbAttribution v-if="shelfSources.has('igdb')" />
     </section>
 
     <section v-if="cinema" aria-labelledby="cinema-preview-title">

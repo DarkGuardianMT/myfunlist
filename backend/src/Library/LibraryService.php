@@ -68,6 +68,7 @@ final class LibraryService
         string $sourceId,
         ?array $personalState = null,
     ): array {
+        self::requireAddableSource($source);
         $media = $this->media()->findByIdentity($source, $mediaType, $sourceId);
         if ($media !== null) {
             $existing = $this->entries()->findByMedia($user->id, $media['id']);
@@ -253,7 +254,16 @@ final class LibraryService
                 ['media' => 'Provide a supported source, media type, and source ID.']);
         }
 
+        self::requireAddableSource($source);
         return [$source, $type, $id];
+    }
+
+    private static function requireAddableSource(string $source): void
+    {
+        if ($source === 'igdb') {
+            throw new ApiException(422, 'validation_error', 'Check the supplied fields.',
+                ['media' => 'New IGDB Library entries are unavailable.']);
+        }
     }
 
     private static function changes(array $input, string $mediaType): array

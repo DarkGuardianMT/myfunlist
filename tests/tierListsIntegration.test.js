@@ -47,6 +47,25 @@ function workspace(t, api = {}, section = 'tier-lists-board') {
   return { context, state }
 }
 
+test('existing IGDB placements survive reordering with RAWG, while new placements and direct prepare stay blocked', async t => {
+  const port = { ...media('igdb', 'game', '123', 'Quake'), gameType: 'Port', versionTitle: 'Console' }
+  const original = media('rawg', 'game', '123', 'Quake')
+  const saved = board({ unranked: [port, original] })
+  assert.deepEqual(saved.unranked, [port, original])
+  const draft = structuredClone(saved)
+  draft.tiers[0].items.push(draft.unranked.shift())
+  const payload = boardSave(draft, saved)
+  assert.deepEqual(payload.tiers[0].items.at(-1), { source: 'igdb', mediaType: 'game', sourceId: '123' })
+  assert.equal(payload.unranked[0].source, 'rawg')
+  assert.throws(() => boardSave(draft, board()), /IGDB/)
+  const { state } = workspace(t)
+  await state.load()
+  assert.equal(state.addToDraft(port), false)
+  assert.equal(await state.prepare(port), false)
+  const api = tierListRepository(() => assert.fail('Unexpected request'))
+  await assert.rejects(api.prepare('1', port), /IGDB/)
+})
+
 test('board IDs stay within the unsigned string contract', () => {
   for (const id of ['1', '9007199254740993', '18446744073709551615']) assert.equal(isBoardId(id), true)
   for (const id of [1, '0', '01', '1\n', '1/2', '18446744073709551616']) assert.equal(isBoardId(id), false)

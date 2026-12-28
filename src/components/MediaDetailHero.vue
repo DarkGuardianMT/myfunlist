@@ -21,7 +21,7 @@ watch(() => props.media.backdropImage, () => { backdropFailed.value = false })
 </script>
 
 <template>
-  <header class="media-detail-hero" :data-type="media.mediaType">
+  <header class="media-detail-hero" :data-type="media.mediaType" :data-source="media.source">
     <div v-if="media.backdropImage && !backdropFailed" class="media-detail-hero__backdrop" aria-hidden="true">
       <img :key="media.backdropImage" :src="media.backdropImage" alt="" decoding="async" @error="backdropFailed = true" />
     </div>
@@ -54,11 +54,11 @@ watch(() => props.media.backdropImage, () => { backdropFailed.value = false })
 .media-detail-hero__backdrop { position: absolute; z-index: -1; inset: 0; height: 100%; pointer-events: none; opacity: 0.14; }
 .media-detail-hero__backdrop img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .media-detail-hero__body { display: grid; grid-template-columns: minmax(180px, var(--detail-art-width, 250px)) minmax(0, 1fr) minmax(240px, 300px); grid-template-areas: 'artwork identity actions' 'artwork genres actions' 'synopsis synopsis synopsis'; align-items: start; gap: 1.5rem 2rem; padding: clamp(1.5rem, 3vw, 3rem); }
-.media-detail-hero[data-type='game'] { --detail-art-width: 420px; }
+.media-detail-hero[data-source='rawg'] { --detail-art-width: 420px; }
 .media-detail-hero__body--text-only { grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); grid-template-areas: 'identity actions' 'genres actions' 'synopsis synopsis'; }
 .media-detail-hero__artwork { grid-area: artwork; overflow: hidden; background: var(--color-surface-soft); border: 1px solid var(--color-border); border-radius: var(--radius-card); box-shadow: var(--shadow-cover); }
 .media-detail-hero__artwork img { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: contain; }
-.media-detail-hero[data-type='game'] .media-detail-hero__artwork img { aspect-ratio: 16 / 9; }
+.media-detail-hero[data-source='rawg'] .media-detail-hero__artwork img { aspect-ratio: 16 / 9; }
 .media-detail-hero__content { grid-area: identity; min-width: 0; align-self: end; overflow-wrap: anywhere; }
 .media-detail-hero__type { margin: 0 0 1rem; color: var(--color-primary-ink); font-size: 0.75rem; font-weight: 650; letter-spacing: 0.14em; text-transform: uppercase; }
 h1 { margin: 0; font: 750 clamp(2rem, 3.8vw, 3.75rem)/1.08 var(--font-display); letter-spacing: -0.055em; }
@@ -89,11 +89,11 @@ h1 { margin: 0; font: 750 clamp(2rem, 3.8vw, 3.75rem)/1.08 var(--font-display); 
   .media-detail-hero__actions :deep(.media-detail-lists) { border-left: 0; padding-left: 0; border-top: 1px solid var(--color-border); padding-top: 1rem; }
   .media-detail-hero__synopsis { padding-top: 1.25rem; }
   .media-detail-hero__description { font-size: 0.9375rem; line-height: 1.8; }
-  .media-detail-hero[data-type='game'] .media-detail-hero__body { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'artwork' 'identity' 'genres' 'actions' 'synopsis'; }
+  .media-detail-hero[data-source='rawg'] .media-detail-hero__body { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'artwork' 'identity' 'genres' 'actions' 'synopsis'; }
 }
 @media (max-width: 360px) {
   .media-detail-hero__body { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'artwork' 'identity' 'genres' 'actions' 'synopsis'; padding: 1rem; }
   .media-detail-hero__artwork { width: 170px; max-width: 100%; justify-self: center; }
-  .media-detail-hero[data-type='game'] .media-detail-hero__artwork { width: 100%; }
+  .media-detail-hero[data-source='rawg'] .media-detail-hero__artwork { width: 100%; }
 }
 </style>

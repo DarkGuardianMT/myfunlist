@@ -11,7 +11,7 @@ const controls = /[\u0000-\u001f\u007f]/
 const discoverSources = { book: 'google-books', movie: 'tmdb', tv: 'tmdb', game: 'rawg' }
 
 export function discoverResultId(media, workId, all = false) {
-  if (!isSupportedMediaIdentity(media)) return undefined
+  if (!isSupportedMediaIdentity(media) || media.source === 'igdb') return undefined
   if (media.source === 'open-library' && !/^OL[1-9][0-9]{0,28}W$/.test(workId ?? '')) return undefined
   const id = media.source === 'open-library' ? `${workId}.${media.sourceId}` : media.sourceId
   return `result-${all ? `${media.mediaType}.` : ''}${id}`

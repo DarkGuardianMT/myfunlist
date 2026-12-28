@@ -87,6 +87,9 @@ export async function importLegacyItems(items, {
 } = {}) {
   const timestamp = new Date().toISOString()
   const chunks = progress ? [...progress.chunks] : importChunks(items.map((item) => toImportItem(item, timestamp)))
+  if (chunks.some(chunk => chunk.some(item => item.media.source.trim() === 'igdb'))) {
+    throw new Error('IGDB games cannot be imported.')
+  }
   const summary = progress ? { ...progress.summary }
     : { total: items.length, imported: 0, existing: 0, duplicate: 0, failed: 0, pending: items.length }
   const interrupted = () => new ApiError('Import interrupted.', 0, 'stale_request')

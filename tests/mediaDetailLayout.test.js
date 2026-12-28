@@ -34,9 +34,9 @@ function render(component, options) {
 function precedes(first, second) {
   assert.ok(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
 }
-async function detailPage(type, saved = false) {
+async function detailPage(type, saved = false, overrides = {}) {
   const calls = []
-  const source = mediaDetail(type, { description: longDescription })
+  const source = mediaDetail(type, { description: longDescription, ...overrides })
   const item = { media: source, userMedia: { id: '71', mediaKey: getMediaKey(source),
     status: getDefaultStatus(type), rating: 8.5, addedAt: '2026-01-01T00:00:00Z' } }
   globalThis.fetch = async (path, options = {}) => {
@@ -53,7 +53,7 @@ async function detailPage(type, saved = false) {
     { path: '/media/:mediaType/:source/:sourceId', name: 'media-detail', component: Detail },
     ...['/discover', '/login', '/register', '/lists'].map((path) => ({ path, component: { render: () => null } })),
   ] })
-  const identity = identities[type]
+  const identity = { ...identities[type], source: source.source }
   await router.push({ name: 'media-detail', params: identity })
   const view = render({ render: () => h(RouterView) }, { global: { plugins: [router] } })
   await flushPromises()
@@ -72,6 +72,30 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 after(() => dom.window.close())
+
+test('IGDB saved details retain exact variant, Library controls and linked credit without offering new adds', async () => {
+  currentUser.value = { id: '1' }
+  const game = { source: 'igdb', title: 'Quake', artworkImage: 'https://images.igdb.com/igdb/image/upload/t_cover_big/a.jpg',
+    details: { gameType: 'Port', versionTitle: 'Handheld', parentGameId: '51', parentGameTitle: 'Quake' }, savedSummary: true }
+  const { view } = await detailPage('game', true, game)
+  assert.equal(view.get('[data-field="gameType"] dd').text(), 'Port')
+  assert.equal(view.get('[data-field="versionTitle"] dd').text(), 'Handheld')
+  assert.equal(view.get('.igdb-attribution a').attributes('href'), 'https://www.igdb.com/')
+  assert.equal(view.find('.rawg-attribution').exists(), false)
+  assert.match(view.text(), /Saved IGDB summary/)
+  assert.match(view.text(), /Remove from Library/)
+  assert.match(view.text(), /Add to Custom List/)
+  currentUser.value = null
+  await flushPromises()
+  assert.doesNotMatch(view.text(), /Quake/)
+})
+
+test('IGDB detail without Library membership cannot create an entry', async () => {
+  currentUser.value = { id: '1' }
+  const { view } = await detailPage('game', false, { source: 'igdb', artworkImage: 'https://images.igdb.com/igdb/image/upload/t_cover_big/a.jpg' })
+  assert.match(view.text(), /Adding IGDB games is unavailable/)
+  assert.doesNotMatch(view.text(), /Add to Library|Add to Custom List/)
+})
 
 test('book identity shows complete authors next to the title while Details retains edition information', () => {
   const authors = Object.freeze(['J.R.R. Tolkien', 'A very long institutional author '.repeat(7)])

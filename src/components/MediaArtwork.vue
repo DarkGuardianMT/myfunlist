@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import { mediaArtwork } from '../domain/igdb.js'
 import { getMediaDetailRoute } from '../domain/mediaIdentity.js'
 import MediaTypeIcon from './MediaTypeIcon.vue'
 
@@ -14,7 +15,8 @@ const props = defineProps({
   noReferrer: { type: Boolean, default: false },
 })
 const failed = ref(false)
-const source = computed(() => props.media.coverImage || props.media.posterImage || props.media.artworkImage)
+const source = computed(() => mediaArtwork(props.media))
+const landscapeGame = computed(() => props.media.mediaType === 'game' && props.media.source !== 'igdb')
 const route = computed(() => props.linked && source.value && !failed.value ? getMediaDetailRoute(props.media) : null)
 const typeLabel = computed(() => ({ book: 'Book', movie: 'Movie', tv: 'TV show', game: 'Game' })[props.media.mediaType])
 const fallback = computed(() => props.fallbackLabel || ({ book: 'No cover', movie: 'No poster', tv: 'No poster', game: 'No artwork' })[props.media.mediaType] || 'No artwork')
@@ -22,10 +24,10 @@ watch(source, () => { failed.value = false })
 </script>
 
 <template>
-  <component :is="route ? RouterLink : 'div'" class="media-artwork" :class="{ 'media-artwork--landscape': landscape, 'media-artwork--game-portrait': media.mediaType === 'game' && !landscape }"
+  <component :is="route ? RouterLink : 'div'" class="media-artwork" :class="{ 'media-artwork--landscape': landscape && media.source !== 'igdb', 'media-artwork--game-portrait': landscapeGame && !landscape }"
     :data-type="media.mediaType" :to="route || undefined" :aria-label="route ? `View details for ${media.title}` : undefined">
     <template v-if="source && !failed">
-      <span v-if="media.mediaType === 'game' && !landscape && !noReferrer" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(source)})` }" aria-hidden="true" />
+      <span v-if="landscapeGame && !landscape && !noReferrer" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(source)})` }" aria-hidden="true" />
       <img class="media-artwork__image" :referrerpolicy="noReferrer ? 'no-referrer' : undefined" :src="source"
         :alt="alt || `Artwork for ${media.title}`" loading="lazy" decoding="async" @error="failed = true" />
     </template>

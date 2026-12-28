@@ -121,12 +121,27 @@ namespace MyFunList\RateLimit {
 
 namespace MyFunList\Provider {
     // De echte bootstrap en normalisatie draaien, maar er gaat geen verzoek naar een provider.
-    final class CurlProviderHttpClient implements ProviderHttpClient
+    final class CurlProviderHttpClient implements ProviderHttpClient, IgdbTransport
     {
         public static int $calls = 0;
 
         public function __construct(private readonly ?ProviderAdmission $admission = null)
         {
+        }
+
+        public function twitchToken(string $clientId, string $secret, int $deadlineNs): array
+        {
+            $this->admission->admit('id.twitch.tv');
+            self::$calls++;
+            return ['access_token' => 'fixture', 'expires_in' => 3600, 'token_type' => 'bearer'];
+        }
+
+        public function igdbGames(string $clientId, string $token, string $query, int $deadlineNs): array
+        {
+            if (session_status() !== PHP_SESSION_NONE) throw new \RuntimeException('Session held during IGDB request.');
+            $this->admission->admit('api.igdb.com');
+            self::$calls++;
+            return [['id' => 42, 'name' => 'Synthetic game']];
         }
 
         public function get(string $url, array $headers = []): array
@@ -350,6 +365,42 @@ namespace {
             $_SERVER['REMOTE_ADDR'] = '192.0.2.101';
             verifyMediaLimit($cinema->handle('GET', $cinemaPath)->status === 503 && $connection->admissions === $admissions,
                 'The provider-wide cooldown must prevent repeated admission attempts from other IPs.');
+
+            $_ENV['IGDB_ENABLED'] = 'false';
+            $_ENV['IGDB_TESTER_USER_IDS'] = '20';
+            $_ENV['IGDB_STATE_DIRECTORY'] = $fixture . '/cache';
+            $_ENV['IGDB_CLIENT_ID'] = 'fixture';
+            $_ENV['IGDB_CLIENT_SECRET'] = 'fixture-only';
+            $_COOKIE = [];
+            $calls = CurlProviderHttpClient::$calls;
+            $_GET = ['q' => 'Synthetic', 'provider' => 'igdb'];
+            $search = '/api/v1/discover/game';
+            $detail = '/api/v1/media/game/igdb/42';
+            verifyMediaLimit($app->handle('GET', $search)->status === 404 && $app->handle('GET', $detail)->status === 404
+                && $app->handle('GET', '/api/v1/discover/movie')->status === 422
+                && CurlProviderHttpClient::$calls === $calls, 'Disabled IGDB routes must not dispatch.');
+            $_ENV['IGDB_ENABLED'] = 'true';
+            verifyMediaLimit($app->handle('GET', $search)->status === 404, 'Anonymous searches must remain closed.');
+            session_id($eligibleCookie['myfunlist_session']);
+            $_COOKIE = $eligibleCookie;
+            $response = $app->handle('GET', $search);
+            verifyMediaLimit($response->status === 200 && json_decode($response->body(), true)['data'][0]['source'] === 'igdb'
+                && $app->handle('GET', $detail)->status === 200 && CurlProviderHttpClient::$calls === $calls + 3,
+                'Signed-in IGDB routes should share one token, with one admitted games call per read.');
+            $admission->forAccount('20', static fn () => $admission->admit('api.igdb.com'));
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.102';
+            verifyMediaLimit($app->handle('GET', $search)->status === 429 && CurlProviderHttpClient::$calls === $calls + 3,
+                'Account limits must survive network changes and apply before outbound IGDB work.');
+            $admission->forAccount('20', static fn () => $admission->admit('api.rawg.io'));
+            foreach (['21', '22', '23'] as $account) {
+                $_SERVER['REMOTE_ADDR'] = '203.0.113.' . $account;
+                try {
+                    $admission->forAccount($account, static fn () => $admission->admit('id.twitch.tv'));
+                    verifyMediaLimit($account !== '23', 'Fourth Twitch renewal unexpectedly admitted.');
+                } catch (\MyFunList\RateLimit\RateLimitExceeded $error) {
+                    verifyMediaLimit($account === '23' && $error->shared, 'Twitch needs its own shared renewal budget.');
+                }
+            }
         } finally {
             (new PhpSession())->close();
             foreach ([$fixture . '/sessions', $fixture . '/cache'] as $directory) {

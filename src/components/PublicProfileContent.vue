@@ -1,4 +1,5 @@
 <script setup>
+import IgdbAttribution from './IgdbAttribution.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 import ProfileAvatar from './ProfileAvatar.vue'
 import PublicListCard from './PublicListCard.vue'
@@ -150,6 +151,7 @@ onBeforeUnmount(() => {
             </nav>
             <TmdbAttribution v-if="sources.has('tmdb')" />
             <RawgAttribution v-if="sources.has('rawg')" />
+            <IgdbAttribution v-if="sources.has('igdb')" />
           </div>
         </template>
       </div>

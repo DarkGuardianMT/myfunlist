@@ -20,6 +20,7 @@
       "@php tests/database_safety.php",
       "@php tests/router.php",
       "@php tests/provider_http.php",
+      "@php tests/igdb.php",
       "@php tests/discovery.php",
       "@php tests/netherlands_cinema.php",
       "@php tests/open_library.php",
@@ -49,6 +50,7 @@
     ],
     "test:providers": [
       "@php tests/provider_http.php",
+      "@php tests/igdb.php",
       "@php tests/discovery.php",
       "@php tests/netherlands_cinema.php",
       "@php tests/open_library.php",

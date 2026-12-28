@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use DateTimeZone;
 use JsonException;
 use LogicException;
+use MyFunList\Domain\IgdbPresentation;
 use PDO;
 use stdClass;
 use UnexpectedValueException;
@@ -168,9 +169,10 @@ SQL);
             throw new UnexpectedValueException('Stored Library timestamp is invalid.');
         }
 
+        $fields = get_object_vars($metadata);
         $item = [
             'media' => [
-                ...get_object_vars($metadata),
+                ...($row['source'] === 'igdb' ? IgdbPresentation::metadata($fields) : $fields),
                 'source' => $row['source'],
                 'mediaType' => $row['media_type'],
                 'sourceId' => $row['source_id'],

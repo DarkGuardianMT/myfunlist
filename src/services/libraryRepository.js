@@ -44,7 +44,7 @@ export async function hasItem(media) {
 export async function addItem(media) {
   const version = repositoryVersion
   const key = getMediaKey(media)
-  if (!key) throw new Error('Invalid media type or identity')
+  if (!key || media.source.trim() === 'igdb') throw new Error('Invalid media type or identity')
   const result = await request('/api/v1/library', {
     method: 'POST',
     body: { media: { source: media.source, mediaType: media.mediaType, sourceId: media.sourceId } },

@@ -117,6 +117,24 @@ test('normal shell leaves Tier Lists navigation and requests disabled', async ({
 test.describe('isolated Tier Lists integration', () => {
   test.skip(!enabled, 'Opt in to the browser-only Tier Lists integration flag.')
 
+  test('mixed IGDB board keeps portrait artwork, independent credits and no automatic upload', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    const board = state.boards.get(boardId)
+    board.coverId = null
+    const artworkImage = 'https://images.igdb.com/igdb/image/upload/t_cover_big/coFixture.jpg'
+    sandbox.artwork[artworkImage] = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="135"></svg>'
+    board.tiers[0].items.unshift({ ...toCard(state.records.game[1]), source: 'igdb', artworkImage, gameType: 'Port' })
+    await page.goto('/tier-lists/' + boardId)
+    const port = page.locator('.tier-media-card').filter({ hasText: 'Port' })
+    await expect(port.locator('.media-artwork')).toHaveCSS('aspect-ratio', '2 / 3')
+    await expect(port.locator('img')).toHaveCSS('object-fit', 'contain')
+    await expect(port.locator('img')).toHaveJSProperty('naturalWidth', 100)
+    await expect(port.locator('.media-artwork__backdrop')).toHaveCount(0)
+    for (const source of ['igdb', 'rawg', 'tmdb']) await expect(page.locator('.' + source + '-attribution')).toBeVisible()
+    await checkLayout(page)
+    expect(sandbox.apiCalls).not.toContain('PUT ' + root + '/' + boardId + '/cover')
+  })
+
   test('generates covers from confirmed saves, retries separately, and uses the cover on all preview cards', async ({ page, context, sandbox }, info) => {
     const state = mockBoards(sandbox)
     const board = state.boards.get(boardId)

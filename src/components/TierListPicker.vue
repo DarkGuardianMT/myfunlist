@@ -55,7 +55,7 @@ const prepareSeconds = computed(() => Math.max(0, Math.ceil(((props.prepareCoold
 const searchSeconds = computed(() => Math.max(0, Math.ceil(((searchCooldowns.value[activeProvider.value] || 0) - now.value) / 1000)))
 const libraryResults = computed(() => {
   const query = libraryQuery.value.trim().toLocaleLowerCase()
-  return displayLibraryItems.value.map(entry => libraryCard(entry?.media)).filter(item => item
+  return displayLibraryItems.value.map(entry => libraryCard(entry?.media)).filter(item => item && item.source !== 'igdb'
     && props.allowedTypes.includes(item.mediaType) && (libraryType.value === 'all' || item.mediaType === libraryType.value)
     && item.title.toLocaleLowerCase().includes(query))
 })

@@ -1,4 +1,5 @@
 <script setup>
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ProfileAvatar from '../components/ProfileAvatar.vue'
@@ -236,6 +237,7 @@ onBeforeUnmount(() => {
         </nav>
         <TmdbAttribution v-if="sources.has('tmdb')" />
         <RawgAttribution v-if="sources.has('rawg')" />
+        <IgdbAttribution v-if="sources.has('igdb')" />
       </div>
     </div>
   </section>

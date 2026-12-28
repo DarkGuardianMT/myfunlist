@@ -6,6 +6,7 @@ namespace MyFunList\Lists;
 
 use Closure;
 use MyFunList\Auth\AuthenticatedUser;
+use MyFunList\Domain\IgdbPresentation;
 use MyFunList\Http\ApiException;
 use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\ListShareRepository;
@@ -84,6 +85,14 @@ final class ListSharingService
 
     private static function card(array $media): array
     {
+        if ($media['source'] === 'igdb') {
+            $identity = ['mediaType' => 'game', 'source' => 'igdb'];
+            if (!IgdbPresentation::publicDisplay()) return $identity + ['title' => 'Game', 'artworkImage' => null];
+            return $identity + [
+                'title' => $media['title'],
+                'artworkImage' => IgdbPresentation::cover($media['coverImage'] ?? $media['artworkImage'] ?? null),
+            ] + array_intersect_key($media, ['gameType' => true, 'versionTitle' => true]);
+        }
         $card = [
             'title' => $media['title'], 'mediaType' => $media['mediaType'], 'source' => $media['source'],
             'artworkImage' => TierListMedia::safeImage($media['coverImage'] ?? null)

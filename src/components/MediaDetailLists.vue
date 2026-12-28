@@ -108,7 +108,7 @@ async function refreshLibrary() {
 </script>
 
 <template>
-  <section v-if="available" class="media-detail-lists" :class="{ 'media-detail-lists--compact': compact }" :aria-label="`Custom Lists for ${media.title}`">
+  <section v-if="available && (libraryItem || media.source !== 'igdb')" class="media-detail-lists" :class="{ 'media-detail-lists--compact': compact }" :aria-label="`Custom Lists for ${media.title}`">
     <p v-if="!libraryItem">Add this item to your Library before adding it to a Custom List.</p>
     <template v-else>
       <button class="text-button" type="button" :aria-expanded="opened" :aria-controls="`${idPrefix}-list-panel`" :disabled="disabled || busy || missingEntry" @click="toggle">

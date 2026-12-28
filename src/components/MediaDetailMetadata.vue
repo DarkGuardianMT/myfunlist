@@ -13,7 +13,8 @@ const fields = {
   tv: [['firstAirDate', 'First aired'], ['lastAirDate', 'Last aired'], ['numberOfSeasons', 'Seasons'],
     ['numberOfEpisodes', 'Episodes'], ['seriesStatus', 'Series status'], ['originalTitle', 'Original title'],
     ['originalLanguage', 'Original language']],
-  game: [['releaseDate', 'Release date'], ['platforms', 'Platforms'], ['developers', 'Developers'], ['publishers', 'Publishers']],
+  game: [['gameType', 'Game type'], ['versionTitle', 'Version'], ['parentGameTitle', 'Parent game'], ['versionParentTitle', 'Version of'],
+    ['releaseDate', 'Release date'], ['platforms', 'Platforms'], ['developers', 'Developers'], ['publishers', 'Publishers']],
 }
 const rows = computed(() => fields[props.media.source === 'open-library' ? 'open-library' : props.media.mediaType].flatMap(([key, label]) => {
   const value = props.media.details[key]

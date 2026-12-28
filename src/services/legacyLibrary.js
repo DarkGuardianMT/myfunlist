@@ -24,7 +24,7 @@ function optionalText(value) {
 }
 
 function normalizeMedia(media) {
-  if (!getMediaKey(media)) return null
+  if (!getMediaKey(media) || media.source.trim() === 'igdb') return null
 
   const common = {
     source: media.source.trim(),

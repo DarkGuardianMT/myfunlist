@@ -1,4 +1,5 @@
 <script setup>
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { rateLimitMessage } from '../services/apiClient.js'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
@@ -39,6 +40,7 @@ const feedback = computed(() => {
         <MediaDetailLibrary :key="getMediaKey(detail)" :media="detail" />
         <MediaDetailLists :key="`lists:${getMediaKey(detail)}`" :media="detail" />
       </MediaDetailHero>
+      <p v-if="detail.savedSummary" class="media-detail-credits">Saved IGDB summary. Some details may be missing or out of date.</p>
       <MediaDetailMetadata :media="detail" />
       <div v-if="detail.source === 'open-library'" class="media-detail-credits">
         <p>Saved catalogue snapshot from Open Library search. Live edition details are unavailable here; missing fields are not inferred. Author names describe the Work, and language tags are unverified catalogue metadata.</p>
@@ -47,6 +49,7 @@ const feedback = computed(() => {
       </div>
       <TmdbAttribution v-if="detail.source === 'tmdb'" />
       <RawgAttribution v-else-if="detail.source === 'rawg'" />
+      <IgdbAttribution v-else-if="detail.source === 'igdb'" />
       <p v-else-if="detail.source === 'google-books'" class="media-detail-credits">
         Book data provided by <a href="https://books.google.com/" target="_blank" rel="noopener noreferrer">Google Books</a>.
       </p>

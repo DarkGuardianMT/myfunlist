@@ -21,6 +21,7 @@ return [
         'provider_burst' => ['limit' => 6, 'window' => 10, 'shared' => true, 'provider_wide' => true],
         'provider_burst_offset' => ['limit' => 6, 'window' => 10, 'offset' => 5, 'shared' => true, 'provider_wide' => true],
         'provider_minute' => ['limit' => 30, 'window' => 60, 'shared' => true, 'provider_wide' => true],
+        'twitch_renew' => ['limit' => 3, 'window' => 60, 'shared' => true, 'provider_wide' => true],
         'provider_guest_burst' => ['limit' => 3, 'window' => 10, 'shared' => true],
         'provider_guest_offset' => ['limit' => 3, 'window' => 10, 'offset' => 5, 'shared' => true],
         'provider_guest_minute' => ['limit' => 16, 'window' => 60, 'shared' => true],

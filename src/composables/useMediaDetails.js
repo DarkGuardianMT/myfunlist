@@ -1,4 +1,5 @@
 import { onScopeDispose, readonly, ref, toValue, watch } from 'vue'
+import { currentUser, isAuthLoading } from './authState.js'
 import { getMediaKey, isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
 import { ApiError } from '../services/apiClient.js'
 import { fetchMediaDetail } from '../services/mediaDetails.js'
@@ -59,9 +60,18 @@ export function useMediaDetails(identity) {
       status.value = 'not-found'
       return
     }
+    const privateDetail = media.source === 'igdb'
+    if (privateDetail && isAuthLoading.value) return
+    if (privateDetail && !currentUser.value) {
+      status.value = 'not-found'
+      return
+    }
     const requestedIdentity = { source: media.source, mediaType: media.mediaType, sourceId: media.sourceId }
     try {
-      const result = await loadPublicDetail(requestedIdentity)
+      // Een bewaarde IGDB-samenvatting is accountgebonden en hoort niet in de publieke cache.
+      const result = await (privateDetail
+        ? fetchMediaDetail(requestedIdentity, { accountId: currentUser.value.id })
+        : loadPublicDetail(requestedIdentity))
       if (generation !== requestGeneration) return
       detail.value = result
       status.value = 'success'
@@ -76,7 +86,8 @@ export function useMediaDetails(identity) {
 
   watch(() => {
     const media = toValue(identity)
-    return [media?.mediaType, media?.source, media?.sourceId]
+    const account = media?.source === 'igdb' && !isAuthLoading.value ? currentUser.value?.id : null
+    return [media?.mediaType, media?.source, media?.sourceId, account]
   }, load, { immediate: true, flush: 'sync' })
   onScopeDispose(() => { requestGeneration++ })
 

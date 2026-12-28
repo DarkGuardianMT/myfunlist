@@ -1,4 +1,5 @@
 <script setup>
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import { computed, ref, watch } from 'vue'
 import GuestAuthActions from '../components/GuestAuthActions.vue'
 import LibraryItemCard from '../components/LibraryItemCard.vue'
@@ -40,12 +41,7 @@ const visibleLibraryItems = computed(() =>
   ).filter(item => !titleQuery.value.trim() || item.media.title.toLocaleLowerCase().includes(titleQuery.value.trim().toLocaleLowerCase())),
 )
 const statusOptions = computed(() => getStatusOptions(mediaTypeFilter.value))
-const hasVisibleGames = computed(() =>
-  visibleLibraryItems.value.some((item) => item.media.mediaType === 'game'),
-)
-const hasVisibleTmdbMedia = computed(() =>
-  visibleLibraryItems.value.some((item) => item.media.source === 'tmdb'),
-)
+const visibleSources = computed(() => new Set(visibleLibraryItems.value.map(item => item.media.source)))
 
 useBrowsingReady('/library', computed(() => !isAuthLoading.value && (
   !currentUser.value || isLibraryLoaded.value || Boolean(libraryError.value)
@@ -214,8 +210,9 @@ function handleRemove(item) {
             @remove="handleRemove"
           />
         </div>
-        <TmdbAttribution v-if="hasVisibleTmdbMedia" />
-        <RawgAttribution v-if="hasVisibleGames" />
+        <TmdbAttribution v-if="visibleSources.has('tmdb')" />
+        <RawgAttribution v-if="visibleSources.has('rawg')" />
+        <IgdbAttribution v-if="visibleSources.has('igdb')" />
       </section>
     </template>
   </div>
