@@ -51,7 +51,7 @@
 .catalogue-retry:disabled { opacity: 0.65; cursor: not-allowed; }
 .discover-page .book-grid, .discover-page .media-grid, .open-library-results, .catalogue-skeletons { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); align-items: start; gap: 2rem 1.5rem; }
 .cinema-grid { list-style: none; margin: 0.75rem 0 0; padding: 0; }
-.discover-page .game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 2rem 1.5rem; }
+.discover-page .game-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 2rem 1.5rem; }
 .catalogue-attribution { margin: 1.5rem 0 0; color: var(--color-text-muted); font-size: 0.8125rem; line-height: 1.6; }
 .catalogue-attribution a { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-primary-ink); text-underline-offset: 0.2em; }
 .catalogue-skeleton { display: grid; gap: 1rem; }
@@ -92,7 +92,7 @@
   .open-library-filters > div:last-child { grid-column: 1 / -1; }
   .catalogue-summary { align-items: start; flex-direction: column; margin-block: 1.25rem; }
   .discover-page .book-grid, .discover-page .media-grid, .open-library-results, .catalogue-skeletons { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
-  .discover-page .game-grid { grid-template-columns: minmax(0, 1fr); }
+  .discover-page .game-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1rem; }
   .discovery-welcome { gap: 1rem; padding-top: 2rem; }
   .discovery-welcome > .media-type-icon { width: 44px; height: 44px; flex-shrink: 0; }
 }

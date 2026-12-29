@@ -22,7 +22,6 @@
 .collection-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 2.5rem 1.5rem; align-items: start; }
 .collection-grid--compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr)); gap: 1.75rem 1.25rem; }
 .collection-grid--list { grid-template-columns: minmax(0, 1fr); gap: 0; }
-.collection-grid--games:not(.collection-grid--list) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 .collection-card .personal-rating, .collection-card .list-item-status { margin: 0; color: var(--color-text-muted); font-size: 0.8125rem; }
 .list-collection-grid .remove-button { margin-top: auto; min-height: 44px; border-color: var(--color-border); color: var(--color-text-muted); background: var(--color-surface); }
 .list-collection-grid .remove-button:hover:not(:disabled) { color: var(--color-danger-ink); background: var(--color-danger-soft); }
@@ -83,7 +82,7 @@
   .collection-caption p { display: none; }
   .collection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1rem; }
   .collection-grid--compact { gap: 1.5rem 0.75rem; }
-  .collection-grid--list, .collection-grid--games:not(.collection-grid--list) { grid-template-columns: minmax(0, 1fr); }
+  .collection-grid--list { grid-template-columns: minmax(0, 1fr); }
   .list-summary-grid { grid-template-columns: minmax(0, 1fr); }
   .list-art { height: 220px; }
   .list-summary-card__body { padding: 1.25rem; }
@@ -93,4 +92,4 @@
   .list-detail-header .list-detail-art .media-artwork { width: 95px; }
   .list-actions { gap: 0.5rem; }
 }
-@media (max-width: 360px) { .collection-grid--comfortable { grid-template-columns: minmax(0, 1fr); max-width: 250px; margin-inline: auto; } .collection-grid--compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } .collection-grid--list { grid-template-columns: minmax(0, 1fr); } .collection-grid--games { max-width: none; } }
+@media (max-width: 360px) { .collection-grid--comfortable { grid-template-columns: minmax(0, 1fr); max-width: 250px; margin-inline: auto; } .collection-grid--compact { grid-template-columns: repeat(2, minmax(0, 1fr)); } .collection-grid--list { grid-template-columns: minmax(0, 1fr); } }

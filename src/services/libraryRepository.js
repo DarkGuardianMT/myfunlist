@@ -1,4 +1,5 @@
 import { isValidStatus, PERSONAL_RATINGS } from '../domain/libraryMedia.js'
+import { isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
 import { request } from './apiClient.js'
 import { getMediaKey } from './legacyLibrary.js'
 
@@ -41,14 +42,22 @@ export async function hasItem(media) {
   return Boolean(key && itemsByKey.has(key))
 }
 
-export async function addItem(media) {
+export async function addItem(media, { accountId, isCurrent } = {}) {
   const version = repositoryVersion
   const key = getMediaKey(media)
-  if (!key || media.source.trim() === 'igdb') throw new Error('Invalid media type or identity')
+  const igdb = media?.source?.trim?.() === 'igdb'
+  if (!key || igdb && (!isSupportedMediaIdentity(media) || !accountId)) {
+    throw new Error('Invalid media type or identity')
+  }
   const result = await request('/api/v1/library', {
     method: 'POST',
     body: { media: { source: media.source, mediaType: media.mediaType, sourceId: media.sourceId } },
+    headers: accountId === undefined ? undefined : { 'X-Account-Id': accountId },
+    isCurrent: () => version === repositoryVersion && (!isCurrent || isCurrent()),
   })
+  if (igdb && (result?.item?.userMedia?.mediaKey !== key || getMediaKey(result.item.media) !== key)) {
+    throw new Error('Invalid IGDB Library response')
+  }
   if (version === repositoryVersion) {
     writeRevision++
     remember(result.item)

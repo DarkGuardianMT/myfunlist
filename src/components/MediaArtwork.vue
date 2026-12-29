@@ -9,14 +9,13 @@ const props = defineProps({
   media: { type: Object, required: true },
   alt: { type: String, default: '' },
   linked: { type: Boolean, default: true },
-  landscape: { type: Boolean, default: false },
   badge: { type: Boolean, default: false },
   fallbackLabel: { type: String, default: '' },
   noReferrer: { type: Boolean, default: false },
 })
 const failed = ref(false)
 const source = computed(() => mediaArtwork(props.media))
-const landscapeGame = computed(() => props.media.mediaType === 'game' && props.media.source !== 'igdb')
+const rawgGame = computed(() => props.media.mediaType === 'game' && props.media.source === 'rawg')
 const route = computed(() => props.linked && source.value && !failed.value ? getMediaDetailRoute(props.media) : null)
 const typeLabel = computed(() => ({ book: 'Book', movie: 'Movie', tv: 'TV show', game: 'Game' })[props.media.mediaType])
 const fallback = computed(() => props.fallbackLabel || ({ book: 'No cover', movie: 'No poster', tv: 'No poster', game: 'No artwork' })[props.media.mediaType] || 'No artwork')
@@ -24,10 +23,10 @@ watch(source, () => { failed.value = false })
 </script>
 
 <template>
-  <component :is="route ? RouterLink : 'div'" class="media-artwork" :class="{ 'media-artwork--landscape': landscape && media.source !== 'igdb', 'media-artwork--game-portrait': landscapeGame && !landscape }"
+  <component :is="route ? RouterLink : 'div'" class="media-artwork" :class="{ 'media-artwork--game-portrait': rawgGame }"
     :data-type="media.mediaType" :to="route || undefined" :aria-label="route ? `View details for ${media.title}` : undefined">
     <template v-if="source && !failed">
-      <span v-if="landscapeGame && !landscape && !noReferrer" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(source)})` }" aria-hidden="true" />
+      <span v-if="rawgGame && !noReferrer" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(source)})` }" aria-hidden="true" />
       <img class="media-artwork__image" :referrerpolicy="noReferrer ? 'no-referrer' : undefined" :src="source"
         :alt="alt || `Artwork for ${media.title}`" loading="lazy" decoding="async" @error="failed = true" />
     </template>
@@ -40,7 +39,6 @@ watch(source, () => { failed.value = false })
 .media-artwork { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-artwork, var(--color-surface-soft)); text-decoration: none; }
 .media-artwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .media-artwork[data-type='book'] img { padding: 0.4rem; }
-.media-artwork--landscape { aspect-ratio: 16 / 9; }
 .media-artwork--game-portrait { isolation: isolate; }
 .media-artwork--game-portrait::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, #10131020, #10131005 50%, #10131080); z-index: -1; }
 .media-artwork .media-artwork__backdrop { position: absolute; inset: 0; z-index: -2; background-size: cover; background-position: center; filter: blur(18px); opacity: 0.6; transform: scale(1.18); }

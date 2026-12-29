@@ -1,5 +1,6 @@
 import { computed, nextTick, onScopeDispose, shallowRef, watch } from 'vue'
 import { currentUser } from '../composables/authState.js'
+import { getAuthEpoch } from '../services/apiClient.js'
 
 const positions = new Map()
 const readiness = new Map()
@@ -11,6 +12,7 @@ const detailOrigin = shallowRef(null)
 const isList = path => /^\/lists\/[1-9][0-9]{0,19}$/.test(path || '')
 const isBrowsing = path => ['/discover', '/library'].includes(path) || isList(path)
 const readinessKey = path => isList(path) ? '/lists' : path
+const isIgdbSearch = route => route.path === '/discover' && route.query?.type === 'game' && route.query.gameProvider === 'igdb'
 
 export function rememberDetailOrigin(to, from) {
   if (to.name !== 'media-detail') return
@@ -20,7 +22,7 @@ export function rememberDetailOrigin(to, from) {
     detailOrigin.value = { ...detailOrigin.value, detailPath: to.fullPath }
     return
   }
-  const privateOrigin = from.path === '/library' || isList(from.path)
+  const privateOrigin = from.path === '/library' || isList(from.path) || isIgdbSearch(from)
   detailOrigin.value = isBrowsing(from.path) && (!privateOrigin || currentUser.value) ? {
     detailPath: to.fullPath,
     location: { path: from.path, query: { ...from.query }, hash: from.hash },
@@ -38,9 +40,18 @@ export function useDetailBack(route) {
   })
 }
 
-watch(() => currentUser.value?.id, () => {
-  if (detailOrigin.value?.accountId) detailOrigin.value = null
-  clearBrowsingPositions('/lists')
+watch(() => [currentUser.value?.id, currentUser.value?.igdbPilot, getAuthEpoch()], (next, previous) => {
+  if (next.every((value, index) => value === previous[index])) return
+  if (next[0] !== previous[0]) {
+    if (detailOrigin.value?.accountId) detailOrigin.value = null
+    clearBrowsingPositions('/lists')
+  } else if (detailOrigin.value && isIgdbSearch(detailOrigin.value.location)) {
+    detailOrigin.value = null
+  }
+  for (const key of positions.keys()) {
+    const [path, query] = key.split(/[?#]/)
+    if (path === '/discover' && new URLSearchParams(query).get('gameProvider') === 'igdb') positions.delete(key)
+  }
 }, { flush: 'sync' })
 
 export function rememberBrowsingPosition(route, position) {

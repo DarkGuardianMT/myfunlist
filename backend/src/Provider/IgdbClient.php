@@ -20,7 +20,7 @@ final class IgdbClient
     ) {
     }
 
-    public function games(string $query): array
+    public function games(string $query, bool $retryUnauthorized = true): array
     {
         $deadline = hrtime(true) + 8_000_000_000;
         $path = $this->statePath();
@@ -39,7 +39,7 @@ final class IgdbClient
             // Bij een onderbroken worker of mislukte eindopslag is de uitkomst onbekend. Blokkeer tot herstel.
             self::write($path, ['pending' => true]);
             try {
-                $games = $this->request($state, $query, $deadline);
+                $games = $this->request($state, $query, $deadline, $retryUnauthorized);
             } catch (ProviderException|RateLimitExceeded|RateLimitUnavailable $error) {
                 self::write($path, $state);
                 throw $error;
@@ -51,7 +51,7 @@ final class IgdbClient
         }
     }
 
-    private function request(array &$state, string $query, int $deadline): array
+    private function request(array &$state, string $query, int $deadline, bool $retryUnauthorized): array
     {
         for ($attempt = 0; ; $attempt++) {
             if ($deadline - hrtime(true) < 100_000_000) throw self::unavailable();
@@ -87,7 +87,7 @@ final class IgdbClient
                 if ($error->upstreamStatus === 401) {
                     $state['token'] = null;
                     $state['expires'] = 0;
-                    if ($attempt === 0 && !$error->retryAfter && count($state['finished']) < 4) continue;
+                    if ($retryUnauthorized && $attempt === 0 && !$error->retryAfter && count($state['finished']) < 4) continue;
                 }
                 $delay = in_array($error->upstreamStatus, [401, 403, 429], true) ? 30 : 5;
                 throw $this->pause($state, max($delay, $error->retryAfter), $error->status);

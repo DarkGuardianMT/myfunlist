@@ -5,12 +5,10 @@ declare(strict_types=1);
 namespace MyFunList\Http\Controllers;
 
 use Closure;
-use MyFunList\Domain\IgdbPresentation;
 use MyFunList\Domain\MediaRules;
 use MyFunList\Http\JsonResponse;
-use MyFunList\Provider\IgdbClient;
+use MyFunList\Provider\IgdbAccess;
 use MyFunList\Provider\IgdbProvider;
-use MyFunList\Provider\IgdbTransport;
 use MyFunList\Provider\ProviderException;
 use MyFunList\RateLimit\RateLimitExceeded;
 use MyFunList\RateLimit\RateLimitUnavailable;
@@ -19,27 +17,26 @@ final class IgdbController
 {
     private const PRIVATE_HEADERS = ['Cache-Control' => 'private, no-store'];
 
-    public function __construct(private readonly IgdbTransport $http, private readonly Closure $owned)
+    public function __construct(private readonly IgdbProvider $provider, private readonly Closure $owned)
     {
     }
 
     public function search(?string $userId, array $parameters): JsonResponse
     {
-        if (!$this->allowed($userId)) return self::hidden();
+        if (self::accountMismatch($userId)) return self::staleAccount();
+        if (!IgdbAccess::allows($userId)) return self::hidden();
         unset($parameters['provider']);
-        return (new DiscoverController($this->provider()))->search('game', $parameters)->withHeaders(self::PRIVATE_HEADERS);
+        return (new DiscoverController($this->provider))->search('game', $parameters)->withHeaders(self::PRIVATE_HEADERS);
     }
 
     public function show(?string $userId, string $sourceId): JsonResponse
     {
-        if (isset($_SERVER['HTTP_X_ACCOUNT_ID']) && $_SERVER['HTTP_X_ACCOUNT_ID'] !== $userId) {
-            return JsonResponse::error(401, 'unauthenticated', 'Authentication required.', self::PRIVATE_HEADERS);
-        }
+        if (self::accountMismatch($userId)) return self::staleAccount();
         if ($userId === null || !MediaRules::isValidSourceId('igdb', $sourceId)) return self::hidden();
         $failure = null;
-        if ($this->allowed($userId)) {
+        if (IgdbAccess::allows($userId)) {
             try {
-                $detail = $this->provider()->resolveDetail('igdb', 'game', $sourceId);
+                $detail = $this->provider->resolveDetail('igdb', 'game', $sourceId);
                 return JsonResponse::data($detail, headers: self::PRIVATE_HEADERS);
             } catch (ProviderException|RateLimitExceeded|RateLimitUnavailable $error) {
                 $failure = $error;
@@ -59,24 +56,14 @@ final class IgdbController
         return JsonResponse::error($failure->status, $failure->errorCode, $failure->getMessage(), $headers);
     }
 
-    private function allowed(?string $userId): bool
+    private static function accountMismatch(?string $userId): bool
     {
-        if ($userId === null || !IgdbPresentation::enabled()) return false;
-        $ids = self::value('IGDB_TESTER_USER_IDS');
-        return strlen($ids) <= 419 && preg_match('/^[1-9][0-9]{0,19}(?:,[1-9][0-9]{0,19}){0,19}$/D', $ids) === 1
-            && in_array($userId, explode(',', $ids), true);
+        return isset($_SERVER['HTTP_X_ACCOUNT_ID']) && $_SERVER['HTTP_X_ACCOUNT_ID'] !== $userId;
     }
 
-    private function provider(): IgdbProvider
+    private static function staleAccount(): JsonResponse
     {
-        return new IgdbProvider(new IgdbClient($this->http, self::value('IGDB_STATE_DIRECTORY'),
-            self::value('APP_ENV'), self::value('IGDB_CLIENT_ID'), self::value('IGDB_CLIENT_SECRET')));
-    }
-
-    private static function value(string $key): string
-    {
-        $value = $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
-        return is_string($value) ? $value : '';
+        return JsonResponse::error(401, 'unauthenticated', 'Authentication required.', self::PRIVATE_HEADERS);
     }
 
     private static function hidden(): JsonResponse

@@ -37,6 +37,7 @@ use MyFunList\Library\LibraryService;
 use MyFunList\Lists\ListService;
 use MyFunList\Lists\ListSharingService;
 use MyFunList\Provider\CurlProviderHttpClient;
+use MyFunList\Provider\IgdbProvider;
 use MyFunList\Provider\ProviderAdmission;
 use MyFunList\Provider\ProviderMediaResolver;
 use MyFunList\Provider\OpenLibraryPilot;
@@ -71,10 +72,12 @@ $limits = new RateLimitMiddleware($limiter);
 $providerAdmission = new ProviderAdmission($limiter);
 $pilot = OpenLibraryPilot::fromEnvironment(new CurlProviderHttpClient());
 $providerHttp = new CurlProviderHttpClient($providerAdmission);
-$igdb = static fn (): IgdbController => new IgdbController($providerHttp, static fn (string $userId, string $id): ?array =>
+$igdbProvider = static fn (): IgdbProvider => IgdbProvider::fromEnvironment($providerHttp);
+$igdb = static fn (): IgdbController => new IgdbController($igdbProvider(), static fn (string $userId, string $id): ?array =>
     (new MediaRepository($database->connect()))->findOwnedIgdb($userId, $id));
 $providers = new ProviderMediaResolver($providerHttp, new OpenLibraryMediaResolver($pilot,
-    static fn (string $id): ?array => (new MediaRepository($database->connect()))->findByIdentity('open-library', 'book', $id)));
+    static fn (string $id): ?array => (new MediaRepository($database->connect()))->findByIdentity('open-library', 'book', $id)),
+    $igdbProvider);
 $libraryService = new LibraryService($database, $providers, $limiter);
 $library = new LibraryController($libraryService, new LibraryImportService($libraryService, $providerAdmission));
 $lists = new ListController(new ListService($database, $limiter));

@@ -8,6 +8,14 @@ Books defaults to Open Library only when `VITE_OPEN_LIBRARY_DISCOVER_ENABLED` is
 
 Bare `/discover` still opens Movies. Existing Books URLs such as `/discover?q=lantern` retain their Books interpretation and canonical explicit `type=book`; they use the configured default unless a valid provider is supplied. Explicit provider/category/filter URLs and Back/Forward navigation remain supported.
 
+## Games catalogues
+
+Games URLs default to RAWG. An authorized pilot account can select IGDB in Games, which uses `type=game&gameProvider=igdb`. Changing the catalogue retains the input, clears the previous results and filters, and waits for Search. A blocked or failed IGDB search offers an explicit return to RAWG. All and the Tier List Discover picker use RAWG. IGDB has no typing previews.
+
+IGDB search requests, results and snapshots are tied to the account session and catalogue. An account change clears private IGDB state and requires a fresh submission. Detail and sign-in return use the exact source and ID. RAWG anchors keep their original form, while IGDB uses `#result-igdb.<id>`. A sign-in return never saves a game automatically.
+
+An explicit save checks the loaded private Library for exact-title, year and overlapping platform matches from the other catalogue. These are advisory hints. Users can open a possible match or save the selected identity separately, retaining distinct variants and their own tracking and memberships.
+
 ## Explicit submissions and staging QA-01
 
 19 November 2026, `review/staging-qa-refinements`, from main `9f58e47`. The owner reports successful PR #14 staging deployment and live acceptance of all five search flows, exact-Edition quick-add and authenticated Library/Lists, without critical/high defects. One medium defect, QA-01, reproduced a stale input draft after a new Home submission; stale-Edition recovery and eligibility wording were related UX opportunities. These are supplied live findings, separate from this branch's mocked local checks.

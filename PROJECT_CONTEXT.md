@@ -4,22 +4,23 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging released `6f57835e99177e0a58673d7fceb45dd04c786e91` on 18 December 2026. The frontend and API served the same release SHA over HTTPS, and the migration ledger was verified through 015. Signup, Account Recovery, mail delivery and scheduling stayed disabled. The rollout verified a private backup by restoring it to the separately pinned managed database. The restore database was emptied and its original scoped login was verified for future drills. [Release evidence](docs/PROJECT_HISTORY.md#email-first-registration-staging-release--18-december-2026) · [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target)
+Hostinger staging deployed [PR #51](https://github.com/DarkGuardianMT/myfunlist/pull/51) on 28 December 2026 at `c5b68e54c2133bf7c6520076b4c933b440f7b5b3`. Home, Discover and API health reported the same release over HTTPS. The schema remains at 015. PRs #47–51 required no migration. Both IGDB switches default off. Effective staging switch settings require separate verification. [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/52338551525) · [Staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/52341735935)
+
+The [last schema rollout](docs/PROJECT_HISTORY.md#email-first-registration-staging-release--18-december-2026) verified a fresh backup against the separately pinned managed restore database. Cleanup left the restore target empty with its original scoped login. Recheck both targets before any future migration. [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target) · [Additive migrations](docs/STAGING_ADDITIVE_MIGRATIONS.md)
 
 ## Development sequence
 
-| State | Work |
+| Last verified state | Work |
 | --- | --- |
-| Completed | Provider & Resource Protection ([PR #33](https://github.com/DarkGuardianMT/myfunlist/pull/33)), Navigation & Lists Hub ([PR #34](https://github.com/DarkGuardianMT/myfunlist/pull/34)), UI/UX Refinement & Auth Continuity ([PR #35](https://github.com/DarkGuardianMT/myfunlist/pull/35)) |
-| Staging verified | Custom Tier List Covers ([PR #36](https://github.com/DarkGuardianMT/myfunlist/pull/36)) and Account Recovery schema ([PR #38](https://github.com/DarkGuardianMT/myfunlist/pull/38)) |
-| Pilot candidate | Discover Top Lists starts with TMDB's Netherlands Now Playing list. [Activation gate](docs/DEPLOYMENT.md#netherlands-cinema-pilot) |
-| Review candidate | Library Statistics v1 adds a personal overview to the Library page. [Scope and calculation](docs/PROJECT_HISTORY.md#library-statistics-v1-review-candidate) |
-| Completed | Discover All searches Movies, TV Shows, Books and Games from one submission ([PR #49](https://github.com/DarkGuardianMT/myfunlist/pull/49)). [Search and return behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search) |
-| Review candidate | Discover previews recent matches while typing and permits a small number of debounced Movies and TV searches. [Preview behavior and budget](docs/DISCOVER_PROVIDER_STATE.md#search-preview) |
-| Review candidate | [IGDB Games compatibility](docs/DEVELOPMENT.md#igdb-games-pilot) adds restricted reads and saved-record support. Both switches default off. RAWG remains the Games default. |
-| Then | Performance & Code Quality ([worker fixture and risk-based browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up)) |
+| Deployed | Provider protection, navigation, auth continuity, private custom covers and Library removal diagnostics (#33–37). [Removal and Undo](docs/LIBRARY_REMOVE_UNDO.md) |
+| Deployed, delivery and registration off | Account Recovery, Resend worker and email-first signup (#38–46). Existing sign-in remains available. [Mail operations](docs/DEPLOYMENT.md#account-recovery-mail) |
+| Staging trial enabled | [Netherlands cinema](https://github.com/DarkGuardianMT/myfunlist/pull/47) shows three movies on Home and up to ten in idle Movies Discover. [Activation checks](docs/DEPLOYMENT.md#netherlands-cinema-pilot) |
+| Deployed | [Library Statistics v1](https://github.com/DarkGuardianMT/myfunlist/pull/48) counts the entire signed-in collection by type and status, regardless of filters. Only rated items contribute to the average out of 10. Pending removals count until deletion succeeds. |
+| Deployed | [Discover All](https://github.com/DarkGuardianMT/myfunlist/pull/49) and [search previews](https://github.com/DarkGuardianMT/myfunlist/pull/50). [Search and return behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search) |
+| Deployed | [IGDB Games compatibility](docs/DEVELOPMENT.md#igdb-games-pilot) includes gated search, exact-ID detail and existing-record readers. The deployed UI offers RAWG in Games. |
+| Review candidate | [IGDB Games selection and saves](docs/PROJECT_HISTORY.md#igdb-games-selection-and-saves-candidate) adds explicit catalogue choice and exact Library saves for allowlisted accounts, with shared portrait game cards. |
 
-Future PR numbers are provisional. Credential-specific longer-window budgets and host capacity require release evidence. [Resource protections](docs/DEVELOPMENT.md#resource-protection) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
+Pilot activation requires separate approval and rights, retention and hosting verification. [Worker fixture and browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
 
 ## Architecture and data boundaries
 
@@ -30,7 +31,7 @@ Future PR numbers are provisional. Credential-specific longer-window budgets and
 
 ## Account and Library reliability
 
-PHP sessions and CSRF protect private state. Password changes revoke older sessions through the migration 012 session version. Private work stays account-scoped, including legacy import continuations. Library loading and retry are independent of sign-in. Deferred Remove/Undo keeps memberships intact until deletion commits, then reconciles open Custom Lists. [Account and Library contracts](docs/DEVELOPMENT.md#account-and-library-reliability) · [Removal and Undo](docs/LIBRARY_REMOVE_UNDO.md)
+PHP sessions and CSRF protect private state. Password changes revoke older sessions through the migration 012 session version. Private work stays account-scoped, including legacy import continuations. Library loading and retry are independent of sign-in. Deferred Remove/Undo keeps memberships intact until deletion commits, then reconciles open Custom Lists. A failed DELETE response can follow a committed removal. Reconcile uncertain outcomes with a fresh read before another write. [Account and Library contracts](docs/DEVELOPMENT.md#account-and-library-reliability) · [Removal and Undo](docs/LIBRARY_REMOVE_UNDO.md)
 
 Account Recovery adds opt-in verification for existing accounts and recovery for verified addresses. Migration 014 ran on staging and preserved existing accounts, sessions and application data. The Resend CLI supports manual delivery and opt-in scheduling, and a restricted test mode works before a custom sending domain is available. The email-first registration release applied migration 015 and requires mailbox proof before creating any new account. Signup, recovery, delivery and scheduling remain disabled on staging. Live sender verification and feature activation require separate approval. [Email-first registration](docs/DEVELOPMENT.md#email-first-registration) · [Mail operations](docs/DEPLOYMENT.md#account-recovery-mail)
 
@@ -40,9 +41,13 @@ Desktop navigation is Discover, Library, Lists and Community, with Home on the l
 
 TMDb and RAWG use PHP. Google Books discovery runs in the browser, with separate server-side save/detail resolution. Movies is the Discover default. Books defaults to Open Library when its frontend flag is enabled, otherwise Google Books. Explicit provider choices take precedence. Open Library uses trusted exact-Edition identities and fail-closed shared MySQL admission. Browser caches for public results are bounded and held in memory. Private return and cache state stay account-scoped. [Discover state](docs/DISCOVER_PROVIDER_STATE.md) · [Edition integration](docs/OPEN_LIBRARY_LIBRARY_INTEGRATION.md) · [MySQL budget](docs/OPEN_LIBRARY_MYSQL_BUDGET.md)
 
-Discover All groups results by media type and displays each group as it finishes. It uses the selected book catalogue and existing provider requests. Separate retries recover failed groups. [All search behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search)
+Discover All groups results by media type and displays each group as it finishes. It uses the selected book catalogue and existing provider requests. Separate retries recover failed groups. Changing the book catalogue preserves the input and waits for another submission. [All search behavior](docs/DISCOVER_PROVIDER_STATE.md#all-media-search)
 
-Home and idle Movies Discover share a single bounded Netherlands Now Playing snapshot when the pilot is enabled. Its private filesystem cache refreshes on demand after 24 hours through existing TMDB admission. Library status stays account-scoped. [Cache and activation](docs/DEPLOYMENT.md#netherlands-cinema-pilot)
+[Search preview](docs/DISCOVER_PROVIDER_STATE.md#search-preview) shows up to five matches after three trimmed characters. Only Movies and TV can start live previews after 450 ms, sharing one in-flight slot and two automatic starts per rolling minute. All, RAWG Games and Google Books preview cached matches. Open Library and IGDB require submission. Previews never retry automatically.
+
+The candidate gates IGDB search and exact Library saves on the server allowlist. Authorized users can place their saved IGDB items on a Tier List. Imports and direct board preparation stay closed. Public display has a separate gate and defaults to neutral content. Both PNG renderers replace IGDB items and boards containing them skip automatic cover uploads. Preserve compatible readers when disabling discovery. [Operational limits and rollback](docs/DEVELOPMENT.md#igdb-games-pilot)
+
+Home and idle Movies Discover share a single bounded Netherlands Now Playing snapshot when the pilot is enabled. Its private filesystem cache refreshes on demand after 24 hours through existing TMDB admission and can serve a snapshot up to 48 hours old. Ranking uses TMDB popularity within the Dutch theatrical selection. Full web-worker coverage and credential headroom remain open for public release. Library status stays account-scoped. [Cache and activation](docs/DEPLOYMENT.md#netherlands-cinema-pilot)
 
 ## Release readiness
 

@@ -1,36 +1,49 @@
 import { ApiError, rateLimitMessage, request } from './apiClient.js'
+import { isIgdbCover, isIgdbId } from '../domain/igdb.js'
 
 const SEARCH_TIMEOUT_MS = 11000
 
-async function searchMedia(mediaType, query, requestImpl = request) {
+async function searchMedia(mediaType, query, { requestImpl = request, signal, accountId } = {}) {
   const normalizedQuery = typeof query === 'string' ? query.trim() : ''
   if (!normalizedQuery) return []
 
-  const results = await requestImpl(`/api/v1/discover/${mediaType}?q=${encodeURIComponent(normalizedQuery)}`, {
+  const igdb = mediaType === 'game' && accountId !== undefined
+  const results = await requestImpl(`/api/v1/discover/${mediaType}?q=${encodeURIComponent(normalizedQuery)}${igdb ? '&provider=igdb' : ''}`, {
     handleUnauthorized: false,
     timeoutMs: SEARCH_TIMEOUT_MS,
+    ...(signal && { signal }),
+    ...(igdb && { cache: 'no-store', headers: { 'X-Account-Id': accountId } }),
   })
-  const source = mediaType === 'game' ? 'rawg' : 'tmdb'
+  const source = mediaType === 'game' ? (igdb ? 'igdb' : 'rawg') : 'tmdb'
   if (!Array.isArray(results) || results.some((item) =>
     !item || item.source !== source || item.mediaType !== mediaType ||
     typeof item.sourceId !== 'string' || !item.sourceId ||
     typeof item.title !== 'string' || !item.title ||
-    (mediaType === 'game' && !Array.isArray(item.platforms)))) {
+    (mediaType === 'game' && !Array.isArray(item.platforms)) ||
+    igdb && (!isIgdbId(item.sourceId) || item.coverImage != null && !isIgdbCover(item.coverImage)))) {
     throw new ApiError('The server returned an invalid response.', 0, 'invalid_response')
   }
   return results
 }
 
 export function searchMovies(query, options = {}) {
-  return searchMedia('movie', query, options.requestImpl)
+  return searchMedia('movie', query, options)
 }
 
 export function searchTvShows(query, options = {}) {
-  return searchMedia('tv', query, options.requestImpl)
+  return searchMedia('tv', query, options)
 }
 
 export function searchGames(query, options = {}) {
-  return searchMedia('game', query, options.requestImpl)
+  const { requestImpl, signal } = options
+  return searchMedia('game', query, { requestImpl, signal })
+}
+
+export function searchIgdbGames(query, { accountId, requestImpl, signal } = {}) {
+  if (typeof accountId !== 'string' || !accountId) {
+    return Promise.reject(new ApiError('IGDB is unavailable for this session.', 404, 'not_found'))
+  }
+  return searchMedia('game', query, { requestImpl, signal, accountId })
 }
 
 function errorMessage(error, provider, noun) {
@@ -60,4 +73,9 @@ export function getTmdbErrorMessage(error) {
 
 export function getRawgErrorMessage(error) {
   return errorMessage(error, 'RAWG', 'games from RAWG')
+}
+
+export function getIgdbErrorMessage(error) {
+  if (error.status === 401 || error.status === 404) return 'IGDB is unavailable for this session.'
+  return errorMessage(error, 'IGDB', 'games from IGDB')
 }

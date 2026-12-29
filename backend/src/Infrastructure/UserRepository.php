@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MyFunList\Infrastructure;
 
 use MyFunList\Auth\DuplicateEmail;
+use MyFunList\Provider\IgdbAccess;
 use PDO;
 use PDOException;
 use Throwable;
@@ -173,12 +174,13 @@ SQL);
     public static function accountUser(array $row): array
     {
         $createdAt = new \DateTimeImmutable($row['created_at'], new \DateTimeZone('UTC'));
+        $id = (string) $row['id'];
 
         return [
-            'id' => (string) $row['id'],
+            'id' => $id,
             'email' => $row['email'],
             'displayName' => $row['display_name'],
             'createdAt' => $createdAt->format('Y-m-d\TH:i:s.v\Z'),
-        ];
+        ] + (IgdbAccess::allows($id) ? ['igdbPilot' => true] : []);
     }
 }

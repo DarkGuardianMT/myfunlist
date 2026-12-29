@@ -4,12 +4,13 @@ import { effectScope } from 'vue'
 import { currentUser, isAuthLoading } from '../src/composables/authState.js'
 import { useMediaDetails } from '../src/composables/useMediaDetails.js'
 import { getMediaDetailPath, getMediaKey } from '../src/domain/mediaIdentity.js'
+import { possibleGameMatches } from '../src/domain/gameDuplicates.js'
 import { discoverResultId } from '../src/router/authReturn.js'
 import { importLegacyItems } from '../src/services/legacyImport.js'
 import { readLegacyLibrary } from '../src/services/legacyLibrary.js'
 import { addItem } from '../src/services/libraryRepository.js'
 import { fetchMediaDetail } from '../src/services/mediaDetails.js'
-import { searchGames } from '../src/services/mediaDiscovery.js'
+import { searchGames, searchIgdbGames } from '../src/services/mediaDiscovery.js'
 import { downloadTierListPng, renderTierListCover } from '../src/services/tierListPng.js'
 import { ok, settle } from './support/mediaDetails.js'
 
@@ -24,7 +25,9 @@ test('IGDB IDs, source, variant and artwork are exact and isolated from default 
   assert.equal(getMediaDetailPath(igdb), '/media/game/igdb/51')
   assert.equal(getMediaDetailPath({ ...igdb, mediaType: 'movie' }), null)
   for (const sourceId of ['0', '01', '-1', 42, '2147483648', '1\n']) assert.equal(getMediaDetailPath({ ...igdb, sourceId }), null)
-  assert.equal(discoverResultId(igdb), undefined)
+  assert.equal(discoverResultId(igdb), 'result-igdb.51')
+  assert.equal(discoverResultId(rawg), 'result-51')
+  assert.equal(discoverResultId(igdb, undefined, true), undefined)
   await assert.rejects(searchGames('Quake', { requestImpl: async path => {
     assert.equal(path, '/api/v1/discover/game?q=Quake')
     return [{ ...port, platforms: ['PC'] }]
@@ -44,6 +47,34 @@ test('IGDB IDs, source, variant and artwork are exact and isolated from default 
     { artworkImage: artworkImage.replace('co_1-Ab', '../path') }, { artworkImage: artworkImage + '\n' }]) {
     await assert.rejects(fetch({ ...port, ...invalid }), { code: 'invalid_response' })
   }
+})
+
+test('explicit IGDB search binds the session and preserves same-title exact variants', async () => {
+  const first = { ...igdb, title: 'Quake', platforms: ['PC'], coverImage: artworkImage }
+  const second = { ...first, sourceId: '52', gameType: 'Port', coverImage: null }
+  const options = { accountId: '7', requestImpl: async (path, request) => {
+    assert.equal(path, '/api/v1/discover/game?q=Quake&provider=igdb')
+    assert.equal(request.headers['X-Account-Id'], '7')
+    assert.equal(request.cache, 'no-store')
+    return [first, second]
+  } }
+  assert.deepEqual(await searchIgdbGames(' Quake ', options), [first, second])
+  await assert.rejects(searchIgdbGames('Quake'), { code: 'not_found' })
+  for (const bad of [{ source: 'rawg' }, { sourceId: '051' }, { coverImage: 'https://example.test/cover.jpg' }]) {
+    await assert.rejects(searchIgdbGames('Quake', { ...options, requestImpl: async () => [{ ...first, ...bad }] }),
+      { code: 'invalid_response' })
+  }
+})
+
+test('possible duplicates use supplied Library entries and preserve edition words and known year/platform', () => {
+  const selected = { ...igdb, title: ' Quake ', details: { releaseDate: '1996-06-22', platforms: ['PC (Microsoft Windows)'] } }
+  const candidate = { ...rawg, title: 'QUAKE', releaseYear: '1996', platforms: ['PC'] }
+  const entry = { media: candidate }
+  const alternatives = [{ title: 'Quake II' }, { title: 'Quake Remastered' }, { releaseYear: '1997' },
+    { releaseYear: null }, { platforms: ['Nintendo Switch'] }, { platforms: [] }, { source: 'igdb' }]
+  assert.deepEqual(possibleGameMatches(selected, [entry, ...alternatives.map(fields => ({ media: { ...candidate, ...fields } }))]), [entry])
+  assert.deepEqual(possibleGameMatches(candidate, [{ media: selected }]), [{ media: selected }])
+  assert.deepEqual(possibleGameMatches(selected, []), [])
 })
 
 test('IGDB detail neither shares the public cache nor survives account changes', async t => {
@@ -75,7 +106,7 @@ test('IGDB detail neither shares the public cache nor survives account changes',
   assert.equal(calls, 2)
 })
 
-test('Library additions and legacy imports cannot introduce IGDB', async t => {
+test('legacy imports and unbound Library additions cannot introduce IGDB', async t => {
   const original = globalThis.fetch
   t.after(() => { delete globalThis.window; globalThis.fetch = original })
   let calls = 0

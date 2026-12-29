@@ -598,6 +598,7 @@ try {
         'Custom media must create no shared catalogue, Library or List records.');
     $beforeIgdb = $checks;
     $_ENV['IGDB_ENABLED'] = 'true';
+    $_ENV['IGDB_TESTER_USER_IDS'] = '';
     $_ENV['IGDB_PUBLIC_DISPLAY_ENABLED'] = 'false';
     $gameId = (string) random_int(1000000000, 2147483647);
     $igdb = ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => $gameId];
@@ -608,7 +609,17 @@ try {
     ]);
     $mediaIds[] = $rawgId = $catalogue->create('rawg', 'game', $gameId, 'Same game', ['coverImage' => 'https://example.test/cover.jpg']);
     $rawgRecord = $catalogue->findById($rawgId);
-    $library = new LibraryService($database, new PreparationFixtureResolver('Unexpected'));
+    $resolver = new class implements MediaResolver {
+        public array $queries = [];
+
+        public function resolve(string $source, string $mediaType, string $sourceId): array
+        {
+            $this->queries[] = [$source, $mediaType, $sourceId];
+            return ['source' => $source, 'mediaType' => $mediaType, 'sourceId' => $sourceId,
+                'title' => 'Same game', 'gameType' => 'Main Game', 'platforms' => ['PC']];
+        }
+    };
+    $library = new LibraryService($database, $resolver);
     $board = $service->create($owner, ['title' => 'Mixed catalogue'], null)['board']['id'];
     $deny = static function (callable $operation): void {
         try {
@@ -619,23 +630,45 @@ try {
         }
     };
     $deny(fn () => $library->add($owner, ['media' => (object) $igdb]));
+    $_ENV['IGDB_TESTER_USER_IDS'] = $owner->id . ',' . $other->id;
+    $deny(fn () => $service->save($owner, $board, static fn () => draft(1, [$igdb])));
     $deny(fn () => $preparation->prepare($owner, $board, static fn () => $igdb));
     $import = (new LibraryImportService($library))->import($owner, ['items' => [(object) [
         'media' => (object) $igdb, 'userMedia' => (object) ['status' => 'playing', 'rating' => 7, 'addedAt' => '2025-01-01T00:00:00Z'],
     ]]]);
-    verify($import['summary']['failed'] === 1 && $catalogue->findOwnedIgdb($owner->id, $gameId) === null,
-        'A cached identity must not permit Library additions, preparation, import or unowned detail.');
+    verify($import['summary']['failed'] === 1 && $catalogue->findOwnedIgdb($owner->id, $gameId) === null && $resolver->queries === [],
+        'A cached identity must not permit unauthorized additions, direct preparation, import, placement or unowned detail.');
     $entries = new UserMediaRepository($connection);
-    $entryId = $entries->create($owner->id, $igdbId, 'playing');
+    $first = $library->add($owner, ['media' => (object) $igdb]);
+    $same = $library->add($owner, ['media' => (object) $igdb]);
+    $entryId = $first['item']['userMedia']['id'];
+    verify($first['added'] && !$same['added'] && $first['item'] === $same['item'] && $resolver->queries === [],
+        'An authorized exact cached save must be idempotent and avoid provider resolution.');
+    $otherBoard = $service->create($other, ['title' => 'Other catalogue board'], null)['board']['id'];
+    $deny(fn () => $service->save($other, $otherBoard, static fn () => draft(1, [$igdb])));
+    $_ENV['IGDB_TESTER_USER_IDS'] = $owner->id;
+    $deny(fn () => $library->add($other, ['media' => (object) $igdb]));
+
+    $variantId = (string) ((int) $gameId - 1);
+    $variant = array_replace($igdb, ['sourceId' => $variantId]);
+    $new = $library->add($owner, ['media' => (object) $variant]);
+    $mediaIds[] = $catalogue->findByIdentity('igdb', 'game', $variantId)['id'];
+    $sameNumber = $library->add($owner, ['media' => (object) $rawg]);
+    verify($new['added'] && $sameNumber['added'] && $new['item']['media']['gameType'] === 'Main Game'
+        && $new['item']['userMedia']['mediaKey'] === "igdb:game:$variantId"
+        && $sameNumber['item']['userMedia']['mediaKey'] === "rawg:game:$gameId"
+        && $resolver->queries === [['igdb', 'game', $variantId]],
+        'New variants and cross-provider IDs must keep separate entries and use exact resolution only on misses.');
     $lists = new ListRepository($connection);
     $list = $lists->create($owner->id, 'Games', null);
     $lists->addItem($owner->id, $list, $entryId);
     $saved = $catalogue->findOwnedIgdb($owner->id, $gameId);
     verify($saved['coverImage'] === $cover && $saved['parentGameId'] === '35' && !isset($saved['private'])
         && $catalogue->findOwnedIgdb($other->id, $gameId) === null, 'Saved details must be owner-scoped and filtered.');
-    $deny(fn () => $service->save($owner, $board, static fn () => draft(1, [$igdb])));
-    $insert->execute([$board, 'unranked', $igdbId, 0]);
-    $deny(fn () => $service->saveCover($owner, $board, 1, coverPng()));
+    $placement = $service->save($owner, $board, static fn () => draft(1, [$igdb]));
+    verify($placement['revision'] === 2 && $placement['unranked'][0]['sourceId'] === $gameId,
+        'An authorized owner can place the exact saved Library entry.');
+    $deny(fn () => $service->saveCover($owner, $board, 2, coverPng()));
     $sharing = new ListSharingService($database);
     $shares = new ListShareRepository($connection);
     $neutral = ['mediaType' => 'game', 'source' => 'igdb', 'title' => 'Game', 'artworkImage' => null];
@@ -654,21 +687,24 @@ try {
             'Approved public cards preserve source and variant without exposing internal identities.');
     }
     $_ENV['IGDB_ENABLED'] = 'false';
+    $deny(fn () => $library->add($owner, ['media' => (object) $igdb]));
+    $deny(fn () => $service->save($owner, $board, static fn () => draft(2, [$igdb, $variant])));
     $updatedEntry = $library->update($owner, $entryId, ['rating' => 8.5, 'status' => 'completed']);
     verify($updatedEntry['userMedia']['rating'] === 8.5 && $updatedEntry['userMedia']['mediaKey'] === "igdb:game:$gameId"
         && !isset($updatedEntry['media']['coverImage']) && $entries->listForCustomList($owner->id, $list)[0]['media'] === $updatedEntry['media'],
         'Paused IGDB must retain Library management and Custom List membership without artwork requests.');
     $library->delete($owner, $entryId);
     $mixed = $service->save($owner, $board, static function () use ($igdb, $rawg): array {
-        $draft = draft(1, [$rawg]);
+        $draft = draft(2, [$rawg]);
         $draft['tiers'][0]->items = [(object) $igdb];
         return $draft;
     });
     verify($mixed['tiers'][0]['items'][0]['gameType'] === 'Port' && $mixed['tiers'][0]['items'][0]['artworkImage'] === null
         && $mixed['unranked'][0]['source'] === 'rawg' && $catalogue->findOwnedIgdb($owner->id, $gameId)['source'] === 'igdb'
         && $service->get($owner, $board) === $mixed, 'An existing IGDB placement survives Library deletion, reordering and reload.');
-    $service->save($owner, $board, static fn () => draft(2, [$rawg]));
-    $deny(fn () => $service->save($owner, $board, static fn () => draft(3, [$rawg, $igdb])));
+    $service->save($owner, $board, static fn () => draft(3, [$rawg]));
+    $_ENV['IGDB_ENABLED'] = 'true';
+    $deny(fn () => $service->save($owner, $board, static fn () => draft(4, [$rawg, $igdb])));
     verify($catalogue->findOwnedIgdb($owner->id, $gameId) === null && $catalogue->findById($rawgId) === $rawgRecord,
         'Removing the final IGDB placement must preserve an independent RAWG record with the same numeric ID.');
 } finally {

@@ -92,6 +92,19 @@ SQL);
         return self::optionalItem($statement->fetch());
     }
 
+    public function ownsAllForPlacement(string $userId, array $mediaIds): bool
+    {
+        if ($mediaIds === []) return true;
+        $placeholders = implode(', ', array_fill(0, count($mediaIds), '?'));
+        // Houd de geselecteerde Library-items vast totdat de plaatsingen zijn opgeslagen.
+        $statement = $this->connection->prepare(
+            'SELECT media_id FROM user_media WHERE user_id = ? AND media_id IN (' . $placeholders . ') LOCK IN SHARE MODE',
+        );
+        $statement->execute([$userId, ...$mediaIds]);
+
+        return count($statement->fetchAll(PDO::FETCH_COLUMN)) === count($mediaIds);
+    }
+
     public function create(string $userId, string $mediaId, string $status): string
     {
         $statement = $this->connection->prepare(

@@ -6,13 +6,19 @@ namespace MyFunList\Provider;
 
 use MyFunList\Domain\MediaRules;
 
-final class IgdbProvider implements MediaSearcher, MediaDetailResolver
+final class IgdbProvider implements MediaSearcher, MediaResolver, MediaDetailResolver
 {
     private const FIELDS = 'fields id,name,first_release_date,platforms.name,genres.name,game_type.type,'
         . 'cover.image_id,parent_game.id,parent_game.name,version_parent.id,version_parent.name,version_title';
 
     public function __construct(private readonly IgdbClient $client)
     {
+    }
+
+    public static function fromEnvironment(IgdbTransport $transport): self
+    {
+        return new self(new IgdbClient($transport, self::setting('IGDB_STATE_DIRECTORY'),
+            self::setting('APP_ENV'), self::setting('IGDB_CLIENT_ID'), self::setting('IGDB_CLIENT_SECRET')));
     }
 
     public function search(string $mediaType, string $query): array
@@ -35,18 +41,17 @@ final class IgdbProvider implements MediaSearcher, MediaDetailResolver
         return array_values($games);
     }
 
+    public function resolve(string $source, string $mediaType, string $sourceId): array
+    {
+        $row = $this->exactRow($source, $mediaType, $sourceId, self::FIELDS, retryUnauthorized: false);
+        return self::summary($row);
+    }
+
     public function resolveDetail(string $source, string $mediaType, string $sourceId): array
     {
-        if ($source !== 'igdb' || $mediaType !== 'game' || !MediaRules::isValidSourceId($source, $sourceId)) {
-            throw self::missing();
-        }
-        $rows = $this->client->games(self::FIELDS . ',summary,involved_companies.company.name,'
-            . 'involved_companies.developer,involved_companies.publisher; where id = ' . $sourceId . '; limit 1;');
-        if ($rows === []) throw self::missing();
-        if (!array_is_list($rows) || count($rows) !== 1) throw self::invalid();
-        $row = $rows[0];
+        $row = $this->exactRow($source, $mediaType, $sourceId, self::FIELDS . ',summary,involved_companies.company.name,'
+            . 'involved_companies.developer,involved_companies.publisher', retryUnauthorized: true);
         $game = self::summary($row, true);
-        if ($game['sourceId'] !== $sourceId) throw self::invalid();
 
         foreach (self::entries($row['involved_companies'] ?? []) as $company) {
             foreach (['developer', 'publisher'] as $role) {
@@ -68,6 +73,19 @@ final class IgdbProvider implements MediaSearcher, MediaDetailResolver
             if ($plain !== '' && preg_match('/^.{1,20000}/us', $plain, $match)) $detail['description'] = $match[0];
         }
         return $detail;
+    }
+
+    private function exactRow(string $source, string $mediaType, string $sourceId, string $fields, bool $retryUnauthorized): array
+    {
+        if ($source !== 'igdb' || $mediaType !== 'game' || !MediaRules::isValidSourceId($source, $sourceId)) {
+            throw self::missing();
+        }
+        $rows = $this->client->games($fields . '; where id = ' . $sourceId . '; limit 1;', $retryUnauthorized);
+        if ($rows === []) throw self::missing();
+        if (!array_is_list($rows) || count($rows) !== 1 || !is_array($rows[0]) || self::id($rows[0]['id'] ?? null) !== $sourceId) {
+            throw self::invalid();
+        }
+        return $rows[0];
     }
 
     public static function detail(array $game): array
@@ -151,5 +169,11 @@ final class IgdbProvider implements MediaSearcher, MediaDetailResolver
     private static function missing(): ProviderException
     {
         return new ProviderException(404, 'media_not_found', 'Media was not found.');
+    }
+
+    private static function setting(string $key): string
+    {
+        $value = $_ENV[$key] ?? $_SERVER[$key] ?? getenv($key);
+        return is_string($value) ? $value : '';
     }
 }

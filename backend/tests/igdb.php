@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use MyFunList\Http\Controllers\IgdbController;
+use MyFunList\Infrastructure\UserRepository;
 use MyFunList\Provider\IgdbClient;
 use MyFunList\Provider\IgdbProvider;
 use MyFunList\Provider\IgdbTransport;
@@ -77,20 +78,27 @@ try {
     $_ENV['IGDB_CLIENT_SECRET'] = 'fixture-secret';
     $_ENV['IGDB_STATE_DIRECTORY'] = $dir;
     $_ENV['APP_ENV'] = 'testing';
-    $controller = new IgdbController($http, static fn ($user, $id) => $user === '20' && $id === '42'
+    $controller = new IgdbController(IgdbProvider::fromEnvironment($http), static fn ($user, $id) => $user === '20' && $id === '42'
         ? ['source' => 'igdb', 'sourceId' => '42', 'mediaType' => 'game', 'title' => 'Saved', 'gameType' => 'Port'] : null);
     $query = ['q' => 'Test', 'provider' => 'igdb'];
+    $account = static fn (string $id): array => UserRepository::accountUser([
+        'id' => $id, 'email' => 'pilot@example.test', 'display_name' => 'Pilot', 'created_at' => '2025-01-01 00:00:00',
+    ]);
     $saved = json_decode($controller->show('20', '42')->body(), true)['data'];
     checkIgdb($controller->search('20', $query)->status === 404 && $controller->show('21', '42')->status === 404
         && $saved['savedSummary'] && $saved['details']['gameType'] === 'Port', 'Disabled reads must be owner-scoped.');
+    checkIgdb(!isset($account('20')['igdbPilot']), 'The disabled pilot must not be advertised to an allowlisted account.');
     $_ENV['IGDB_ENABLED'] = 'true';
     $_SERVER['HTTP_X_ACCOUNT_ID'] = '21';
-    checkIgdb($controller->show('20', '42')->status === 401, 'Stale account accepted.');
+    checkIgdb($controller->show('20', '42')->status === 401 && $controller->search('20', $query)->status === 401,
+        'Search and detail must reject a stale account.');
     unset($_SERVER['HTTP_X_ACCOUNT_ID']);
+    checkIgdb($account('20')['igdbPilot'] === true && !isset($account('21')['igdbPilot']),
+        'Only the current allowlisted account may see the pilot capability.');
     checkIgdb($controller->search('21', $query)->status === 404 && $controller->show(null, '42')->status === 404
         && $controller->show('20', '042')->status === 404, 'Pilot or canonical ID check failed.');
     $_ENV['IGDB_TESTER_USER_IDS'] = '20,';
-    checkIgdb($controller->search('20', $query)->status === 404 && !$http->renewals && !$http->queries
+    checkIgdb($controller->search('20', $query)->status === 404 && !isset($account('20')['igdbPilot']) && !$http->renewals && !$http->queries
         && !glob($dir . '/*'), 'Rejected operations must leave transport and state untouched.');
     $_ENV['IGDB_TESTER_USER_IDS'] = '20';
 
@@ -245,6 +253,13 @@ try {
         && $data['description'] === 'Text' && $data['genres'] === ['RPG']
         && $data['artworkImage'] === 'https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co_123.jpg'
         && str_ends_with(end($http->queries), '; where id = 42; limit 1;'), 'Wrong exact game detail projection.');
+    $resolve = static fn () => $provider->resolve('igdb', 'game', '42');
+    $metadata = $resolve();
+    checkIgdb($metadata['sourceId'] === '42' && $metadata['title'] === 'Expansion' && $metadata['versionTitle'] === 'Edition'
+        && $metadata['parentGameId'] === '17' && $metadata['releaseYear'] === '2000' && $metadata['platforms'] === ['PC']
+        && $metadata['coverImage'] === 'https://images.igdb.com/igdb/image/upload/t_cover_big/co_123.jpg'
+        && !isset($metadata['description']) && !str_contains(end($http->queries), ',summary')
+        && str_ends_with(end($http->queries), '; where id = 42; limit 1;'), 'Save must use only the selected product and compact metadata.');
     $valid = ['id' => 42, 'name' => 'Fixture'];
     foreach ([[$valid, $valid], [['id' => 17] + $valid], [['id' => '42'] + $valid], [null],
         [['platforms' => [1]] + $valid], [['cover' => ['image_id' => '../other']] + $valid],
@@ -252,13 +267,18 @@ try {
         $http->now += 1000;
         $http->games = $rows;
         expectIgdb($detail, 502);
+        expectIgdb($resolve, 502);
     }
     $http->games = [];
     expectIgdb($detail, 404);
     $count = count($http->queries);
     expectIgdb(fn () => $provider->resolveDetail('rawg', 'game', '42'), 404);
     expectIgdb(fn () => $provider->resolveDetail('igdb', 'game', '42;'), 404);
+    expectIgdb(fn () => $provider->resolve('igdb', 'game', ' 42'), 404);
     checkIgdb(count($http->queries) === $count, 'Invalid identity caused provider traffic.');
+    $http->failures = [$upstream(401)];
+    expectIgdb(fn () => (new IgdbProvider($client('saveRetry')))->resolve('igdb', 'game', '42'), 503, 30);
+    checkIgdb(count($http->queries) === $count + 1, 'An explicit save must not automatically retry on token rejection.');
     $http->failures = [$upstream(429, 120)];
     checkIgdb(json_decode($controller->show('20', '42')->body(), true)['data']['savedSummary'] === true,
         'Unavailable live detail must retain the owned summary.');

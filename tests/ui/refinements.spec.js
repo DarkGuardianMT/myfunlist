@@ -178,7 +178,12 @@ test('UX keyboard categories and proportional game art remain usable at 320px an
       await checkLayout(page)
     }
     await group.getByRole('button', { name: 'Games', exact: true }).click()
-    await expect(page.locator('.library-grid .media-artwork--landscape')).toHaveCount(3)
+    const gameArtwork = page.locator('.library-grid article[data-type="game"] .media-artwork')
+    await expect(gameArtwork).toHaveCount(3)
+    for (const ratio of await gameArtwork.evaluateAll(elements => elements.map(element => {
+      const { width, height } = element.getBoundingClientRect()
+      return width / height
+    }))) expect(ratio).toBeCloseTo(2 / 3, 2)
     await checkLayout(page)
     await screenshot(page, info, `games-${width}-${theme}`, page.locator('.library-grid > article').first())
   }

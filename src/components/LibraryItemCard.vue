@@ -7,7 +7,6 @@ defineProps({
   item: { type: Object, required: true },
   busy: { type: Boolean, required: true },
   layout: { type: String, default: 'comfortable' },
-  landscape: { type: Boolean, default: false },
 })
 
 defineEmits(['status-change', 'rating-change', 'remove'])
@@ -15,7 +14,7 @@ defineEmits(['status-change', 'rating-change', 'remove'])
 </script>
 
 <template>
-  <CollectionMediaCard :item="item" :layout="layout" :landscape="landscape">
+  <CollectionMediaCard :item="item" :layout="layout">
     <LibraryItemControls
       :item="item"
       :busy="busy"
