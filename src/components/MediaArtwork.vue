@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch, watchPostEffect } from 'vue'
 import { RouterLink } from 'vue-router'
 import { mediaArtwork } from '../domain/igdb.js'
 import { getMediaDetailRoute } from '../domain/mediaIdentity.js'
@@ -14,21 +14,53 @@ const props = defineProps({
   noReferrer: { type: Boolean, default: false },
 })
 const failed = ref(false)
+const foreground = shallowRef(null)
+const loadedImage = shallowRef(null)
 const source = computed(() => mediaArtwork(props.media))
+const imageKey = computed(() => `${props.noReferrer}:${source.value}`)
 const rawgGame = computed(() => props.media.mediaType === 'game' && props.media.source === 'rawg')
+const backdrop = computed(() => rawgGame.value && !props.noReferrer && isCurrentImage(loadedImage.value)
+  ? source.value : null)
 const route = computed(() => props.linked && source.value && !failed.value ? getMediaDetailRoute(props.media) : null)
 const typeLabel = computed(() => ({ book: 'Book', movie: 'Movie', tv: 'TV show', game: 'Game' })[props.media.mediaType])
 const fallback = computed(() => props.fallbackLabel || ({ book: 'No cover', movie: 'No poster', tv: 'No poster', game: 'No artwork' })[props.media.mediaType] || 'No artwork')
-watch(source, () => { failed.value = false })
+watch(imageKey, () => { failed.value = false }, { flush: 'sync' })
+watch(foreground, image => {
+  if (loadedImage.value !== image) loadedImage.value = null
+}, { flush: 'sync' })
+
+function isCurrentImage(image) {
+  return image && image === foreground.value && image.getAttribute('src') === source.value
+    && image.getAttribute('referrerpolicy') === (props.noReferrer ? 'no-referrer' : null)
+}
+
+function imageLoaded(image) {
+  if (isCurrentImage(image) && image.naturalWidth > 0) loadedImage.value = image
+}
+
+function imageFailed(image) {
+  if (!isCurrentImage(image)) return
+  loadedImage.value = null
+  failed.value = true
+}
+
+// Een browsercache kan het resultaat al hebben voordat de img-ref beschikbaar is.
+watchPostEffect(() => {
+  const image = foreground.value
+  if (!image?.complete) return
+  if (image.naturalWidth > 0) imageLoaded(image)
+  else imageFailed(image)
+})
 </script>
 
 <template>
   <component :is="route ? RouterLink : 'div'" class="media-artwork" :class="{ 'media-artwork--game-portrait': rawgGame }"
     :data-type="media.mediaType" :to="route || undefined" :aria-label="route ? `View details for ${media.title}` : undefined">
     <template v-if="source && !failed">
-      <span v-if="rawgGame && !noReferrer" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(source)})` }" aria-hidden="true" />
-      <img class="media-artwork__image" :referrerpolicy="noReferrer ? 'no-referrer' : undefined" :src="source"
-        :alt="alt || `Artwork for ${media.title}`" loading="lazy" decoding="async" @error="failed = true" />
+      <span v-if="backdrop" class="media-artwork__backdrop" :style="{ backgroundImage: `url(${JSON.stringify(backdrop)})` }" aria-hidden="true" />
+      <img :key="imageKey" ref="foreground" class="media-artwork__image" :referrerpolicy="noReferrer ? 'no-referrer' : undefined" :src="source"
+        :alt="alt || `Artwork for ${media.title}`" loading="lazy" decoding="async"
+        @load="imageLoaded($event.currentTarget)" @error="imageFailed($event.currentTarget)" />
     </template>
     <span v-else class="media-artwork__fallback"><MediaTypeIcon :type="media.mediaType" /><span>{{ fallback }}</span></span>
     <span v-if="badge" class="media-artwork__badge"><MediaTypeIcon :type="media.mediaType" />{{ typeLabel }}</span>

@@ -109,7 +109,9 @@ test('game Library card and discovery controls render with shared components', a
     const rawgSearch = await renderToString(cardApp(GameCard, { game: rawg }))
     assert.match(rawgSearch, /RAWG/)
     assert.match(rawgSearch, /media-artwork--game-portrait/)
-    assert.match(rawgSearch, /media-artwork__backdrop.*landscape\.jpg/)
+    assert.match(rawgSearch, /<img[^>]*landscape\.jpg[^>]*loading="lazy"/)
+    assert.doesNotMatch(rawgSearch, /media-artwork__backdrop/)
+    assert.match(await publicArt(rawg), /referrerpolicy="no-referrer"/)
     assert.doesNotMatch(await publicArt(rawg), /media-artwork__backdrop/)
     assert.doesNotMatch(await publicArt({ ...rawg, coverImage }), /<img/)
 
