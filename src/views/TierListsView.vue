@@ -33,7 +33,7 @@ import { tierListApi } from '../services/tierListRepository.js'
 defineProps({ openLibraryEnabled: { type: Boolean, default: openLibraryDiscoverEnabled } })
 const route = useRoute()
 const router = useRouter()
-const { currentUser, isAuthLoading } = useAuth()
+const { currentUser, isAuthLoading, sessionEnded } = useAuth()
 const account = computed(() => currentUser.value?.id ?? null)
 const overview = { name: 'tier-lists' }
 const creation = { name: 'tier-lists-create' }
@@ -45,6 +45,7 @@ const guestMessage = {
 const boardRoute = id => ({ name: 'tier-lists-board', params: { id } })
 const state = useTierLists(() => ({ account: account.value, section: route.name, id: route.params.id }))
 const { boards, cursor, loading, loadError, unavailable, saved, draft, dirty, includedKeys, load,
+  hasHeldDraft, recoveryBoardId, discardRecovery, recovered,
   creating, createError, pendingCreation, create, saving, saveError, savedMessage, pendingSave,
   remote, conflictFound, verifyNeeded, mutationCooldownUntil, save, verifySave, reloadLatest,
   deleting, deleteBoard, addToDraft, addCustom, editCustom, preparing, prepare, prepareCooldownUntil } = state
@@ -81,10 +82,10 @@ const boardSources = computed(() => new Set(boardLanes.value.flatMap(tier => tie
 const coverSources = computed(() => new Set(boards.value.flatMap(board => board.coverSources ?? [])))
 
 watch([account, () => route.name, () => route.params.id, () => saved.value?.revision, () => saved.value?.coverId,
-  unavailable, coverRetry], ([owner, section, id, revision, coverId, missing], _, cleanup) => {
+  unavailable, recovered, coverRetry], ([owner, section, id, revision, coverId, missing, fromRecovery], _, cleanup) => {
   coverError.value = ''
   coverMessage.value = ''
-  if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing) return
+  if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing || fromRecovery) return
   if (lanes(saved.value).some(tier => tier.items.some(item => item.source === 'igdb'))) return
   if (Date.now() < autoCoverBlockedUntil) {
     coverError.value = 'capacity'
@@ -326,10 +327,19 @@ function drop(event) {
     </section>
     <section v-else-if="!account" class="library-empty">
       <h1 v-if="route.name !== 'tier-lists'" tabindex="-1">Tier Lists</h1>
-      <p>{{ guestMessage[route.name] }}</p>
+      <p v-if="sessionEnded" role="status">Your session ended. Please log in again.</p>
+      <p v-else>{{ guestMessage[route.name] }}</p>
+      <p v-if="hasHeldDraft">Log in to the same account to recover your unsaved draft in this tab.</p>
       <GuestAuthActions :return-to="route.name === 'tier-lists-create' ? '/tier-lists/new' : '/tier-lists'" />
     </section>
     <template v-else-if="route.name === 'tier-lists'">
+      <section v-if="recoveryBoardId" class="tier-notice" aria-label="Unsaved draft">
+        <p>You have an unsaved draft in this tab.</p>
+        <div class="tier-actions">
+          <RouterLink class="tl-button tl-primary" :to="boardRoute(recoveryBoardId)">Continue unsaved draft</RouterLink>
+          <button class="tl-button" type="button" @click="discardRecovery">Discard draft</button>
+        </div>
+      </section>
       <div class="tier-hub-create">
         <RouterLink class="tl-button tl-primary" :to="creation"><span aria-hidden="true">+</span> Create Tier List</RouterLink>
       </div>
@@ -489,6 +499,7 @@ function drop(event) {
       <h1 tabindex="-1">{{ loading ? 'Loading tier list…' : 'Tier list unavailable' }}</h1>
       <p v-if="loadError" role="alert">{{ loadError }}</p>
       <button v-if="loadError && !unavailable" class="tl-button" type="button" @click="load()">Retry</button>
+      <button v-if="unavailable && recoveryBoardId === route.params.id" class="tl-button" type="button" @click="discardRecovery">Discard draft</button>
       <RouterLink class="tier-back" :to="overview">← Back to Tier Lists</RouterLink>
     </section>
 

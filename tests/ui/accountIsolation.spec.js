@@ -151,8 +151,10 @@ test('logout and guest login recover only on a second click after CSRF changes',
   await expect(page.getByRole('banner').getByRole('alert')).toContainText('Your session changed. Please try again.')
   expect(session.tokenReads).toBe(1)
   expect(state.authenticated).toBe(true)
+  await accountMenu(page).click()
   await logoutButton(page).click()
   await expect(page).toHaveURL('/')
+  await expect.poll(() => state.authenticated).toBe(false)
   expect(session.tokenReads).toBe(2)
   expect(session.writes).toEqual([{ key: 'POST /api/v1/auth/logout', account: '101' }])
 

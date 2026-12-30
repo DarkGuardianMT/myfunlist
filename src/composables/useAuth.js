@@ -1,5 +1,5 @@
 import { computed, readonly } from 'vue'
-import { authError, authTransitions, currentUser, isAuthLoading } from './authState.js'
+import { authError, authTransitions, currentUser, isAuthLoading, sessionEnded } from './authState.js'
 import {
   advanceAuthEpoch, ApiError, clearCsrfToken, refreshCsrfToken, request,
   setAccountIdSource, setSessionExpiredHandler,
@@ -7,25 +7,28 @@ import {
 import { resetLibrary, useLibrary } from './useLibrary.js'
 import { resetLists } from './useLists.js'
 import { checkLegacyImport, interruptLegacyImport, resetImportPrompt } from './useLegacyImport.js'
+import { heldTierListDraft } from './tierListDraftState.js'
 
 const { loadLibrary } = useLibrary()
 let bootstrapPromise = null
 let accountVersion = 0
 
-function setAccount(user) {
+function setAccount(user, ended = false) {
   accountVersion++
   advanceAuthEpoch()
   clearCsrfToken()
   resetLibrary()
   resetLists()
   resetImportPrompt()
+  if (user && heldTierListDraft.value?.account !== user.id) heldTierListDraft.value = null
+  sessionEnded.value = ended
   currentUser.value = user
 }
 
 setAccountIdSource(() => currentUser.value?.id)
 setSessionExpiredHandler(() => {
   if (currentUser.value) {
-    setAccount(null)
+    setAccount(null, true)
     authError.value = 'Your session ended. Please log in again.'
   }
 })
@@ -51,7 +54,7 @@ export function useAuth() {
       finishAuthentication(data.user)
     } catch (error) {
       if (version !== accountVersion) return
-      setAccount(null)
+      setAccount(null, Boolean(accountId))
       if (error.status === 401) authError.value = ''
       else authError.value = error.message
     } finally {
@@ -91,6 +94,7 @@ export function useAuth() {
     const version = accountVersion
     const accountId = currentUser.value?.id
     if (!accountId) return
+    heldTierListDraft.value = null
     authTransitions.value++
     const interrupted = interruptLegacyImport()
     try {
@@ -138,6 +142,7 @@ export function useAuth() {
   return {
     currentUser: readonly(currentUser), isAuthenticated: computed(() => Boolean(currentUser.value)),
     isAuthLoading: readonly(isAuthLoading), authError: readonly(authError),
+    sessionEnded: readonly(sessionEnded),
     bootstrapAuth, refreshCurrentUser,
     login: (email, password) => authenticate('/api/v1/auth/login', email, password),
     logout,

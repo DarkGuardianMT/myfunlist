@@ -38,7 +38,7 @@ export function tierListRepository(requestImpl = request) {
       return board(root, { method: 'POST', body, idempotencyKey, isCurrent })
     },
     get(id, isCurrent) {
-      return board(path(id), { isCurrent }, id)
+      return board(path(id), { isCurrent, cache: 'no-store' }, id)
     },
     save(id, body, isCurrent) {
       if (!isRevision(body.revision)) throw new Error('Invalid board revision.')

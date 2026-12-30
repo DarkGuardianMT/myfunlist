@@ -2,6 +2,10 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Account isolation and CSRF recovery staging release — 30 December 2026
+
+[PR #53](https://github.com/DarkGuardianMT/myfunlist/pull/53) merged at `0493a85fdda14475bfc4048159c0af94ef5aa636`. Hostinger staging deployment succeeded on attempt 3 at that commit. The owner reported all 513 tests passing and confirmed the release on Home, Discover and API health. The rollout required no migration. [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/52793793830) · [Successful staging attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/52835331413/attempts/3)
+
 ## IGDB Games selection and saves candidate
 
 This candidate builds on the deployed PR #51 readers. The Games catalogue selector starts on RAWG and is available to authorized IGDB pilot accounts. Selecting a catalogue retains the input for explicit submission. Search results display exact variants. A possible cross-catalogue match in the user's Library offers opening the existing entry or saving the selected game separately. Games cards use 2:3 artwork wells. All and Tier List Discover use RAWG.

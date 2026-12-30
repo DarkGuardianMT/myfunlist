@@ -1,14 +1,14 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { useAuth } from '../composables/useAuth.js'
+import { useLogoutNavigation } from '../composables/useLogoutNavigation.js'
 import PublicProfileSettings from '../components/PublicProfileSettings.vue'
 import EmailVerificationSettings from '../components/EmailVerificationSettings.vue'
 import { getProfilePreview } from '../services/publicProfiles.js'
 import { accountRecoveryEnabled } from '../services/accountRecovery.js'
 
-const router = useRouter()
-const { currentUser, isAuthLoading, logout, changePassword } = useAuth()
+const { currentUser, isAuthLoading, changePassword } = useAuth()
+const { isLoggingOut, handleLogout } = useLogoutNavigation()
 const PublicProfileContent = defineAsyncComponent(() => import('../components/PublicProfileContent.vue'))
 const previewDraft = ref(null)
 const settings = ref(null)
@@ -19,8 +19,6 @@ const confirmPassword = ref('')
 const isSavingPassword = ref(false)
 const passwordError = ref('')
 const passwordSuccess = ref('')
-const logoutError = ref('')
-const isLoggingOut = ref(false)
 
 watch(() => currentUser.value?.id, () => {
   previewDraft.value = null
@@ -29,21 +27,7 @@ watch(() => currentUser.value?.id, () => {
   confirmPassword.value = ''
   passwordError.value = ''
   passwordSuccess.value = ''
-  logoutError.value = ''
 }, { immediate: true })
-
-async function handleLogout() {
-  isLoggingOut.value = true
-  logoutError.value = ''
-  try {
-    await logout()
-    await router.push('/')
-  } catch (error) {
-    logoutError.value = error.message
-  } finally {
-    isLoggingOut.value = false
-  }
-}
 
 const memberSince = computed(() => {
   const date = new Date(currentUser.value?.createdAt ?? '')
@@ -131,7 +115,6 @@ async function savePassword() {
           <button type="button" class="profile-secondary profile-logout" :disabled="isLoggingOut" @click="handleLogout">
             {{ isLoggingOut ? 'Logging out…' : 'Logout' }}
           </button>
-          <p v-if="logoutError" class="profile-error" role="alert">{{ logoutError }}</p>
         </section>
       </div>
     </template>
