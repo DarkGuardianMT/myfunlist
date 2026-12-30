@@ -89,7 +89,8 @@ function uploadError(problem) {
   if (problem.status === 405) return 'Custom cover uploads are disabled. You can still remove your custom cover.'
   if (problem.status === 413) return 'This cover exceeds the upload limit. Choose a simpler image or zoom in.'
   if (problem.status === 409 || problem.status === 404) return 'The saved board changed. Reopen it before editing its cover.'
-  if (problem.status === 403) return 'Your session token changed. Sign in again before trying again.'
+  if (problem.code === 'invalid_csrf') return 'Your session changed. Try the cover change again.'
+  if (problem.status === 403) return 'You do not have access to change this cover.'
   return 'The cover change could not be confirmed. Reopen the board to check its saved cover.'
 }
 

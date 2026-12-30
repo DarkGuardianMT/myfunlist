@@ -167,6 +167,26 @@ try {
         && $other->request('POST', '/api/v1/library/import', '{', csrf($other), $user['id'])['status'] === 401
         && $other->request('GET', '/api/v1/library', accountId: $otherId)['status'] === 200,
         'The expected account must match before reading Library or handling imports, even with valid CSRF.');
+    $currentOtherToken = csrf($other);
+    $otherCookie = $other->cookie('myfunlist_session');
+    $otherProfile = $other->request('GET', '/api/v1/profile')['json']['data'];
+    $stored->execute([$otherEmail]);
+    $otherHash = $stored->fetchColumn();
+    $stored->closeCursor();
+    foreach ([
+        ['PATCH', '/api/v1/profile', jsonBody(['displayName' => 'Stale profile draft'])],
+        ['POST', '/api/v1/account/password', jsonBody(['currentPassword' => $password, 'newPassword' => $password . '-new'])],
+        ['POST', '/api/v1/auth/logout', null],
+    ] as [$method, $path, $body]) {
+        $blocked = $other->request($method, $path, $body, $currentOtherToken, $user['id']);
+        check($blocked['status'] === 401 && $blocked['json']['error']['code'] === 'unauthenticated',
+            'Account mismatch must reject ' . $path . ' before using a valid CSRF token.');
+    }
+    $stored->execute([$otherEmail]);
+    check($stored->fetchColumn() === $otherHash && $other->cookie('myfunlist_session') === $otherCookie
+        && $other->request('GET', '/api/v1/profile', accountId: $otherId)['json']['data'] === $otherProfile,
+        'Stale requests must leave the other profile, password and session intact.');
+    $stored->closeCursor();
     check($client->request('PATCH', '/api/v1/profile', jsonBody([
         'displayName' => 'Intruder', 'userId' => $otherId,
     ]), $authenticatedToken)['status'] === 422

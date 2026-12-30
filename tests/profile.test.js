@@ -107,7 +107,7 @@ test('Profile mutations update shared identity, preserve errors, rotate CSRF, an
   await Promise.resolve()
   currentUser.value = { id: '2', email: 'two@example.test', displayName: null }
   resolveProfile(response({ user: { id: '1', email: 'one@example.test', displayName: 'Old account' } }))
-  await pending
+  await assert.rejects(pending, { code: 'stale_request' })
   assert.equal(auth.currentUser.value.email, 'two@example.test')
   assert.equal(auth.currentUser.value.displayName, null)
 })

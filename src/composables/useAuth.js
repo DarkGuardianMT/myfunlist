@@ -1,8 +1,8 @@
 import { computed, readonly } from 'vue'
 import { authError, authTransitions, currentUser, isAuthLoading } from './authState.js'
 import {
-  advanceAuthEpoch, clearCsrfToken, refreshCsrfToken, request,
-  setSessionExpiredHandler,
+  advanceAuthEpoch, ApiError, clearCsrfToken, refreshCsrfToken, request,
+  setAccountIdSource, setSessionExpiredHandler,
 } from '../services/apiClient.js'
 import { resetLibrary, useLibrary } from './useLibrary.js'
 import { resetLists } from './useLists.js'
@@ -22,6 +22,7 @@ function setAccount(user) {
   currentUser.value = user
 }
 
+setAccountIdSource(() => currentUser.value?.id)
 setSessionExpiredHandler(() => {
   if (currentUser.value) {
     setAccount(null)
@@ -40,9 +41,13 @@ function finishAuthentication(user) {
 export function useAuth() {
   async function refreshCurrentUser() {
     const version = accountVersion
+    const accountId = currentUser.value?.id
     try {
-      const data = await request('/api/v1/auth/me', { handleUnauthorized: false, timeoutMs: 11000 })
+      const data = await request('/api/v1/auth/me', { accountId, handleUnauthorized: false, timeoutMs: 11000 })
       if (version !== accountVersion) return
+      if (!data?.user?.id || (accountId !== undefined && data.user.id !== accountId)) {
+        throw new ApiError('Could not verify your account.', 0, 'invalid_response')
+      }
       finishAuthentication(data.user)
     } catch (error) {
       if (version !== accountVersion) return
@@ -84,13 +89,17 @@ export function useAuth() {
 
   async function logout() {
     const version = accountVersion
+    const accountId = currentUser.value?.id
+    if (!accountId) return
     authTransitions.value++
     const interrupted = interruptLegacyImport()
     try {
-      await request('/api/v1/auth/logout', { method: 'POST' })
+      await request('/api/v1/auth/logout', { method: 'POST', accountId, handleUnauthorized: false })
     } catch (error) {
-      if (interrupted && version === accountVersion) checkLegacyImport()
-      throw error
+      if (error.status !== 401) {
+        if (interrupted && version === accountVersion) checkLegacyImport()
+        throw error
+      }
     } finally {
       authTransitions.value--
     }
@@ -102,8 +111,14 @@ export function useAuth() {
   async function updateProfile(settings) {
     const accountId = currentUser.value?.id
     const version = accountVersion
-    const data = await request('/api/v1/profile', { method: 'PATCH', body: settings, timeoutMs: 11000 })
-    if (accountVersion === version && currentUser.value?.id === accountId) currentUser.value = data.user
+    const data = await request('/api/v1/profile', { method: 'PATCH', body: settings, accountId, timeoutMs: 11000 })
+    if (version !== accountVersion || currentUser.value?.id !== accountId) {
+      throw new ApiError('Request context changed.', 0, 'stale_request')
+    }
+    if (!accountId || data?.user?.id !== accountId) {
+      throw new ApiError('Could not verify the profile update.', 0, 'invalid_response')
+    }
+    currentUser.value = data.user
     return data
   }
 

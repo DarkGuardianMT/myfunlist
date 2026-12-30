@@ -55,11 +55,11 @@ export function tierListRepository(requestImpl = request) {
     },
     async updateCustomCover(id, revision, account, png, isCurrent, signal) {
       if (!isRevision(revision) || !isBoardId(account)) throw new Error('Invalid cover context.')
-      const headers = { 'X-Tier-List-Revision': String(revision), 'X-Account-ID': account }
+      const headers = { 'X-Tier-List-Revision': String(revision) }
       if (png !== null) headers['Content-Type'] = 'image/png'
       const result = await send(`${path(id)}/custom-cover`, {
         method: png === null ? 'DELETE' : 'PUT', ...(png === null ? {} : { rawBody: png }),
-        headers, isCurrent, signal,
+        accountId: account, headers, isCurrent, signal,
       })
       if (!isRevision(result?.revision) || (result.coverId !== null && !isTierListCoverId(result.coverId))) throw invalid()
       if (png === null ? (result.coverMode !== 'automatic' || (result.revision !== revision

@@ -64,7 +64,7 @@ test('custom cover writes bind account, saved revision and processed PNG to the 
     { revision: 3, coverId, coverMode: 'custom', coverSources: [] })
   assert.deepEqual(calls[0], { url: '/api/v1/tier-lists/12/custom-cover', options: {
     timeoutMs: 12000, method: 'PUT', rawBody: processed, isCurrent: current, signal,
-    headers: { 'X-Account-ID': '42', 'X-Tier-List-Revision': '2', 'Content-Type': 'image/png' },
+    accountId: '42', headers: { 'X-Tier-List-Revision': '2', 'Content-Type': 'image/png' },
   } })
   assert.equal((await api.updateCustomCover('12', 3, '42', null, current, signal)).coverId, null)
   assert.equal(calls[1].options.method, 'DELETE')

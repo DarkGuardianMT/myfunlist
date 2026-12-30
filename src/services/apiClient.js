@@ -18,7 +18,7 @@ export function rateLimitMessage(error, noun = 'requests') {
 
 export function resourceErrorMessage(error, fallback) {
   if (['rate_limited', 'provider_capacity'].includes(error.code)) return rateLimitMessage(error)
-  if (error.code === 'resource_limit' || error.code === 'cover_limit') return error.message
+  if (['resource_limit', 'cover_limit', 'invalid_csrf'].includes(error.code)) return error.message
   return fallback
 }
 
@@ -27,6 +27,11 @@ let csrfPromise = null
 let csrfVersion = 0
 let authEpoch = 0
 let sessionExpired = null
+let getAccountId = null
+
+export function setAccountIdSource(source) {
+  getAccountId = source
+}
 
 export function setSessionExpiredHandler(handler) {
   sessionExpired = handler
@@ -55,7 +60,8 @@ export async function refreshCsrfToken(timeoutMs = 11000) {
         if (typeof data?.csrfToken !== 'string' || !data.csrfToken) {
           throw new ApiError('Invalid CSRF response.', 0, 'invalid_response')
         }
-        if (version === csrfVersion) csrfToken = data.csrfToken
+        if (version !== csrfVersion) return null
+        csrfToken = data.csrfToken
         return csrfToken
       })
       .finally(() => { if (version === csrfVersion) csrfPromise = null })
@@ -65,15 +71,24 @@ export async function refreshCsrfToken(timeoutMs = 11000) {
 
 export async function request(path, options = {}) {
   const { method = 'GET', body, handleUnauthorized = true, timeoutMs = 0, isCurrent, idempotencyKey,
-    headers: extraHeaders, credentials = 'same-origin', redirect, cache, rawBody, signal } = options
+    headers: extraHeaders, credentials = 'same-origin', redirect, cache, rawBody, signal,
+    accountId = handleUnauthorized ? getAccountId?.() : undefined, responseType, referrerPolicy } = options
   const requestEpoch = authEpoch
   const staleError = () => new ApiError('Request context changed.', 0, 'stale_request')
   if (signal?.aborted) throw staleError()
   const headers = { Accept: 'application/json', ...extraHeaders }
+  for (const name of Object.keys(headers)) {
+    if (name.toLowerCase() === 'x-account-id') delete headers[name]
+  }
+  if (accountId != null && credentials !== 'omit') headers['X-Account-Id'] = accountId
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (idempotencyKey !== undefined) headers['Idempotency-Key'] = idempotencyKey
+  let tokenVersion
   if (!['GET', 'HEAD'].includes(method)) {
-    headers['X-CSRF-Token'] = csrfToken || await refreshCsrfToken(timeoutMs || 11000)
+    const token = csrfToken || await refreshCsrfToken(timeoutMs || 11000)
+    if (!token || token !== csrfToken) throw staleError()
+    headers['X-CSRF-Token'] = token
+    tokenVersion = csrfVersion
   }
   if (requestEpoch !== authEpoch) {
     throw new ApiError('Account changed during request.', 0, 'stale_request')
@@ -87,6 +102,7 @@ export async function request(path, options = {}) {
   function checkCancellation() {
     if (signal?.aborted) throw staleError()
     if (controller?.signal.aborted) throw timeoutError()
+    if (accountId != null && requestEpoch !== authEpoch) throw staleError()
   }
   try {
     let response
@@ -97,6 +113,7 @@ export async function request(path, options = {}) {
         credentials,
         ...(redirect ? { redirect } : {}),
         ...(cache ? { cache } : {}),
+        ...(referrerPolicy ? { referrerPolicy } : {}),
         ...(rawBody !== undefined ? { body: rawBody } : body === undefined ? {} : { body: JSON.stringify(body) }),
         ...(fetchSignal ? { signal: fetchSignal } : {}),
       })
@@ -107,6 +124,17 @@ export async function request(path, options = {}) {
 
     checkCancellation()
     if (response.status === 204) return null
+    if (response.ok && responseType === 'png') {
+      let blob
+      try {
+        if (response.headers.get('Content-Type') === 'image/png') blob = await response.blob()
+      } catch {
+        checkCancellation()
+      }
+      checkCancellation()
+      if (!blob) throw new ApiError('The server returned an invalid image.', response.status, 'invalid_response')
+      return blob
+    }
     let payload
     try {
       payload = await response.json()
@@ -120,8 +148,11 @@ export async function request(path, options = {}) {
     checkCancellation()
     if (!response.ok) {
       const error = payload?.error
+      const invalidCsrf = response.status === 403 && error?.code === 'invalid_csrf'
+      if (invalidCsrf && tokenVersion === csrfVersion && headers['X-CSRF-Token'] === csrfToken) clearCsrfToken()
       const apiError = new ApiError(
-        typeof error?.message === 'string' ? error.message : 'The request failed.',
+        invalidCsrf ? 'Your session changed. Please try again.'
+          : typeof error?.message === 'string' ? error.message : 'The request failed.',
         response.status,
         typeof error?.code === 'string' ? error.code : 'request_failed',
         error?.fields ?? null,

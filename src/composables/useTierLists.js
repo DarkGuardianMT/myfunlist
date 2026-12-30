@@ -18,7 +18,7 @@ const cooldown = error => error.retryAfter || (error.status === 429 ? 60 : 0)
 
 export function tierListError(error, fallback) {
   if (error.code === 'unknown_media') return 'Some items are unavailable in the catalogue. Remove or prepare them again before saving.'
-  if (error.code === 'invalid_csrf') return 'Your session token changed. Sign in again and retry.'
+  if (error.code === 'invalid_csrf') return error.message
   if (error.code === 'request_timeout') return 'The request timed out. Please try again.'
   if (error.code === 'network_error') return 'We could not reach MyFunList. Check your connection and try again.'
   if (error.status === 429) return rateLimitMessage(error)
@@ -228,7 +228,8 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
         unavailable.value = missing(error)
         mutationCooldownUntil.value = now() + cooldown(error) * 1000
         saveError.value = unavailable.value ? 'This tier list is unavailable or was deleted. Your draft is still here.'
-          : tierListError(error, 'We couldn’t save this tier list. Your draft is still here.')
+          : error.code === 'invalid_csrf' ? 'Your session changed. Your draft is still here. Try saving again.'
+            : tierListError(error, 'We couldn’t save this tier list. Your draft is still here.')
       }
     } finally {
       if (isCurrent()) saving.value = false

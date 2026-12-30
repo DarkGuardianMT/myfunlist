@@ -72,7 +72,7 @@ export async function fetchMediaDetail(identity, { requestImpl = request, accoun
   if (!path) throw new ApiError('Media not found.', 404, 'not_found')
   const igdb = identity.source === 'igdb'
   const data = await requestImpl(`/api/v1${path}`, { handleUnauthorized: false, timeoutMs: 11000,
-    ...(igdb && { cache: 'no-store', headers: { 'X-Account-Id': accountId } }),
+    ...(igdb && { cache: 'no-store', accountId }),
   })
   if (!isObject(data) || !isObject(data.details) || !text(512)(data.title)
     || data.source !== identity.source || data.mediaType !== identity.mediaType || data.sourceId !== identity.sourceId) {

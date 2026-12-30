@@ -178,6 +178,16 @@ try {
     }
     [$a, $b] = $clients;
     [$aToken, $bToken] = $tokens;
+    foreach (['/api/v1/lists', '/api/v1/tier-lists'] as $path) {
+        verifyLists($b->request('GET', $path, expectedAccount: $users[0])['status'] === 401,
+            'A mismatched account must not read list summaries.');
+        $blocked = $b->request('POST', $path, ['title' => 'Stale list draft'], $bToken, expectedAccount: $users[0]);
+        verifyLists($blocked['status'] === 401 && $blocked['json']['error']['code'] === 'unauthenticated',
+            'A valid token must not authorize list creation for a mismatched account.');
+        $owned = $b->request('GET', $path, expectedAccount: $users[1]);
+        verifyLists($owned['status'] === 200 && ($owned['json']['data']['boards'] ?? $owned['json']['data']) === [],
+            'A mismatched creation must leave the signed-in account with no lists.');
+    }
     verifyLists($a->request('POST', '/api/v1/lists', ['title' => 'Missing token'])['status'] === 403,
         'List creation must require CSRF.');
     verifyLists($a->request('POST', '/api/v1/lists', [], $aToken)['status'] === 400,

@@ -9,17 +9,17 @@ function verificationRequest(path, accountId, body) {
   return request(path, {
     method: body === undefined ? 'GET' : 'POST',
     body,
-    headers: { 'X-Account-ID': accountId },
+    accountId,
     timeoutMs: 11000,
   })
 }
 
 export const requestPasswordReset = email => request(recovery + '/request', {
-  method: 'POST', body: { email }, timeoutMs: 11000,
+  method: 'POST', body: { email }, handleUnauthorized: false, timeoutMs: 11000,
 })
 
 export const resetPassword = (token, newPassword, confirmPassword) => request(recovery + '/reset', {
-  method: 'POST', body: { token, newPassword, confirmPassword }, timeoutMs: 11000,
+  method: 'POST', body: { token, newPassword, confirmPassword }, handleUnauthorized: false, timeoutMs: 11000,
 })
 
 export const emailVerificationStatus = accountId => verificationRequest(verification, accountId)

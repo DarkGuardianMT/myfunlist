@@ -12,7 +12,7 @@ async function searchMedia(mediaType, query, { requestImpl = request, signal, ac
     handleUnauthorized: false,
     timeoutMs: SEARCH_TIMEOUT_MS,
     ...(signal && { signal }),
-    ...(igdb && { cache: 'no-store', headers: { 'X-Account-Id': accountId } }),
+    ...(igdb && { cache: 'no-store', accountId }),
   })
   const source = mediaType === 'game' ? (igdb ? 'igdb' : 'rawg') : 'tmdb'
   if (!Array.isArray(results) || results.some((item) =>
