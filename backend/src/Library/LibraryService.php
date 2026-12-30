@@ -12,6 +12,7 @@ use MyFunList\Infrastructure\Database;
 use MyFunList\Infrastructure\ListRepository;
 use MyFunList\Infrastructure\MediaRepository;
 use MyFunList\Infrastructure\UserMediaRepository;
+use MyFunList\Provider\IgdbAccess;
 use MyFunList\Provider\MediaResolver;
 use MyFunList\Provider\OpenLibraryAccess;
 use MyFunList\Provider\ProviderException;
@@ -45,6 +46,10 @@ final class LibraryService
     public function add(AuthenticatedUser $user, array $input): array
     {
         [$source, $mediaType, $sourceId] = self::validateIdentity($input);
+        if ($source === 'igdb' && !IgdbAccess::allows($user->id)) {
+            throw new ApiException(422, 'validation_error', 'Check the supplied fields.',
+                ['media' => 'New IGDB Library entries are unavailable for this account.']);
+        }
 
         return $this->addItem($user, $source, $mediaType, $sourceId);
     }
@@ -57,6 +62,10 @@ final class LibraryService
     public function importItem(AuthenticatedUser $user, array $identity, array $personalState): array
     {
         [$source, $mediaType, $sourceId] = $identity;
+        if ($source === 'igdb') {
+            throw new ApiException(422, 'validation_error', 'Check the supplied fields.',
+                ['media' => 'IGDB Library imports are unavailable.']);
+        }
 
         return $this->addItem($user, $source, $mediaType, $sourceId, $personalState);
     }
@@ -68,7 +77,6 @@ final class LibraryService
         string $sourceId,
         ?array $personalState = null,
     ): array {
-        self::requireAddableSource($source);
         $media = $this->media()->findByIdentity($source, $mediaType, $sourceId);
         if ($media !== null) {
             $existing = $this->entries()->findByMedia($user->id, $media['id']);
@@ -244,7 +252,7 @@ final class LibraryService
         $source = $values['source'] ?? null;
         $type = $values['mediaType'] ?? null;
         $id = $values['sourceId'] ?? null;
-        $id = is_string($id) ? trim($id) : null;
+        if (is_string($id) && $source !== 'igdb') $id = trim($id);
 
         $validId = is_string($source) && is_string($id) && MediaRules::isValidSourceId($source, $id);
         if (!is_string($source) || !is_string($type)
@@ -254,16 +262,7 @@ final class LibraryService
                 ['media' => 'Provide a supported source, media type, and source ID.']);
         }
 
-        self::requireAddableSource($source);
         return [$source, $type, $id];
-    }
-
-    private static function requireAddableSource(string $source): void
-    {
-        if ($source === 'igdb') {
-            throw new ApiException(422, 'validation_error', 'Check the supplied fields.',
-                ['media' => 'New IGDB Library entries are unavailable.']);
-        }
     }
 
     private static function changes(array $input, string $mediaType): array

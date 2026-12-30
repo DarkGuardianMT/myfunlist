@@ -169,8 +169,13 @@ try {
             'source' => $source, 'mediaType' => $type, 'sourceId' => ' ' . $id . ' ',
         ]]) === [$source, $type, $id], 'Library identity validation must retain trimming and supported identities.');
     }
+    verifyMediaApi(LibraryService::validateIdentity(['media' => (object) [
+        'source' => 'igdb', 'mediaType' => 'game', 'sourceId' => '42',
+    ]]) === ['igdb', 'game', '42'], 'IGDB uses the exact selected game identity.');
     foreach ([[], ['media' => []], ['media' => (object) ['source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => 42]],
-        ['media' => (object) ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => '42']],
+        ['media' => (object) ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => ' 42 ']],
+        ['media' => (object) ['source' => 'igdb', 'mediaType' => 'game', 'sourceId' => '042']],
+        ['media' => (object) ['source' => 'igdb', 'mediaType' => 'movie', 'sourceId' => '42']],
         ['media' => (object) ['source' => 'tmdb', 'mediaType' => 'movie', 'sourceId' => '0']],
         ['media' => (object) ['source' => 'google-books', 'mediaType' => 'movie', 'sourceId' => '42']],
         ['media' => (object) ['source' => 'rawg', 'mediaType' => 'game', 'sourceId' => '42', 'title' => 'Untrusted']],

@@ -148,10 +148,13 @@ export function boardContent(board) {
   return { ...settings, tiers, unranked: serialize(board.unranked) }
 }
 
-export function boardSave(draft, saved) {
+export function boardSave(draft, saved, savedIgdbKeys) {
   const existing = new Set(lanes(saved).flatMap(tier => tier.items.map(tierMediaKey)))
-  if (lanes(draft).some(tier => tier.items.some(item => item.source === 'igdb' && !existing.has(tierMediaKey(item))))) {
-    throw new Error('Adding IGDB games is unavailable.')
+  if (lanes(draft).some(tier => tier.items.some(item => {
+    const key = tierMediaKey(item)
+    return item.source === 'igdb' && !existing.has(key) && !savedIgdbKeys?.has(key)
+  }))) {
+    throw new Error('New IGDB placements require pilot access and an item saved in your Library.')
   }
   const content = boardContent(draft)
   const placed = new Set(lanes(draft).flatMap(tier => tier.items.map(tierMediaKey)))

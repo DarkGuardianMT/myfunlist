@@ -2,10 +2,11 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { addMedia, cloneBoard, editCustomMedia, isDirty, lanes } from '../../prototypes/tier-lists/board.js'
 import { getMediaKey } from '../domain/mediaIdentity.js'
 import { customMediaCard, tierMediaKey } from '../domain/tierListCustomMedia.js'
-import { boardSave, boardSettings, isBoardId, MAX_BOARD_ITEMS, saveOutcome } from '../domain/tierLists.js'
+import { boardSave, boardSettings, isBoardId, libraryCard, MAX_BOARD_ITEMS, saveOutcome } from '../domain/tierLists.js'
 import { rateLimitMessage } from '../services/apiClient.js'
 import { tierListApi } from '../services/tierListRepository.js'
 import { currentUser } from './authState.js'
+import { useLibrary } from './useLibrary.js'
 
 const creationAttempt = shallowRef(null)
 watch(() => currentUser.value?.id, () => { creationAttempt.value = null }, { flush: 'sync' })
@@ -31,6 +32,12 @@ export function tierListError(error, fallback) {
 export function useTierLists(context, { api = tierListApi, attempt = creationAttempt,
   makeKey = () => globalThis.crypto.randomUUID(), now = Date.now } = {}) {
   const boards = shallowRef([])
+  const { displayLibraryItems, isLibraryLoaded } = useLibrary()
+  const savedIgdbEntries = computed(() => {
+    if (!isLibraryLoaded.value || currentUser.value?.igdbPilot !== true || currentUser.value.id !== context().account) return new Map()
+    return new Map(displayLibraryItems.value.filter(({ media }) => media.source === 'igdb')
+      .map(({ media }) => [getMediaKey(media), media]))
+  })
   const cursor = ref(null)
   const loading = ref(false)
   const loadError = ref('')
@@ -201,7 +208,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     let body
     saveError.value = ''
     savedMessage.value = ''
-    try { body = boardSave(draft.value, baseline) } catch (error) { saveError.value = error.message; return }
+    try { body = boardSave(draft.value, baseline, savedIgdbEntries.value) } catch (error) { saveError.value = error.message; return }
     saving.value = true
     pendingSave.value = null
     try {
@@ -265,17 +272,23 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
       && (!pendingSave.value || conflictFound.value)
   }
 
-  function addToDraft(media) {
-    if (media?.source === 'igdb' || !draftEditable() || includedKeys.value.size >= MAX_BOARD_ITEMS) return false
+  function insertInDraft(media) {
+    if (!draftEditable() || includedKeys.value.size >= MAX_BOARD_ITEMS) return false
     const added = addMedia(draft.value, media)
     if (added) savedMessage.value = ''
     return added
   }
 
+  function addToDraft(media) {
+    if (media?.source !== 'igdb') return insertInDraft(media)
+    const exact = libraryCard(savedIgdbEntries.value.get(getMediaKey(media)))
+    return !!exact && insertInDraft(exact)
+  }
+
   function addCustom(fields) {
     if (!globalThis.crypto?.randomUUID) return false
     const card = customMediaCard({ ...fields, sourceId: globalThis.crypto.randomUUID() })
-    return !!card && addToDraft(card)
+    return !!card && insertInDraft(card)
   }
 
   function editCustom(media) {
@@ -297,7 +310,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     preparing.value = true
     try {
       const card = await api.prepare(saved.value.id, media, isCurrent)
-      return isCurrent() && addToDraft(card)
+      return isCurrent() && card?.source !== 'igdb' && insertInDraft(card)
     } catch (error) {
       if (prepareOperation === token && context().account === account && (error.status === 429 || error.retryAfter)) {
         prepareCooldownUntil.value = now() + cooldown(error) * 1000

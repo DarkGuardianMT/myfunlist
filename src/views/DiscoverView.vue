@@ -1,11 +1,13 @@
 <script setup>
-import { resourceErrorMessage } from '../services/apiClient.js'
+import { getAuthEpoch, resourceErrorMessage } from '../services/apiClient.js'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import OpenLibraryDiscover from '../components/OpenLibraryDiscover.vue'
 import OpenLibraryWorkCard from '../components/OpenLibraryWorkCard.vue'
 import BookCard from '../components/BookCard.vue'
 import GameCard from '../components/GameCard.vue'
+import GameDuplicatePrompt from '../components/GameDuplicatePrompt.vue'
+import IgdbAttribution from '../components/IgdbAttribution.vue'
 import LibraryAddButton from '../components/LibraryAddButton.vue'
 import MovieCard from '../components/MovieCard.vue'
 import CinemaCollectionHeading from '../components/CinemaCollectionHeading.vue'
@@ -22,6 +24,7 @@ import { useDiscoverSearch } from '../composables/useDiscoverSearch.js'
 import { useNetherlandsCinema } from '../composables/useNetherlandsCinema.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
 import { getMediaDetailRoute } from '../domain/mediaIdentity.js'
+import { possibleGameMatches } from '../domain/gameDuplicates.js'
 import { getDiscoverSnapshot, rememberDiscoverSnapshot, forgetDiscoverSnapshot } from '../services/discoverSnapshots.js'
 import { cinemaReturnMovie, discoverAuthLocation, discoverResultId } from '../router/authReturn.js'
 import { useBrowsingReady } from '../router/browsingContext.js'
@@ -85,7 +88,8 @@ const discoveryTypes = orderMediaCategories([
   },
 ])
 
-const { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, preview, restoreDraft, allGroups, waitingForOpenLibrary,
+const { bookProvider, setBookProvider, gameProvider, setGameProvider, canUseIgdb, igdbUnavailable,
+  activeMediaType, activeSearch, activeQuery, preview, restoreDraft, allGroups, waitingForOpenLibrary,
   retryAllGroup, bookFilters, bookFilterAdvice,
   setBookFilter, selectMediaType, handleSearch: submitSearch, resultFilters, resultOptions, visibleResults, hasResultFilters, setResultFilter, clearResultFilters } = useDiscoverSearch({ openLibraryEnabled: () => props.openLibraryEnabled })
 const idleMovies = computed(() => route.path === '/discover' && activeMediaType.value === 'movie'
@@ -130,6 +134,7 @@ const allType = {
 }
 const isAll = computed(() => activeMediaType.value === 'all')
 const activeType = computed(() => isAll.value ? allType : discoveryTypes.find(type => type.id === activeMediaType.value))
+const activeProviderLabel = computed(() => gameProvider.value === 'igdb' ? 'IGDB' : activeType.value.provider)
 const previewSources = computed(() => new Set(preview.value?.results.map(media => media.source)))
 const previewTypeLabels = Object.fromEntries(discoveryTypes.map(type => [type.id, type.singular]))
 const isSearching = computed(() => activeSearch.value.status === 'loading'
@@ -145,11 +150,13 @@ const displayGroups = computed(() => {
   return []
 })
 const addingMediaKeys = ref(new Set())
+const duplicate = ref(null)
 const libraryFeedback = ref('')
 const libraryFeedbackType = ref('status')
 const { currentUser, isAuthLoading } = useAuth()
 const {
   isLibraryLoaded,
+  displayLibraryItems,
   libraryError,
   loadLibrary,
   getMediaKey,
@@ -169,39 +176,59 @@ async function retryLibrary() {
 
 watch([currentUser, isAuthLoading], async () => {
   libraryFeedback.value = ''
+  duplicate.value = null
   addingMediaKeys.value = new Set()
   await loadActiveLibrary()
 }, { immediate: true })
 watch([activeMediaType, bookProvider], loadActiveLibrary)
 
-watch([activeMediaType, activeSearch], () => { libraryFeedback.value = '' })
+watch([() => route.fullPath, activeSearch], () => { libraryFeedback.value = ''; duplicate.value = null }, { flush: 'sync' })
 
-async function handleAddToLibrary(media) {
+async function handleAddToLibrary(media, confirmed = false) {
   if (!currentUser.value) return
   const mediaKey = getMediaKey(media)
 
-  if (!isLibraryLoaded.value || libraryError.value || !mediaKey || hasLibraryItem(media) || addingMediaKeys.value.has(mediaKey)) {
+  if (!isLibraryLoaded.value || libraryError.value || !mediaKey || hasLibraryItem(media) || addingMediaKeys.value.has(mediaKey)
+    || media.source === 'igdb' && (!canUseIgdb.value || gameProvider.value !== 'igdb')) {
     return
   }
 
+  if (!confirmed) {
+    const matches = possibleGameMatches(media, displayLibraryItems.value)
+    if (matches.length) {
+      duplicate.value = { media, mediaKey, matches, epoch: getAuthEpoch() }
+      return
+    }
+  }
+  duplicate.value = null
+
   addingMediaKeys.value.add(mediaKey)
-  const accountId = currentUser.value.id
+  const epoch = getAuthEpoch()
+  const search = activeSearch.value
+  const path = route.fullPath
+  const isCurrent = () => epoch === getAuthEpoch() && search === activeSearch.value && path === route.fullPath
+    && (media.source !== 'igdb' || canUseIgdb.value)
   libraryFeedback.value = ''
 
   try {
-    const result = await addLibraryItem(media)
-    if (currentUser.value?.id !== accountId) return
+    const result = await addLibraryItem(media, isCurrent)
+    if (!isCurrent()) return
     libraryFeedbackType.value = 'status'
     libraryFeedback.value = result.added
       ? `“${media.title}” was added to your Library.`
       : `“${media.title}” is already in your Library.`
   } catch (error) {
-    if (currentUser.value?.id !== accountId) return
+    if (!isCurrent()) return
     libraryFeedbackType.value = 'alert'
     libraryFeedback.value = resourceErrorMessage(error, 'This item could not be added. Please try again.')
   } finally {
-    if (currentUser.value?.id === accountId) addingMediaKeys.value.delete(mediaKey)
+    if (epoch === getAuthEpoch()) addingMediaKeys.value.delete(mediaKey)
   }
+}
+
+function confirmDuplicate() {
+  const pending = duplicate.value
+  if (pending?.epoch === getAuthEpoch()) return handleAddToLibrary(pending.media, true)
 }
 
 function isAdding(media) {
@@ -241,6 +268,13 @@ function editionLogin(work) {
           <option value="open-library">Open Library</option>
         </select>
       </div>
+      <div v-else-if="activeMediaType === 'game' && canUseIgdb" class="book-provider-choice">
+        <label for="game-provider">Games catalogue</label>
+        <select id="game-provider" :value="gameProvider" @change="setGameProvider($event.target.value)">
+          <option value="rawg">RAWG</option>
+          <option value="igdb">IGDB</option>
+        </select>
+      </div>
     </div>
     <OpenLibraryDiscover v-if="activeMediaType === 'book' && bookProvider === 'open-library'" :enabled="openLibraryEnabled" />
     <section v-else class="discovery-search" :class="{ 'book-discovery': activeMediaType === 'book', 'all-discovery': isAll }" :aria-labelledby="`${activeMediaType}-search-title`">
@@ -249,7 +283,7 @@ function editionLogin(work) {
           <h2 :id="`${activeMediaType}-search-title`">{{ activeType.searchTitle }}</h2>
 
           <p v-if="activeMediaType === 'book'" class="google-attribution"><a href="https://books.google.com" target="_blank" rel="noopener noreferrer"><img src="https://books.google.com/googlebooks/images/poweredby.png" alt="Powered by Google" /></a></p>
-          <span v-else-if="activeType.provider" class="catalogue-badge">{{ activeType.provider }}</span>
+          <span v-else-if="activeProviderLabel" class="catalogue-badge">{{ activeProviderLabel }}</span>
         </div>
         <form class="discovery-search__form" role="search" @submit.prevent="handleSearch">
           <label :for="`${activeMediaType}-query`">{{ activeMediaType === 'book' ? bookSearchLabel : activeType.searchLabel }}</label>
@@ -265,7 +299,7 @@ function editionLogin(work) {
             />
             <button
               type="submit"
-              :disabled="isSearching || !activeSearch.query.trim() || isAll && activeSearch.query.trim() === activeSearch.searchedQuery"
+              :disabled="isSearching || igdbUnavailable || !activeSearch.query.trim() || isAll && activeSearch.query.trim() === activeSearch.searchedQuery"
             >
               {{ activeSearch.status === 'loading' ? 'Searching…' : 'Search' }}
             </button>
@@ -349,10 +383,11 @@ function editionLogin(work) {
         <p>{{ activeSearch.searchedQuery ? `Results for “${activeSearch.searchedQuery}”` : activeType.idleMessage }}</p>
       </div>
       <div v-else-if="!cinema && !missingCinemaMovie" class="discovery-search__feedback catalogue-summary" :class="{ 'catalogue-state': activeSearch.status !== 'success', 'catalogue-state--error': activeSearch.status === 'error' }" aria-live="polite" aria-atomic="true">
-        <span v-if="activeSearch.status === 'success'" class="result-source">{{ activeType.provider }} search results</span>
-        <p v-if="activeSearch.status === 'idle'">{{ activeType.idleMessage }}</p>
+        <span v-if="activeSearch.status === 'success'" class="result-source">{{ activeProviderLabel }} search results</span>
+        <p v-if="igdbUnavailable">IGDB is unavailable for this session.</p>
+        <p v-else-if="activeSearch.status === 'idle'">{{ activeType.idleMessage }}</p>
         <p v-else-if="activeSearch.status === 'loading'" role="status">
-          Searching {{ activeType.provider }} for “{{ activeSearch.searchedQuery }}”…
+          Searching {{ activeProviderLabel }} for “{{ activeSearch.searchedQuery }}”…
         </p>
         <p v-else-if="activeSearch.status === 'empty'">
           No {{ activeType.plural }} found for “{{ activeSearch.searchedQuery }}”. Try a different
@@ -397,6 +432,8 @@ function editionLogin(work) {
       </p>
 
       <button v-if="activeSearch.status === 'error'" class="catalogue-retry" type="button" @click="handleSearch">Retry search</button>
+      <button v-if="gameProvider === 'igdb' && (igdbUnavailable || ['empty', 'error'].includes(activeSearch.status))"
+        class="catalogue-retry" type="button" @click="setGameProvider('rawg')">Switch to RAWG</button>
       <div v-if="!isAll && activeSearch.status === 'success' && !visibleResults.length" class="catalogue-state" role="status"><p>No returned results match these filters. Clear them or try a different search.</p><button class="text-button" type="button" @click="clearResultFilters">Show all returned results</button></div>
       <component
         :is="isAll ? 'section' : 'div'"
@@ -447,6 +484,8 @@ function editionLogin(work) {
               :to="discoverAuthLocation(router, media, activeSearch.searchedQuery)"
               :aria-label="`Log in to add: ${media.title}`"
             >Log in to add</RouterLink>
+            <GameDuplicatePrompt v-else-if="duplicate?.mediaKey === getMediaKey(media)" :matches="duplicate.matches"
+              @confirm="confirmDuplicate" @cancel="duplicate = null" />
             <LibraryAddButton
               v-else
               :media="media"
@@ -464,7 +503,8 @@ function editionLogin(work) {
       </component>
 
       <TmdbAttribution v-if="activeMediaType === 'movie' || activeMediaType === 'tv' || isAll && (displayGroups.length || previewSources.has('tmdb'))" />
-      <RawgAttribution v-if="activeMediaType === 'game' || isAll && (displayGroups.length || previewSources.has('rawg'))" />
+      <IgdbAttribution v-if="gameProvider === 'igdb' && canUseIgdb" />
+      <RawgAttribution v-if="activeMediaType === 'game' && gameProvider === 'rawg' || isAll && (displayGroups.length || previewSources.has('rawg'))" />
     </section>
   </div>
 </template>

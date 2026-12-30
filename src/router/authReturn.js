@@ -11,9 +11,10 @@ const controls = /[\u0000-\u001f\u007f]/
 const discoverSources = { book: 'google-books', movie: 'tmdb', tv: 'tmdb', game: 'rawg' }
 
 export function discoverResultId(media, workId, all = false) {
-  if (!isSupportedMediaIdentity(media) || media.source === 'igdb') return undefined
+  if (!isSupportedMediaIdentity(media) || media.source === 'igdb' && all) return undefined
   if (media.source === 'open-library' && !/^OL[1-9][0-9]{0,28}W$/.test(workId ?? '')) return undefined
-  const id = media.source === 'open-library' ? `${workId}.${media.sourceId}` : media.sourceId
+  const id = media.source === 'open-library' ? `${workId}.${media.sourceId}`
+    : media.source === 'igdb' ? `igdb.${media.sourceId}` : media.sourceId
   return `result-${all ? `${media.mediaType}.` : ''}${id}`
 }
 
@@ -44,19 +45,23 @@ function discoverReturn(query, hash, openLibraryEnabled) {
     || bookProvider === 'open-library' && !openLibraryEnabled)) return null
   const all = mediaType === 'all'
   const validOptions = all ? { provider: bookProvider } : discoverOptions(mediaType, query, bookProvider)
+  const igdb = mediaType === 'game' && query.gameProvider === 'igdb'
+  if (igdb) validOptions.gameProvider = 'igdb'
   if (!Object.entries(query).every(([key, value]) => key === 'type' || key === 'q'
     || Object.hasOwn(validOptions, key) && validOptions[key] === value)) return null
 
   if (hash) {
+    if (igdb && !q) return null
     const [, resultType, suffix] = all ? /^#result-(movie|tv|book|game)\.(.+)$/.exec(hash) || [] : []
     if (all && (!q || !resultType)) return null
     const cardType = all ? resultType : mediaType
     const openLibrary = cardType === 'book' && validOptions.provider === 'open-library'
     if (openLibrary && !openLibraryEnabled) return null
     const cardHash = all ? `#result-${suffix}` : hash
-    const match = openLibrary ? /^#result-(OL\d+W)\.(OL\d+M)$/.exec(cardHash) : /^#result-([A-Za-z0-9_-]+)$/.exec(cardHash)
+    const match = openLibrary ? /^#result-(OL\d+W)\.(OL\d+M)$/.exec(cardHash)
+      : (igdb ? /^#result-igdb\.([1-9][0-9]*)$/ : /^#result-([A-Za-z0-9_-]+)$/).exec(cardHash)
     if (!match) return null
-    const source = cardType === 'book' ? bookProvider : discoverSources[cardType]
+    const source = cardType === 'book' ? bookProvider : igdb ? 'igdb' : discoverSources[cardType]
     const id = discoverResultId({ source, mediaType: cardType, sourceId: openLibrary ? match[2] : match[1] }, match[1], all)
     if (!id || hash !== `#${id}`) return null
   }
@@ -96,6 +101,7 @@ export function discoverAuthLocation(router, media, displayedQuery, workId) {
   const resultId = discoverResultId(media, workId, all)
   if (!resultId) return undefined
   const query = { type: all ? 'all' : media.mediaType, q: displayedQuery || undefined }
+  if (media.source === 'igdb') query.gameProvider = 'igdb'
   if (all) {
     query.provider = resolveBookProvider(current.provider, meta.openLibraryEnabled)
   } else {

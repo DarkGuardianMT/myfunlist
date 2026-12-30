@@ -12,7 +12,7 @@ export function createDiscoverSearchBudget(now = () => Date.now()) {
   let previewInFlight = false
   let previewPausedUntil = 0
 
-  const provider = type => isTmdbSearch(type) ? 'tmdb' : 'rawg'
+  const provider = type => isTmdbSearch(type) ? 'tmdb' : type === 'igdb' ? 'igdb' : 'rawg'
 
   function cooldown(type) {
     const shared = cooldowns.get('discover')
@@ -42,7 +42,7 @@ export function createDiscoverSearchBudget(now = () => Date.now()) {
   }
 
   function failed(type, error, preview) {
-    if (type !== 'game' && !isTmdbSearch(type)) return
+    if (type !== 'game' && type !== 'igdb' && !isTmdbSearch(type)) return
     if (preview || isTmdbSearch(type) && error.status === 429 && !error.retryAfter) {
       previewPausedUntil = Math.max(previewPausedUntil, now() + WINDOW_MS)
     }

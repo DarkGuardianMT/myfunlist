@@ -135,6 +135,59 @@ test.describe('isolated Tier Lists integration', () => {
     expect(sandbox.apiCalls).not.toContain('PUT ' + root + '/' + boardId + '/cover')
   })
 
+  test('places saved IGDB items through My Library and keeps Tier List Discover on RAWG', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    const libraryMedia = {
+      ...state.records.game[0], source: 'igdb', title: 'The Synthetic Port',
+      artworkImage: null, coverImage: null, posterImage: null, gameType: 'Port',
+    }
+    state.state.user.igdbPilot = true
+    state.state.library.push({ media: libraryMedia, userMedia: {
+      id: '925', mediaKey: `igdb:game:${libraryMedia.sourceId}`, status: 'want-to-play', rating: null,
+    } })
+    state.catalogue.push({ ...toCard(libraryMedia), gameType: 'Port' })
+    const gameSearches = []
+    sandbox.apiResponses['GET /api/v1/discover/game'] = request => {
+      gameSearches.push(new URL(request.url()).searchParams.get('provider'))
+      return ok([state.records.game[0]])
+    }
+    await page.goto('/tier-lists/' + boardId)
+    await picker(page)
+    await page.getByLabel('Search your Library').fill(libraryMedia.title)
+    await button(page, 'Add The Synthetic Port').click()
+    await expect(button(page, 'The Synthetic Port is in this Tier List')).toBeDisabled()
+    expect(state.prepare).toEqual([])
+
+    await page.getByRole('tab', { name: 'Discover' }).click()
+    await page.getByLabel('Media category').selectOption('game')
+    await page.getByLabel('Search Discover').fill('Lantern')
+    await button(page, 'Search').click()
+    await expect(button(page, 'Add The Lantern Atlas to Unranked')).toBeVisible()
+    expect(gameSearches).toEqual([null])
+    await button(page, 'Done').click()
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    expect(state.saves[0].unranked).toContainEqual(identity(libraryMedia))
+    expect(state.prepare).toEqual([])
+    expect(sandbox.apiCalls).not.toContain('PUT ' + root + '/' + boardId + '/cover')
+
+    state.state.user.igdbPilot = false
+    await page.reload()
+    await expect(lane(page, 'Unranked')).toContainText(libraryMedia.title)
+    await lane(page, 'Unranked').getByRole('button', { name: 'Move or remove The Synthetic Port' }).click()
+    await page.getByLabel('Destination tier').selectOption('a')
+    await button(page, 'Move item').click()
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    expect(state.saves[1].tiers[1].items).toContainEqual(identity(libraryMedia))
+
+    await page.goto('/tier-lists/' + secondId)
+    await picker(page)
+    await page.getByLabel('Search your Library').fill(libraryMedia.title)
+    await expect(button(page, 'Add The Synthetic Port')).toHaveCount(0)
+    expect(sandbox.apiCalls).not.toContain('POST /api/v1/library')
+  })
+
   test('generates covers from confirmed saves, retries separately, and uses the cover on all preview cards', async ({ page, context, sandbox }, info) => {
     const state = mockBoards(sandbox)
     const board = state.boards.get(boardId)
@@ -439,12 +492,14 @@ test.describe('isolated Tier Lists integration', () => {
       const providerCover = 'https://ui-fixtures.invalid/png-provider.svg'
       const customCover = 'https://ui-fixtures.invalid/png-custom.svg'
       const unavailableCover = 'https://ui-fixtures.invalid/png-unavailable.png'
+      const igdbCover = 'https://images.igdb.com/igdb/image/upload/t_cover_big/coPrivatePng.jpg'
       const solidCover = color => ({
         headers: { 'access-control-allow-origin': '*' }, contentType: 'image/svg+xml',
         body: `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120"><rect width="80" height="120" fill="${color}"/></svg>`,
       })
       sandbox.artwork[providerCover] = solidCover('#10d556')
       sandbox.artwork[customCover] = solidCover('#f00688')
+      sandbox.artwork[igdbCover] = solidCover('#ac6014')
       sandbox.artwork[unavailableCover] = {
         headers: { 'access-control-allow-origin': '*' }, contentType: 'text/plain', body: 'Synthetic unavailable art',
       }
@@ -454,17 +509,28 @@ test.describe('isolated Tier Lists integration', () => {
         title: 'The Glass Orchard', year: 2024, artworkImage: customCover,
       }
       board.tiers[0].items = [movie('42', 'An Evening at the Cinema', providerCover), custom,
-        ...Array.from({ length: 96 }, (_, index) => movie(String(1000 + index), 'Fictional film ' + (index + 1)))]
+        ...Array.from({ length: 95 }, (_, index) => movie(String(1000 + index), 'Fictional film ' + (index + 1)))]
       board.tiers[2].name = 'Films to revisit'
       board.tiers[2].items = [movie('43', 'Unavailable art', unavailableCover)]
-      board.unranked = [movie('44', 'A very long unranked title with its final words Beyond the Horizon')]
+      board.unranked = [movie('44', 'A very long unranked title with its final words Beyond the Horizon'), {
+        source: 'igdb', mediaType: 'game', sourceId: '44', title: 'Private IGDB Game',
+        year: 2044, gameType: 'Private Variant', artworkImage: igdbCover,
+      }]
 
       await page.addInitScript(() => {
         const original = CanvasRenderingContext2D.prototype.fillText
         window.exportedText = []
+        window.exportedImages = []
         CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...args) {
           window.exportedText.push({ text, y: y * this.getTransform().d })
           return original.call(this, text, x, y, ...args)
+        }
+        window.Image = class extends window.Image {
+          set src(url) {
+            window.exportedImages.push(url)
+            super.src = url
+          }
+          get src() { return super.src }
         }
       })
       await page.goto('/tier-lists/' + boardId)
@@ -509,11 +575,15 @@ test.describe('isolated Tier Lists integration', () => {
       expect(image.background).toEqual(selectedTheme === 'dark' ? [16, 19, 16] : [247, 248, 242])
       expect(image.coverColors).toEqual([true, true])
       const labels = image.text.map(entry => entry.text).join(' ')
-      for (const label of ['Cinema / 春', 'The Glass Orchard', 'Custom', '2024', 'Fictional film 96',
-        'Films to revisit', 'Unavailable art', 'Unranked', 'Beyond the Horizon', 'No cover']) {
+      for (const label of ['Cinema / 春', 'The Glass Orchard', 'Custom', '2024', 'Fictional film 95',
+        'Films to revisit', 'Unavailable art', 'Unranked', 'Beyond the Horizon', 'No cover', 'Game']) {
         expect(labels).toContain(label)
       }
-      expect(image.text.filter(entry => entry.text.startsWith('Fictional film'))).toHaveLength(96)
+      for (const redacted of ['Private IGDB', 'Private Variant', '2044']) expect(labels).not.toContain(redacted)
+      const requestedImages = await page.evaluate(() => window.exportedImages)
+      expect(requestedImages).toContain(providerCover)
+      expect(requestedImages).not.toContain(igdbCover)
+      expect(image.text.filter(entry => entry.text.startsWith('Fictional film'))).toHaveLength(95)
       expect(Math.max(...image.text.map(entry => entry.y))).toBeLessThan(image.height)
       expect(state.saves).toEqual([])
       await expect(page.locator('.tier-save-row')).toContainText('Unsaved changes')

@@ -2,6 +2,12 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## IGDB Games selection and saves candidate
+
+This candidate builds on the deployed PR #51 readers. The Games catalogue selector starts on RAWG and is available to authorized IGDB pilot accounts. Selecting a catalogue retains the input for explicit submission. Search results display exact variants. A possible cross-catalogue match in the user's Library offers opening the existing entry or saving the selected game separately. Games cards use 2:3 artwork wells. All and Tier List Discover use RAWG.
+
+The server checks pilot eligibility on exact saves, including catalogue hits, and allows new board placements only from the user's saved Library. Existing IGDB records remain manageable with the pilot disabled. Legacy import, direct IGDB board preparation, public redaction, PNG redaction and the automatic cover restriction retain their boundaries. This candidate uses the existing schema. Both switches default off and pilot activation requires separate approval. [Pilot operation and rollback](DEVELOPMENT.md#igdb-games-pilot) · [Discover provider state](DISCOVER_PROVIDER_STATE.md#games-catalogues)
+
 ## IGDB provider and compatibility candidate
 
 The first Games stage keeps RAWG identities and the default search intact. IGDB has an independent source key, server-only application credentials, shared admission and gated exact reads. The existing schema supports saved summaries and board identities. Generated PNGs exclude IGDB material, and mixed boards cannot upload automatic covers. The Games selector, new saves, duplicate hints and broader portrait layout remain future work. [Activation and rollback](DEVELOPMENT.md#igdb-games-pilot)

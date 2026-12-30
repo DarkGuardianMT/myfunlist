@@ -47,7 +47,7 @@ function workspace(t, api = {}, section = 'tier-lists-board') {
   return { context, state }
 }
 
-test('existing IGDB placements survive reordering with RAWG, while new placements and direct prepare stay blocked', async t => {
+test('existing IGDB placements survive reordering, new placements require a saved key, and direct prepare stays blocked', async t => {
   const port = { ...media('igdb', 'game', '123', 'Quake'), gameType: 'Port', versionTitle: 'Console' }
   const original = media('rawg', 'game', '123', 'Quake')
   const saved = board({ unranked: [port, original] })
@@ -58,6 +58,9 @@ test('existing IGDB placements survive reordering with RAWG, while new placement
   assert.deepEqual(payload.tiers[0].items.at(-1), { source: 'igdb', mediaType: 'game', sourceId: '123' })
   assert.equal(payload.unranked[0].source, 'rawg')
   assert.throws(() => boardSave(draft, board()), /IGDB/)
+  assert.throws(() => boardSave(draft, board(), new Set(['rawg:game:123'])), /IGDB/)
+  assert.deepEqual(boardSave(draft, board(), new Set(['igdb:game:123'])).tiers[0].items.at(-1),
+    { source: 'igdb', mediaType: 'game', sourceId: '123' })
   const { state } = workspace(t)
   await state.load()
   assert.equal(state.addToDraft(port), false)

@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, toValue, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from './useAuth.js'
+import { currentUser as sessionUser } from './authState.js'
 import { openLibraryDiscoverEnabled, resolveBookProvider } from '../domain/bookProviders.js'
 import { clearDiscoverSnapshots, forgetDiscoverSnapshot, getDiscoverSnapshot, rememberDiscoverSnapshot } from '../services/discoverSnapshots.js'
 import { MEDIA_TYPES } from '../domain/libraryMedia.js'
@@ -15,7 +16,7 @@ import { ApiError, getAuthEpoch } from '../services/apiClient.js'
 import { createDiscoverSearchBudget, isTmdbSearch } from '../services/discoverSearchBudget.js'
 import { getOpenLibraryCooldown, openLibraryError, searchOpenLibrary } from '../services/openLibrary.js'
 import {
-  getRawgErrorMessage, getTmdbErrorMessage, searchGames, searchMovies, searchTvShows,
+  getIgdbErrorMessage, getRawgErrorMessage, getTmdbErrorMessage, searchGames, searchIgdbGames, searchMovies, searchTvShows,
 } from '../services/mediaDiscovery.js'
 
 export const DISCOVER_CACHE_TTL = 5 * 60 * 1000
@@ -26,11 +27,34 @@ const queriesByType = new Map()
 const PREVIEW_DELAY_MS = 450
 const PREVIEW_RESULT_LIMIT = 5
 let requestBudget = createDiscoverSearchBudget()
+let igdbBudget = createDiscoverSearchBudget()
 let cacheVersion = 0
 let selectedBookProvider
-const searches = { book: searchBooks, movie: searchMovies, tv: searchTvShows, game: searchGames,
+const searches = { book: searchBooks, movie: searchMovies, tv: searchTvShows, game: searchGames, igdb: searchIgdbGames,
   'open-library': async (query, _, refresh) => (await searchOpenLibrary(query, {}, { refresh })).items }
-const messages = { book: getGoogleBooksErrorMessage, movie: getTmdbErrorMessage, tv: getTmdbErrorMessage, game: getRawgErrorMessage }
+const messages = { book: getGoogleBooksErrorMessage, movie: getTmdbErrorMessage, tv: getTmdbErrorMessage,
+  game: getRawgErrorMessage, igdb: getIgdbErrorMessage }
+const igdbSession = computed(() => {
+  const account = sessionUser.value
+  return `${getAuthEpoch()}:${account?.id ?? ''}:${account?.igdbPilot === true}`
+})
+
+function cancelGameRequests(type) {
+  for (const [key, entry] of pending) {
+    if (entry.type !== type) continue
+    pending.delete(key)
+    entry.controller?.abort()
+  }
+}
+
+watch(igdbSession, () => {
+  cancelGameRequests('igdb')
+  for (const [key, entry] of cache) if (entry.type === 'igdb') cache.delete(key)
+  clearDiscoverSnapshots('igdb')
+  if (queriesByType.get('game')?.query.gameProvider) queriesByType.delete('game')
+  if (discoverReturnLocation.value?.query?.gameProvider) discoverReturnLocation.value = location('game', '')
+  igdbBudget = createDiscoverSearchBudget()
+}, { flush: 'sync' })
 
 export function clearDiscoverCache() {
   cacheVersion++
@@ -40,15 +64,21 @@ export function clearDiscoverCache() {
   queriesByType.clear()
   selectedBookProvider = undefined
   requestBudget = createDiscoverSearchBudget()
+  igdbBudget = createDiscoverSearchBudget()
 }
 
 function routeQuery(value) {
   return typeof value === 'string' && value.length <= 200 ? value.trim() : ''
 }
 
+function searchState(query = '', searchedQuery = '') {
+  return { query, searchedQuery, results: [], status: searchedQuery ? 'loading' : 'idle', errorMessage: '', languageSummary: null }
+}
+
 function location(type, query, options = {}) {
   const { field, sort, language } = normalizeBookSearchOptions(options)
   return { path: '/discover', query: { type, ...(query ? { q: query } : {}),
+    ...(type === 'game' && options.gameProvider === 'igdb' ? { gameProvider: 'igdb' } : {}),
     ...(type === 'all' && options.provider ? { provider: options.provider } : {}),
     ...(type === 'book' ? {
       ...(field !== 'all' ? { field } : {}),
@@ -60,6 +90,7 @@ function location(type, query, options = {}) {
 
 function searchKey(type, query, options) {
   if (type === 'all') return JSON.stringify([type, query, options.provider])
+  if (type === 'igdb') return JSON.stringify([type, query, options.accountId, options.epoch])
   if (type === 'open-library') return JSON.stringify([type, query, getAuthEpoch()])
   return JSON.stringify([type, query, ...(type === 'book' ? [options.field, options.sort, options.language] : [])])
 }
@@ -85,7 +116,7 @@ function search(type, query, options, { refresh = false, restoreSnapshot = !refr
   if (previous) return Promise.resolve(previous)
   const cached = (!refresh || reusePreview) && cachedSearch(key)
   if (cached) return Promise.resolve(cached)
-  const budget = requestBudget
+  const budget = type === 'igdb' ? igdbBudget : requestBudget
   if (preview && !budget.canPreview(type)) return Promise.resolve(null)
   if (type !== 'book' && type !== 'open-library') {
     const wait = budget.cooldown(type)
@@ -97,13 +128,15 @@ function search(type, query, options, { refresh = false, restoreSnapshot = !refr
   }
   cache.delete(key)
   const version = cacheVersion
-  const entry = { submitted: !preview, request: null }
+  const controller = type === 'game' || type === 'igdb' ? new AbortController() : null
+  const entry = { type, controller, submitted: !preview, request: null }
   function remember(state) {
     if (entry.submitted && version === cacheVersion && pending.get(key) === entry) rememberDiscoverSnapshot(type, key, state)
     return state
   }
   budget.start(type, preview)
-  entry.request = searches[type](query, type === 'book' ? options : undefined, refresh).then((results) => {
+  const requestOptions = controller ? { ...options, signal: controller.signal } : type === 'book' ? options : undefined
+  entry.request = searches[type](query, requestOptions, refresh).then((results) => {
     const state = { results, status: results.length ? 'success' : 'empty', errorMessage: '' }
     if (version !== cacheVersion || pending.get(key) !== entry) return state
     // Open Library bewaakt zelf de houdbaarheid van de API-cache.
@@ -112,12 +145,12 @@ function search(type, query, options, { refresh = false, restoreSnapshot = !refr
       for (const [key, entry] of cache) {
         if (entry.expiresAt <= now) cache.delete(key)
       }
-      cache.set(key, { results, expiresAt: now + DISCOVER_CACHE_TTL })
+      cache.set(key, { type, results, expiresAt: now + DISCOVER_CACHE_TTL })
       while (cache.size > DISCOVER_CACHE_LIMIT) cache.delete(cache.keys().next().value)
     }
     return remember(state)
   }).catch(error => {
-    budget.failed(type, error, preview)
+    if (!controller?.signal.aborted) budget.failed(type, error, preview)
     const catalogueError = type === 'open-library' ? openLibraryError(error) : null
     return remember({ results: [], status: 'error', errorMessage: catalogueError?.message ?? messages[type](error),
       ...(catalogueError?.state === 'invalid' ? { retryable: false } : {}) })
@@ -135,6 +168,10 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
   const router = useRouter()
   const { currentUser, isAuthLoading, bootstrapAuth } = useAuth()
   const activeMediaType = computed(() => resolveDiscoverType(route.query))
+  const canUseIgdb = computed(() => !isAuthLoading.value && currentUser.value?.igdbPilot === true)
+  const gameProvider = computed(() => activeMediaType.value === 'game' && route.query.gameProvider === 'igdb' ? 'igdb' : 'rawg')
+  const activeSource = computed(() => gameProvider.value === 'igdb' ? 'igdb' : activeMediaType.value)
+  const igdbUnavailable = computed(() => gameProvider.value === 'igdb' && !isAuthLoading.value && !canUseIgdb.value)
   const bookProvider = computed(() => resolveBookProvider(route.query.provider, toValue(openLibraryEnabled)))
   const bookFilters = computed(() => normalizeBookSearchOptions({
     field: route.query.field, sort: route.query.sort, language: route.query.lang,
@@ -146,7 +183,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     if (bookFilters.value.language !== 'any') suggestions.push('Any language')
     return suggestions.length ? `Try ${suggestions.join(' or ')} to broaden your search.` : ''
   })
-  const activeSearch = ref({ query: '', searchedQuery: '', results: [], status: 'idle', errorMessage: '', languageSummary: null })
+  const activeSearch = ref(searchState())
   const allGroups = ref({})
   const waitingForOpenLibrary = ref(false)
   let cooldownTimer
@@ -171,9 +208,13 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
   let refreshLocation = null
   let clearedLocation = null
 
+  function searchOptions(type) {
+    return type === 'igdb' ? { accountId: currentUser.value?.id, epoch: getAuthEpoch() } : bookFilters.value
+  }
+
   function restoreDraft(value) {
     activeSearch.value.query = value
-    const type = activeMediaType.value
+    const type = activeSource.value
     drafts.set(type, { submittedQuery: activeSearch.value.searchedQuery, query: value })
     if (!value.trim()) { clearActiveSearch(); return }
     const query = routeQuery(route.query.q)
@@ -181,7 +222,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
       if (query) rememberDiscoverSnapshot('all', allDraftKey(query), { inputQuery: value })
       return
     }
-    const saved = getDiscoverSnapshot(type, searchKey(type, query, bookFilters.value))
+    const saved = getDiscoverSnapshot(type, searchKey(type, query, searchOptions(type)))
     if (saved) saved.inputQuery = value
   }
 
@@ -195,7 +236,8 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     cancelPreview()
     const type = activeMediaType.value
     if (route.path !== '/discover' || [...query].length < 3 || query === routeQuery(route.query.q)
-      || /[\u0000-\u001f\u007f]/u.test(query) || type === 'book' && bookProvider.value === 'open-library') return
+      || /[\u0000-\u001f\u007f]/u.test(query) || gameProvider.value === 'igdb'
+      || type === 'book' && bookProvider.value === 'open-library') return
     const options = bookFilters.value
     if (type === 'all') {
       const defaults = normalizeBookSearchOptions()
@@ -228,8 +270,9 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
 
   function rememberContext(query = routeQuery(route.query.q)) {
     const type = activeMediaType.value
+    if (gameProvider.value === 'igdb' && !canUseIgdb.value) return
     const options = bookFilters.value
-    const context = location(type, query, type === 'all' ? { provider: bookProvider.value } : options)
+    const context = location(type, query, { ...options, provider: bookProvider.value, gameProvider: gameProvider.value })
     if (type === 'all' || type === 'book') selectedBookProvider = bookProvider.value
     if (type === 'book' && (bookProvider.value === 'open-library' || route.query.provider)) {
       context.query.provider = bookProvider.value
@@ -254,6 +297,7 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     generation++
     refreshLocation = null
     const type = activeMediaType.value
+    const source = activeSource.value
     const queryValue = routeQuery(route.query.q)
     if (type === 'all') {
       forgetDiscoverSnapshot('all', allDraftKey(queryValue))
@@ -261,18 +305,19 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
       activeSearch.value.searchedQuery = ''
       activeSearch.value.status = 'idle'
     } else {
-      const key = searchKey(type, queryValue, bookFilters.value)
-      forgetDiscoverSnapshot(type, key)
+      const key = searchKey(source, queryValue, searchOptions(source))
+      forgetDiscoverSnapshot(source, key)
       cache.delete(key)
+      pending.get(key)?.controller?.abort()
       pending.delete(key)
     }
-    drafts.delete(type)
+    drafts.delete(source)
     if (activeSearch.value.status === 'loading') activeSearch.value.status = activeSearch.value.results.length ? 'success' : 'idle'
     rememberContext('')
     if (route.query.q === undefined) return
     const query = { ...route.query }
     delete query.q
-    const target = { path: '/discover', query, hash: route.hash }
+    const target = { path: '/discover', query, hash: source === 'igdb' ? '' : route.hash }
     // Alleen deze vervanging behoudt het huidige raster; een echte terugkeer wordt weer idle.
     clearedLocation = router.resolve(target).fullPath
     return router.replace(target)
@@ -338,17 +383,17 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     const version = ++generation
     if (route.path !== '/discover') return
     const type = activeMediaType.value
+    const source = activeSource.value
     const query = routeQuery(route.query.q)
-    const options = bookFilters.value
     if (type === 'book' && route.query.type !== 'book') {
       return router.replace({ path: '/discover', query: { ...route.query, type: 'book' }, hash: route.hash })
     }
-    rememberContext()
+    if (source !== 'igdb') rememberContext()
     const explicitSubmission = isDiscoverSubmission(router)
-    if (explicitSubmission) drafts.delete(type)
-    const draft = drafts.get(type)
+    if (explicitSubmission) drafts.delete(source)
+    const draft = drafts.get(source)
     const input = draft?.submittedQuery === query ? draft.query : query
-    activeSearch.value = { query: input, searchedQuery: query, results: [], status: query ? 'loading' : 'idle', errorMessage: '', languageSummary: null }
+    activeSearch.value = searchState(input, query)
     allGroups.value = {}
     if (type === 'all') {
       if (!query) return
@@ -361,24 +406,33 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
       return
     }
     if (type === 'book' && bookProvider.value === 'open-library') { activeSearch.value.status = 'idle'; return }
+    if (source === 'igdb' && isAuthLoading.value) await bootstrapAuth()
+    if (version !== generation) return
+    if (source === 'igdb' && !canUseIgdb.value) {
+      activeSearch.value.status = 'idle'
+      return
+    }
+    if (source === 'igdb') rememberContext()
     if (!query) return
+    const options = searchOptions(source)
     try {
-      const state = await search(type, query, options, { refresh, reusePreview })
-      if (version !== generation) return
+      const state = await search(source, query, options, { refresh, reusePreview })
+      if (version !== generation || source === 'igdb' && (options.epoch !== getAuthEpoch() || !canUseIgdb.value)) return
       const { inputQuery, ...display } = state
       Object.assign(activeSearch.value, display)
       if (!explicitSubmission && draft?.submittedQuery !== query && typeof inputQuery === 'string') activeSearch.value.query = inputQuery
       // Ook een zichtbaar API-cachetreffer wordt opnieuw een begrensde terugkeersnapshot.
-      rememberDiscoverSnapshot(type, searchKey(type, query, options), { ...display, inputQuery: activeSearch.value.query })
+      rememberDiscoverSnapshot(source, searchKey(source, query, options), { ...display, inputQuery: activeSearch.value.query })
     } catch (error) {
       if (version !== generation) return
       activeSearch.value.status = 'error'
-      activeSearch.value.errorMessage = messages[type](error)
+      activeSearch.value.errorMessage = messages[source](error)
     }
   }
 
   // Lokale resultaatfilters mogen ook na het verlopen van de cache geen zoekactie starten.
   watch([() => route.path, () => route.query.type, () => route.query.q,
+    () => gameProvider.value,
     () => toValue(openLibraryEnabled),
     () => ['book', 'all'].includes(activeMediaType.value) ? route.query.provider : undefined,
     ...['field', 'sort', 'lang', 'mode'].map(name => () => activeMediaType.value === 'book' ? route.query[name] : undefined),
@@ -393,6 +447,18 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     refreshLocation = null
     load(Boolean(submission), submission?.reusePreview)
   }, { immediate: true })
+  watch(igdbSession, () => {
+    drafts.delete('igdb')
+    if (route.path !== '/discover' || gameProvider.value !== 'igdb' || isAuthLoading.value) return
+    generation++
+    cancelPreview()
+    activeSearch.value = searchState()
+    const target = location('game', '', { gameProvider: 'igdb' })
+    const fullPath = router.resolve(target).fullPath
+    if (fullPath === route.fullPath) return
+    clearedLocation = fullPath
+    void router.replace(target)
+  }, { flush: 'sync' })
   watch(() => [route.query.resultYear, route.query.resultLanguage, route.query.resultPlatform], () => {
     if (route.path === '/discover') rememberContext()
   })
@@ -419,15 +485,15 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
 
   function handleSearch() {
     const query = routeQuery(activeSearch.value.query)
-    if (!query || activeSearch.value.status === 'loading') return
+    if (!query || activeSearch.value.status === 'loading' || gameProvider.value === 'igdb' && !canUseIgdb.value) return
     const type = activeMediaType.value
     if (type === 'all' && Object.values(allGroups.value).some(group => group.status === 'loading')) return
     if (query === routeQuery(route.query.q) && type === 'all') return
     const reusePreview = preview.value?.query === query
     cancelPreview()
-    drafts.delete(type)
+    drafts.delete(activeSource.value)
     if (route.path === '/discover' && query === routeQuery(route.query.q)) return load(true)
-    const target = location(type, query, type === 'all' ? { provider: bookProvider.value } : bookFilters.value)
+    const target = location(type, query, { ...bookFilters.value, provider: bookProvider.value, gameProvider: gameProvider.value })
     if (type === 'book' && route.query.provider) target.query.provider = bookProvider.value
     const fullPath = router.resolve(target).fullPath
     if (refreshLocation?.fullPath === fullPath) return
@@ -448,6 +514,18 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     return router.push({ path: '/discover', query: { type: 'book', provider, ...(routeQuery(route.query.q) ? { q: routeQuery(route.query.q) } : {}) } })
   }
 
+  function setGameProvider(provider) {
+    if (activeMediaType.value !== 'game' || !['rawg', 'igdb'].includes(provider) || provider === gameProvider.value
+      || provider === 'igdb' && !canUseIgdb.value) return
+    const query = activeSearch.value.query
+    drafts.set(provider === 'igdb' ? 'igdb' : 'game', { submittedQuery: '', query })
+    generation++
+    cancelPreview()
+    cancelGameRequests(activeSource.value)
+    activeSearch.value = searchState(query)
+    return router.push(location('game', '', { gameProvider: provider }))
+  }
+
   function setResultFilter(name, value) {
     const type = activeMediaType.value
     if (type === 'book' || !Object.hasOwn(RESULT_FILTER_PARAMS, name)) return
@@ -466,7 +544,8 @@ export function useDiscoverSearch({ openLibraryEnabled = openLibraryDiscoverEnab
     return router.push({ path: '/discover', query })
   }
 
-  return { bookProvider, setBookProvider, activeMediaType, activeSearch, activeQuery, preview, restoreDraft, allGroups, waitingForOpenLibrary, retryAllGroup,
+  return { bookProvider, setBookProvider, gameProvider, setGameProvider, canUseIgdb, igdbUnavailable,
+    activeMediaType, activeSearch, activeQuery, preview, restoreDraft, allGroups, waitingForOpenLibrary, retryAllGroup,
     bookFilters, bookFilterAdvice, setBookFilter, selectMediaType, handleSearch,
     resultFilters, resultOptions, visibleResults, hasResultFilters, setResultFilter, clearResultFilters }
 }

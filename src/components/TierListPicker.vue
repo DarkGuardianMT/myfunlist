@@ -4,6 +4,7 @@ import TierDialog from '../../prototypes/tier-lists/TierDialog.vue'
 import TierMediaCard from '../../prototypes/tier-lists/TierMediaCard.vue'
 import TierListCustomMediaForm from './TierListCustomMediaForm.vue'
 import { useLibrary } from '../composables/useLibrary.js'
+import { useAuth } from '../composables/useAuth.js'
 import { tierListError } from '../composables/useTierLists.js'
 import { getMediaKey, isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
 import { MEDIA_CATEGORIES } from '../domain/mediaPresentation.js'
@@ -24,6 +25,7 @@ const props = defineProps({
   openLibraryEnabled: Boolean,
 })
 const emit = defineEmits(['close'])
+const { currentUser } = useAuth()
 const { displayLibraryItems, isLibraryLoaded, isLibraryLoading, libraryError, loadLibrary } = useLibrary()
 const tab = ref('library')
 const tabs = [{ id: 'library', label: 'My Library' }, { id: 'discover', label: 'Discover' }, { id: 'manual', label: 'Manual Add' }]
@@ -55,7 +57,8 @@ const prepareSeconds = computed(() => Math.max(0, Math.ceil(((props.prepareCoold
 const searchSeconds = computed(() => Math.max(0, Math.ceil(((searchCooldowns.value[activeProvider.value] || 0) - now.value) / 1000)))
 const libraryResults = computed(() => {
   const query = libraryQuery.value.trim().toLocaleLowerCase()
-  return displayLibraryItems.value.map(entry => libraryCard(entry?.media)).filter(item => item && item.source !== 'igdb'
+  return displayLibraryItems.value.map(entry => libraryCard(entry?.media)).filter(item => item
+    && (item.source !== 'igdb' || currentUser.value?.igdbPilot === true)
     && props.allowedTypes.includes(item.mediaType) && (libraryType.value === 'all' || item.mediaType === libraryType.value)
     && item.title.toLocaleLowerCase().includes(query))
 })

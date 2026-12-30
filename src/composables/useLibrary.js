@@ -100,11 +100,11 @@ export function useLibrary() {
     return Boolean(mediaKey && libraryItems.value.some((item) => item.userMedia.mediaKey === mediaKey))
   }
 
-  async function addLibraryItem(media) {
+  async function addLibraryItem(media, isCurrent) {
     const requestGeneration = guardAccount()
     const existing = libraryItems.value.find((item) => item.userMedia.mediaKey === getMediaKey(media))
     if (existing && isLibraryRemovalPending(existing.userMedia.mediaKey)) return { added: false, item: existing }
-    const result = await addItem(media)
+    const result = await addItem(media, { accountId: currentUser.value.id, isCurrent })
     if (requestGeneration === generation && result.item) {
       libraryItems.value = [
         ...libraryItems.value.filter((item) => item.userMedia.mediaKey !== result.item.userMedia.mediaKey),

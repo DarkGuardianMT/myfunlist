@@ -739,8 +739,7 @@ a:focus-visible {
 }
 
 .book-card__cover:focus-visible,
-.media-card__poster:focus-visible,
-.game-card__image:focus-visible {
+.media-card__poster:focus-visible {
   outline-offset: -3px;
 }
 
@@ -751,29 +750,6 @@ a:focus-visible {
   border-radius: var(--radius-card);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
-}
-
-.game-card__image {
-  display: block;
-  aspect-ratio: 16 / 9;
-  background: var(--color-surface-soft);
-}
-
-.game-card__image img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.game-card__image-fallback {
-  display: grid;
-  width: 100%;
-  height: 100%;
-  place-items: center;
-  color: var(--color-text-muted);
-  font-size: 0.85rem;
-  font-weight: 650;
 }
 
 .game-card__details {

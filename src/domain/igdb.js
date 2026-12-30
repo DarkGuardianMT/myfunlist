@@ -26,3 +26,18 @@ export function gameVariant(media) {
   if (media.source !== 'igdb') return ''
   return [media.gameType, media.versionTitle].filter(Boolean).join(' · ')
 }
+
+export function gameSourceLabel(media) {
+  if (media.mediaType !== 'game') return ''
+  if (media.source === 'rawg') return 'RAWG'
+  return media.source === 'igdb' ? 'IGDB' : ''
+}
+
+export function gameRelations(media) {
+  if (media.source !== 'igdb') return ''
+  const { parentGameTitle, versionParentTitle } = media
+  return [
+    parentGameTitle && `Parent game: ${parentGameTitle}`,
+    versionParentTitle && versionParentTitle !== parentGameTitle && `Version of: ${versionParentTitle}`,
+  ].filter(Boolean).join(' · ')
+}

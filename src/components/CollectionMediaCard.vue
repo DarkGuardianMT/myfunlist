@@ -1,11 +1,14 @@
 <script setup>
 import { computed } from 'vue'
-import { gameVariant } from '../domain/igdb.js'
+import { gameRelations, gameSourceLabel, gameVariant } from '../domain/igdb.js'
 import { getMediaDetailRoute } from '../domain/mediaIdentity.js'
 import MediaArtwork from './MediaArtwork.vue'
 
-const props = defineProps({ item: { type: Object, required: true }, layout: { type: String, default: 'comfortable' }, landscape: { type: Boolean, default: false } })
+const props = defineProps({ item: { type: Object, required: true }, layout: { type: String, default: 'comfortable' } })
 const route = computed(() => getMediaDetailRoute(props.item.media))
+const gameSource = computed(() => gameSourceLabel(props.item.media))
+const variant = computed(() => gameVariant(props.item.media))
+const relation = computed(() => gameRelations(props.item.media))
 const creator = computed(() => {
   const media = props.item.media
   if (media.mediaType === 'book') return media.authors?.filter(Boolean).join(', ') || 'Unknown author'
@@ -17,11 +20,12 @@ const year = computed(() => props.item.media.publishedYear || props.item.media.r
 
 <template>
   <article class="collection-card" :class="{ 'collection-card--list': layout === 'list' }" :data-type="item.media.mediaType">
-    <MediaArtwork :media="item.media" :landscape="landscape && layout !== 'list'" badge />
+    <MediaArtwork :media="item.media" badge />
     <div class="collection-card__body">
       <div class="collection-card__identity">
         <h3><RouterLink v-if="route" :to="route" :title="item.media.title">{{ item.media.title }}</RouterLink><span v-else>{{ item.media.title }}</span></h3>
-        <p v-if="gameVariant(item.media)" :title="gameVariant(item.media)">{{ gameVariant(item.media) }}</p>
+        <p v-if="gameSource" :title="variant || undefined">{{ gameSource }}<span v-if="variant"> · {{ variant }}</span></p>
+        <p v-if="relation" :title="relation">{{ relation }}</p>
         <p :title="creator">{{ creator }}<span v-if="year && (item.media.mediaType === 'book' || item.media.mediaType === 'game')" class="collection-card__year"> · {{ year }}</span></p>
       </div>
       <slot />

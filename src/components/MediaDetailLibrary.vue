@@ -3,21 +3,24 @@ import { resourceErrorMessage } from '../services/apiClient.js'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import GuestAuthActions from './GuestAuthActions.vue'
+import GameDuplicatePrompt from './GameDuplicatePrompt.vue'
 import LibraryAddButton from './LibraryAddButton.vue'
 import LibraryItemControls from './LibraryItemControls.vue'
 import { useAuth } from '../composables/useAuth.js'
 import { useLibrary } from '../composables/useLibrary.js'
 import { getMediaDetailPath, getMediaKey, isSupportedMediaIdentity } from '../domain/mediaIdentity.js'
+import { possibleGameMatches } from '../domain/gameDuplicates.js'
 
 const props = defineProps({ media: { type: Object, required: true } })
 const { currentUser, isAuthLoading } = useAuth()
 const {
-  libraryItems, isLibraryLoaded, isLibraryLoading, libraryError, loadLibrary,
+  libraryItems, displayLibraryItems, isLibraryLoaded, isLibraryLoading, libraryError, loadLibrary,
   addLibraryItem, updateLibraryStatus, updateLibraryRating, scheduleLibraryRemoval, isLibraryRemovalPending,
 } = useLibrary()
 const mediaKey = computed(() => getMediaKey(props.media))
 const libraryItem = computed(() => libraryItems.value.find((item) => item.userMedia.mediaKey === mediaKey.value))
 const busy = ref(false)
+const duplicateMatches = ref([])
 const feedback = ref('')
 const feedbackType = ref('status')
 let contextVersion = 0
@@ -26,6 +29,7 @@ let contextVersion = 0
 watch([currentUser, isAuthLoading, mediaKey], () => {
   contextVersion++
   busy.value = false
+  duplicateMatches.value = []
   feedback.value = ''
 }, { flush: 'sync' })
 onScopeDispose(() => { contextVersion++ })
@@ -59,11 +63,18 @@ async function mutate(action, failureMessage, restoreControl = () => {}) {
   }
 }
 
-function add() {
-  if (libraryItem.value || props.media.source === 'igdb' || !isSupportedMediaIdentity(props.media)) return
+function add(confirmed = false) {
+  if (libraryItem.value || !isSupportedMediaIdentity(props.media) || busy.value || !isLibraryLoaded.value || libraryError.value
+    || !currentUser.value || isAuthLoading.value || props.media.source === 'igdb' && currentUser.value.igdbPilot !== true) return
+  if (!confirmed) {
+    const matches = possibleGameMatches(props.media, displayLibraryItems.value)
+    if (matches.length) { duplicateMatches.value = matches; return }
+  }
+  duplicateMatches.value = []
   const { source, mediaType, sourceId } = props.media
+  const version = contextVersion
   return mutate(async () => {
-    const result = await addLibraryItem({ source, mediaType, sourceId })
+    const result = await addLibraryItem({ source, mediaType, sourceId }, () => version === contextVersion)
     return result.added ? 'Added to Library.' : 'Already in your Library.'
   }, 'This item could not be added to your Library. Please try again.')
 }
@@ -113,7 +124,9 @@ function remove(item) {
       @rating-change="changeRating"
       @remove="remove"
     />
-    <p v-else-if="media.source === 'igdb'">Adding IGDB games is unavailable.</p>
+    <p v-else-if="media.source === 'igdb' && currentUser.igdbPilot !== true">Adding IGDB games is unavailable.</p>
+    <GameDuplicatePrompt v-else-if="duplicateMatches.length" :matches="duplicateMatches"
+      @confirm="add(true)" @cancel="duplicateMatches = []" />
     <LibraryAddButton
       v-else
       :media="media"
@@ -121,7 +134,7 @@ function remove(item) {
       :is-added="false"
       :is-adding="busy"
       :has-identity="isSupportedMediaIdentity(media)"
-      @add="add"
+      @add="add()"
     />
     <p v-if="feedback" class="library-feedback" :class="{ 'library-feedback--error': feedbackType === 'alert' }" :role="feedbackType">
       {{ feedback }}

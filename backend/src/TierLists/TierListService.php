@@ -15,6 +15,8 @@ use MyFunList\Infrastructure\TierListCoverDiagnostics;
 use MyFunList\Infrastructure\TierListCoverQuota;
 use MyFunList\Infrastructure\TierListCoverRepository;
 use MyFunList\Infrastructure\TierListRepository;
+use MyFunList\Infrastructure\UserMediaRepository;
+use MyFunList\Provider\IgdbAccess;
 use MyFunList\RateLimit\RateLimiter;
 use PDO;
 use PDOException;
@@ -81,25 +83,29 @@ final class TierListService
             $this->retainRemovedTierItems($draft, $lanes);
             $items = array_filter(array_merge($draft['unranked'], ...array_column($draft['tiers'], 'items')),
                 static fn (array $item): bool => $item['source'] !== TierListCustomMedia::SOURCE);
-            // Alleen een bestaande plaatsing op dit vergrendelde bord mag worden verplaatst.
+            // Bestaande plaatsingen blijven bewerkbaar als de pilot uitstaat of het Library-item is verwijderd.
             $existingIgdb = [];
             foreach ($lanes as $lane) {
                 foreach ($lane['items'] as $item) {
-                    if ($item['source'] === 'igdb') $existingIgdb[$item['sourceId']] = true;
-                }
-            }
-            foreach ($items as $item) {
-                if ($item['source'] === 'igdb' && !isset($existingIgdb[$item['sourceId']])) {
-                    throw TierListDraft::invalid('items', 'New IGDB placements are unavailable.');
+                    if ($item['source'] === 'igdb') $existingIgdb[TierListDraft::identityKey($item)] = true;
                 }
             }
             $ids = (new MediaRepository($this->connection()))->findIdsByIdentities($items);
+            $newIgdb = [];
             foreach ($items as $item) {
-                if (!isset($ids[TierListDraft::identityKey($item)])) {
+                $key = TierListDraft::identityKey($item);
+                $mediaId = $ids[$key] ?? null;
+                if ($item['source'] === 'igdb' && !isset($existingIgdb[$key])) {
+                    $newIgdb[] = $mediaId;
+                } elseif ($mediaId === null) {
                     throw new ApiException(422, 'unknown_media', 'One or more items are unavailable in the shared catalogue.', [
                         'items' => 'Select media already present in the catalogue.',
                     ]);
                 }
+            }
+            if ($newIgdb !== [] && (!IgdbAccess::allows($user->id) || in_array(null, $newIgdb, true)
+                || !(new UserMediaRepository($this->connection()))->ownsAllForPlacement($user->id, $newIgdb))) {
+                throw TierListDraft::invalid('items', 'New IGDB placements require pilot access and an item saved in your Library.');
             }
 
             $this->boards()->writeLanes($id, $draft['tiers'], $draft['unranked'], $ids, replace: true);

@@ -89,18 +89,31 @@ test('game Library card and discovery controls render with shared components', a
     }
 
     const coverImage = 'https://images.igdb.com/igdb/image/upload/t_cover_big/coFixture.jpg'
-    const igdb = { media: { ...game, source: 'igdb', coverImage, gameType: 'Port', versionTitle: 'Handheld' },
+    const igdb = { media: { ...game, source: 'igdb', coverImage, gameType: 'Port', versionTitle: 'Handheld',
+      parentGameTitle: 'Stardew Valley Original', versionParentTitle: 'Stardew Valley Console' },
       userMedia: { ...item.userMedia, mediaKey: 'igdb:game:654' } }
-    const portrait = await renderToString(cardApp(LibraryItemCard, { item: igdb, busy: false, landscape: true }))
-    assert.ok(portrait.includes(coverImage))
-    assert.ok(portrait.includes('Port · Handheld'))
-    assert.doesNotMatch(portrait, /media-artwork--landscape|media-artwork__backdrop/)
+    const portrait = await renderToString(cardApp(LibraryItemCard, { item: igdb, busy: false }))
+    const igdbSearch = await renderToString(cardApp(GameCard, { game: igdb.media }))
+    for (const html of [portrait, igdbSearch]) {
+      for (const label of [coverImage, 'IGDB', 'Port · Handheld', 'Parent game: Stardew Valley Original', 'Version of: Stardew Valley Console']) {
+        assert.ok(html.includes(label), `Missing IGDB metadata: ${label}`)
+      }
+      assert.doesNotMatch(html, /media-artwork__backdrop/)
+    }
     const { default: MediaArtwork } = await server.ssrLoadModule('/src/components/MediaArtwork.vue')
     const publicArt = media => renderToString(cardApp(MediaArtwork, { media, noReferrer: true, linked: false }))
     assert.match(await publicArt(igdb.media), /referrerpolicy="no-referrer"/)
     assert.doesNotMatch(await publicArt({ ...igdb.media, coverImage: coverImage + '?tracker=1' }), /<img/)
     assert.doesNotMatch(await publicArt({ ...igdb.media, coverImage: coverImage.replace('cover_big', 'cover_big_2x') }), /<img/)
-    assert.match(await renderToString(cardApp(MediaArtwork, { media: game, landscape: true })), /media-artwork--landscape/)
+    const rawg = { ...game, coverImage: 'https://ui-fixtures.invalid/landscape.jpg' }
+    const rawgSearch = await renderToString(cardApp(GameCard, { game: rawg }))
+    assert.match(rawgSearch, /RAWG/)
+    assert.match(rawgSearch, /media-artwork--game-portrait/)
+    assert.match(rawgSearch, /<img[^>]*landscape\.jpg[^>]*loading="lazy"/)
+    assert.doesNotMatch(rawgSearch, /media-artwork__backdrop/)
+    assert.match(await publicArt(rawg), /referrerpolicy="no-referrer"/)
+    assert.doesNotMatch(await publicArt(rawg), /media-artwork__backdrop/)
+    assert.doesNotMatch(await publicArt({ ...rawg, coverImage }), /<img/)
 
     const stored = JSON.stringify({ version: 2, items: [
       {

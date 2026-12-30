@@ -144,6 +144,7 @@ final class LibraryImportService
         }
 
         $identity = LibraryService::validateIdentity(['media' => $fields['media']]);
+        if ($identity[0] === 'igdb') throw self::invalidItem();
         $state = get_object_vars($fields['userMedia']);
         if (count($state) !== 3 || !array_key_exists('status', $state)
             || !array_key_exists('rating', $state)

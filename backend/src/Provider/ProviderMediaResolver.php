@@ -4,17 +4,22 @@ declare(strict_types=1);
 
 namespace MyFunList\Provider;
 
+use Closure;
 use MyFunList\Domain\MediaRules;
 
 final class ProviderMediaResolver implements MediaResolver, MediaSearcher, MediaDetailResolver
 {
-    public function __construct(private readonly ProviderHttpClient $http, private readonly ?OpenLibraryMediaResolver $openLibrary = null)
-    {
+    public function __construct(
+        private readonly ProviderHttpClient $http,
+        private readonly ?OpenLibraryMediaResolver $openLibrary = null,
+        private readonly ?Closure $igdb = null,
+    ) {
     }
 
     public function resolve(string $source, string $mediaType, string $sourceId): array
     {
         if ($source === 'open-library' && $this->openLibrary !== null) return $this->openLibrary->resolve($source, $mediaType, $sourceId);
+        if ($source === 'igdb' && $this->igdb !== null) return ($this->igdb)()->resolve($source, $mediaType, $sourceId);
         $data = $this->fetchMedia($source, $mediaType, $sourceId);
 
         return match ($mediaType) {

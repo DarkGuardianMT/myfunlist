@@ -197,14 +197,13 @@ function handleRemove(item) {
           </button>
         </div>
 
-        <div v-else class="library-grid collection-grid" :class="[`collection-grid--${viewMode}`, { 'collection-grid--games': mediaTypeFilter === 'game' }]">
+        <div v-else class="library-grid collection-grid" :class="`collection-grid--${viewMode}`">
           <LibraryItemCard
             v-for="item in visibleLibraryItems"
             :key="item.userMedia.mediaKey"
             :item="item"
             :busy="busyMediaKeys.has(item.userMedia.mediaKey)"
             :layout="viewMode"
-            :landscape="mediaTypeFilter === 'game'"
             @status-change="handleStatusChange"
             @rating-change="handleRatingChange"
             @remove="handleRemove"
