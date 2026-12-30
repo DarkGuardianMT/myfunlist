@@ -206,19 +206,20 @@ async function handleAddToLibrary(media, confirmed = false) {
   const epoch = getAuthEpoch()
   const search = activeSearch.value
   const path = route.fullPath
-  const isCurrent = () => epoch === getAuthEpoch() && search === activeSearch.value && path === route.fullPath
+  const canSend = () => epoch === getAuthEpoch()
     && (media.source !== 'igdb' || canUseIgdb.value)
+  const showFeedback = () => canSend() && search === activeSearch.value && path === route.fullPath
   libraryFeedback.value = ''
 
   try {
-    const result = await addLibraryItem(media, isCurrent)
-    if (!isCurrent()) return
+    const result = await addLibraryItem(media, canSend)
+    if (!showFeedback()) return
     libraryFeedbackType.value = 'status'
     libraryFeedback.value = result.added
       ? `“${media.title}” was added to your Library.`
       : `“${media.title}” is already in your Library.`
   } catch (error) {
-    if (!isCurrent()) return
+    if (!showFeedback()) return
     libraryFeedbackType.value = 'alert'
     libraryFeedback.value = resourceErrorMessage(error, 'This item could not be added. Please try again.')
   } finally {

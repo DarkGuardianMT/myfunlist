@@ -63,8 +63,12 @@ function mockBoards(sandbox) {
       for (const item of body.removedItems || []) {
         expect(Object.keys(item).sort()).toEqual(['mediaType', 'source', 'sourceId'])
       }
-      expect(request.headers()['x-csrf-token']).toBe('synthetic-complete-token')
+      expect(request.headers()['x-account-id']).toBe(app.state.user.id)
       state.saves.push(body)
+      if (state.saveRejection) {
+        const rejected = state.saveRejection(request)
+        if (rejected) return rejected
+      } else expect(request.headers()['x-csrf-token']).toBe('synthetic-complete-token')
       const previous = state.boards.get(id)
       const resolve = item => item.source === 'custom' ? item
         : state.catalogue.find(media => JSON.stringify(identity(media)) === JSON.stringify(item))
@@ -233,7 +237,10 @@ test.describe('isolated Tier Lists integration', () => {
       if (uploads.length === 1) return failure(503, 'service_unavailable')
       current.coverId = coverId(revision)
       current.coverSources = ['tmdb']
-      sandbox.apiResponses['GET ' + path + '/cover/' + current.coverId] = { contentType: 'image/png', body: png }
+      sandbox.apiResponses['GET ' + path + '/cover/' + current.coverId] = request => {
+        expect(request.headers()['x-account-id']).toBe(state.state.user.id)
+        return { contentType: 'image/png', body: png }
+      }
       return ok({ coverId: current.coverId })
     }
 
@@ -313,9 +320,11 @@ test.describe('isolated Tier Lists integration', () => {
       items: [new URL(request.url()).searchParams.get('kind') === 'tier-lists' ? cover : collage],
       nextCursor: null, tierListsEnabled: true,
     })
-    sandbox.apiResponses['GET /api/v1/shared/tier-lists/cover/' + cover.coverId] = request => {
-      expect(request.headers()['x-list-share-token']).toBe(shareToken)
-      expect(request.headers().cookie).toBeUndefined()
+    sandbox.apiResponses['GET /api/v1/shared/tier-lists/cover/' + cover.coverId] = async request => {
+      const headers = await request.allHeaders()
+      expect(headers['x-list-share-token']).toBe(shareToken)
+      expect(headers['x-account-id']).toBeUndefined()
+      expect(headers.cookie).toBeUndefined()
       return { contentType: 'image/png', body: uploads[2].png }
     }
     sandbox.apiResponses['GET /api/v1/shared/tier-lists'] = request => {
@@ -334,9 +343,10 @@ test.describe('isolated Tier Lists integration', () => {
     await checkLayout(page)
     await capture(page, info, 'community-cover-light', sharedCard)
     await page.getByRole('link', { name: 'Synthetic Reader' }).click()
+    await expect(page.getByRole('heading', { name: 'Synthetic Reader', exact: true })).toBeVisible()
+    await theme(page, 'dark')
     await page.getByRole('tab', { name: 'Tier Lists' }).click()
     await expect(sharedCard.locator('.tier-list-cover')).toHaveJSProperty('naturalWidth', 960)
-    await theme(page, 'dark')
     await checkLayout(page)
     await capture(page, info, 'profile-cover-dark', sharedCard)
     await sharedCard.locator('.tier-list-cover').click()
@@ -754,6 +764,38 @@ test.describe('isolated Tier Lists integration', () => {
     expect(state.saves).toHaveLength(1)
     expect(state.saves[0].revision).toBe(1)
     expect(sandbox.apiCalls).not.toContain('POST /api/v1/library')
+  })
+
+  test('invalid CSRF keeps the draft and revision until a manual Save', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    let token = 'original-token'
+    const tokens = []
+    sandbox.apiResponses['GET /api/v1/auth/csrf'] = request => {
+      expect(request.headers()['x-account-id']).toBeUndefined()
+      tokens.push(token)
+      return ok({ csrfToken: token })
+    }
+    state.saveRejection = request => request.headers()['x-csrf-token'] !== token ? failure(403, 'invalid_csrf') : null
+    await page.goto('/tier-lists/' + boardId)
+    await button(page, 'Edit details').click()
+    await page.getByLabel('Title', { exact: true }).fill('My unsaved title')
+    await page.evaluate(async () => (await import('/src/services/apiClient.js')).refreshCsrfToken())
+    token = 'rotated-token'
+
+    await button(page, 'Save').click()
+    await expect(page.locator('.tier-integration').getByRole('alert')).toContainText('Your draft is still here. Try saving again.')
+    await expect(page.getByLabel('Title', { exact: true })).toHaveValue('My unsaved title')
+    expect(state.boards.get(boardId).revision).toBe(1)
+    expect(state.saves).toHaveLength(1)
+    expect(tokens).toEqual(['original-token'])
+
+    await button(page, 'Retry Save').click()
+    await expect(page.locator('.tier-save-row')).toContainText('All changes saved')
+    expect(tokens).toEqual(['original-token', 'rotated-token'])
+    expect(state.saves).toHaveLength(2)
+    expect(state.saves[1]).toEqual(state.saves[0])
+    expect(state.saves[1].revision).toBe(1)
+    expect(state.boards.get(boardId).revision).toBe(2)
   })
 
   test('revision conflict preserves the draft until explicit reload', async ({ page, sandbox }) => {

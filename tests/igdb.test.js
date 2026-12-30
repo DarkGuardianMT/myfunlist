@@ -34,7 +34,7 @@ test('IGDB IDs, source, variant and artwork are exact and isolated from default 
   } }), { code: 'invalid_response' })
   const fetch = data => fetchMediaDetail(igdb, { accountId: '7', requestImpl: async (path, options) => {
     assert.equal(path, '/api/v1/media/game/igdb/51')
-    assert.equal(options.headers['X-Account-Id'], '7')
+    assert.equal(options.accountId, '7')
     assert.equal(options.cache, 'no-store')
     return data
   } })
@@ -54,7 +54,7 @@ test('explicit IGDB search binds the session and preserves same-title exact vari
   const second = { ...first, sourceId: '52', gameType: 'Port', coverImage: null }
   const options = { accountId: '7', requestImpl: async (path, request) => {
     assert.equal(path, '/api/v1/discover/game?q=Quake&provider=igdb')
-    assert.equal(request.headers['X-Account-Id'], '7')
+    assert.equal(request.accountId, '7')
     assert.equal(request.cache, 'no-store')
     return [first, second]
   } }

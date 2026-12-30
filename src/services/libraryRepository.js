@@ -25,8 +25,7 @@ export async function getLibrary({ signal, accountId } = {}) {
   const version = repositoryVersion
   const revision = writeRevision
   const items = await request('/api/v1/library', {
-    signal, timeoutMs: 11000,
-    headers: accountId === undefined ? undefined : { 'X-Account-Id': accountId },
+    accountId, signal, timeoutMs: 11000,
   })
   if (!Array.isArray(items)) throw new Error('Invalid Library response')
   if (version === repositoryVersion) {
@@ -52,7 +51,7 @@ export async function addItem(media, { accountId, isCurrent } = {}) {
   const result = await request('/api/v1/library', {
     method: 'POST',
     body: { media: { source: media.source, mediaType: media.mediaType, sourceId: media.sourceId } },
-    headers: accountId === undefined ? undefined : { 'X-Account-Id': accountId },
+    accountId,
     isCurrent: () => version === repositoryVersion && (!isCurrent || isCurrent()),
   })
   if (igdb && (result?.item?.userMedia?.mediaKey !== key || getMediaKey(result.item.media) !== key)) {

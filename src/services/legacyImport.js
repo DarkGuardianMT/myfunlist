@@ -128,7 +128,7 @@ export async function importLegacyItems(items, {
       requests++
       const result = await request('/api/v1/library/import', {
         method: 'POST', body: { items: chunk }, isCurrent, signal, timeoutMs: 12000,
-        headers: accountId === undefined ? undefined : { 'X-Account-Id': accountId },
+        accountId,
       })
       if (!isCurrent() || signal?.aborted) throw interrupted()
       const statuses = ['imported', 'existing', 'duplicate', 'failed']

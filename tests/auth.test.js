@@ -149,3 +149,44 @@ for (const flow of ['login', 'restore']) {
     await auth.logout()
   })
 }
+
+test('profile updates ignore a mismatched user and logout 401 clears only the local account', async () => {
+  const auth = useAuth()
+  const user = { id: '101', displayName: 'First account' }
+  const other = { id: '202', displayName: 'Second account' }
+  const calls = []
+  globalThis.fetch = async (path, { headers }) => {
+    calls.push([path, headers['X-Account-Id']])
+    if (path.endsWith('/me')) return data({ user })
+    if (path.endsWith('/csrf')) return data({ csrfToken: 'fixture-token' })
+    if (path.endsWith('/profile')) return data({ user: other })
+    if (path.endsWith('/logout')) return error('unauthenticated', 401)
+    return data([])
+  }
+  await auth.refreshCurrentUser()
+  await useLibrary().loadLibrary()
+  await assert.rejects(auth.updateProfile({ displayName: 'Draft name' }), { code: 'invalid_response' })
+  assert.deepEqual(auth.currentUser.value, user)
+  await auth.logout()
+  assert.equal(auth.currentUser.value, null)
+  assert.equal(auth.authError.value, '')
+  assert.deepEqual(calls, [['/api/v1/auth/me', undefined], ['/api/v1/library', '101'],
+    ['/api/v1/auth/csrf', undefined], ['/api/v1/profile', '101'], ['/api/v1/auth/logout', '101']])
+})
+
+test('a known account binds session refresh and refuses to adopt a different account', async () => {
+  const auth = useAuth()
+  let server = { id: '101' }
+  const accounts = []
+  globalThis.fetch = async (path, { headers }) => {
+    if (!path.endsWith('/me')) return data([])
+    accounts.push(headers['X-Account-Id'])
+    return data({ user: server })
+  }
+  await auth.refreshCurrentUser()
+  await useLibrary().loadLibrary()
+  server = { id: '202' }
+  await auth.refreshCurrentUser()
+  assert.equal(auth.currentUser.value, null)
+  assert.deepEqual(accounts, [undefined, '101'])
+})

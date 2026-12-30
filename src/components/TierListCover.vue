@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { isTierListCoverId, TIER_LIST_COVER } from '../domain/tierLists.js'
+import { request } from '../services/apiClient.js'
 import { isShareToken } from '../services/listSharing.js'
 import { ownerTierListCoverUrl } from '../services/tierListRepository.js'
 
@@ -19,38 +20,27 @@ watch(() => [frame.value, props.coverId, props.boardId, props.shareToken], ([ele
   image.value = null
   failed.value = false
   if (!element || !isTierListCoverId(coverId)) return
-  if (boardId) {
-    image.value = ownerTierListCoverUrl(boardId, coverId)
-    return
-  }
-  if (!isShareToken(token)) return
+  const path = boardId ? ownerTierListCoverUrl(boardId, coverId)
+    : isShareToken(token) ? `/api/v1/shared/tier-lists/cover/${coverId}` : null
+  if (!path) return
 
   const controller = new AbortController()
   let url
-  let timeout
   async function load() {
-    timeout = setTimeout(() => {
-      failed.value = true
-      controller.abort()
-    }, 12000)
     try {
-      const response = await fetch(`/api/v1/shared/tier-lists/cover/${coverId}`, {
-        headers: { 'X-List-Share-Token': token }, credentials: 'omit', redirect: 'error',
-        cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
+      const blob = await request(path, {
+        responseType: 'png', timeoutMs: 12000, redirect: 'error', cache: 'no-store',
+        referrerPolicy: 'no-referrer', signal: controller.signal,
+        headers: { Accept: 'image/png', ...(!boardId && { 'X-List-Share-Token': token }) },
+        ...(!boardId && { credentials: 'omit', handleUnauthorized: false }),
       })
-      if (!response.ok || response.headers.get('Content-Type') !== 'image/png') {
-        if (!controller.signal.aborted) failed.value = true
-        return
-      }
-      const blob = await response.blob()
-      if (!controller.signal.aborted) {
+      if (controller.signal.aborted) return
+      if (blob) {
         url = URL.createObjectURL(blob)
         image.value = url
-      }
+      } else failed.value = true
     } catch {
       if (!controller.signal.aborted) failed.value = true
-    } finally {
-      clearTimeout(timeout)
     }
   }
 
@@ -63,7 +53,6 @@ watch(() => [frame.value, props.coverId, props.boardId, props.shareToken], ([ele
   cleanup(() => {
     observer.disconnect()
     controller.abort()
-    clearTimeout(timeout)
     if (url) URL.revokeObjectURL(url)
   })
 }, { flush: 'post', immediate: true })
