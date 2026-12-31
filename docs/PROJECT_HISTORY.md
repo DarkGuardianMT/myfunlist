@@ -2,6 +2,14 @@
 
 This is the record of earlier decisions, releases and QA evidence. Use [Project context](../PROJECT_CONTEXT.md) for the current baseline and agreed sequence. Dated Cinematic, Book Search V2 and other phase records describe their reviewed snapshots. Use the linked current guides for setup and operations.
 
+## Web-worker fixture reliability candidate
+
+The diagnostic allows one second for ledger and control-record lock contention. A control writer gets another nonblocking attempt after a retry sleep and checks whether to wait again if the lock is still busy. The two-second readiness, three-second holder and five-second worker deadlines and the exclusive-lock proof still apply. The Linux CLI tests inject delays around real POSIX locks and writes and report fixed failure codes with process durations. [Diagnostic protocol](BOOK_SEARCH_V2_PHASE2C_WEB_WORKER_DIAGNOSTICS.md#future-execution-budget-and-success-criteria)
+
+## Tier List draft protection staging release — 31 December 2026
+
+[PR #54](https://github.com/DarkGuardianMT/myfunlist/pull/54) merged at `f90ba22d789c2ad7245ac1de89e8b9c7a3ecaef8`. It added dirty-logout confirmation and in-tab draft recovery after session expiry for the same account and board revision. The first staging deployment verified matching frontend and backend release identities, HTTPS health and the Open Library probe. The rollout required no migration. [Staging deployment](https://github.com/DarkGuardianMT/myfunlist/actions/runs/53034613360/attempts/1)
+
 ## Account isolation and CSRF recovery staging release — 30 December 2026
 
 [PR #53](https://github.com/DarkGuardianMT/myfunlist/pull/53) merged at `0493a85fdda14475bfc4048159c0af94ef5aa636`. Hostinger staging deployment succeeded on attempt 3 at that commit. The owner reported all 513 tests passing and confirmed the release on Home, Discover and API health. The rollout required no migration. [PR verification](https://github.com/DarkGuardianMT/myfunlist/actions/runs/52793793830) · [Successful staging attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/52835331413/attempts/3)
@@ -85,7 +93,7 @@ Claude Code independently reviewed [PR #35](https://github.com/DarkGuardianMT/my
 - `webWorkerFixture` returned `inconclusive` during HTTP-path cleanup in PR #33 CI (2,368 ms) and PR #35 CI (3,145 ms), and during transient shared reader-lock recovery in PR #34 staging verification (3,438 ms). PR #34 and #35 passed on reruns of their respective commits. [PR #33 run](https://github.com/DarkGuardianMT/myfunlist/actions/runs/47453595109) · [PR #34 attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/48544312979/attempts/1) · [PR #35 attempt](https://github.com/DarkGuardianMT/myfunlist/actions/runs/48573342244/attempts/1)
 - The suspected cause is concurrent `holder` and `ready` writes to the fixture ledger. A write that holds the ledger lock through `fsync` can exhaust the other process’s 100 ms acquisition window. In the independent experiment, undelayed runs passed 3/3 and 50 ms delays passed 6/6. A 400 ms delay in `holder` made `ready` return `inconclusive` in 2/3 runs. A 400 ms delay in `ready` made `holder` give up and `ready` time out in 2/3 runs. The remaining delayed runs did not overlap.
 - The experiment used Windows PHP 8.2 with Linux metadata checks stubbed. It reproduced sensitivity to stalls. The CI logs lack the internal failure reason, and the PR #34 aggregate result can also occur if the contender unexpectedly acquires the fixture lock. A Linux lock correctness fault remains possible.
-- Make fixture ordering deterministic and add diagnostics that distinguish ledger contention from an exclusion violation. Verify the slow-write path with controlled delay on Linux while retaining the lock assertions and fail-closed result. Add risk-based Playwright CI coverage for auth return and account isolation, navigation restoration, and destructive dialogs using the isolated fixtures.
+- The [web-worker fixture reliability candidate](#web-worker-fixture-reliability-candidate) adds controlled Linux regression cases and distinguishes ledger contention from an exclusion violation. Risk-based Playwright CI coverage for auth return and account isolation, navigation restoration, and destructive dialogs remains open.
 
 ## Navigation and Lists Hub staging release — 10 December 2026
 
