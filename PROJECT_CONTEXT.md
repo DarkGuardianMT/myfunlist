@@ -4,7 +4,7 @@ MyFunList tracks books, movies, TV and games in a private account Library. Custo
 
 ## Current staging release
 
-Hostinger staging deployed [PR #53](https://github.com/DarkGuardianMT/myfunlist/pull/53) at `0493a85fdda14475bfc4048159c0af94ef5aa636`. The third deployment attempt passed, and the owner confirmed Home, Discover and API health. The schema remains at 015. Both IGDB switches default off. Effective staging switch settings require separate verification. [Rollout record](docs/PROJECT_HISTORY.md#account-isolation-and-csrf-recovery-staging-release--30-december-2026)
+Hostinger staging deployed [PR #54](https://github.com/DarkGuardianMT/myfunlist/pull/54) at `f90ba22d789c2ad7245ac1de89e8b9c7a3ecaef8`. The first deployment attempt verified the HTTPS release and API health. The schema remains at 015. Both IGDB switches default off. Effective staging switch settings require separate verification. [Rollout record](docs/PROJECT_HISTORY.md#tier-list-draft-protection-staging-release--31-december-2026)
 
 The [last schema rollout](docs/PROJECT_HISTORY.md#email-first-registration-staging-release--18-december-2026) verified a fresh backup against the separately pinned managed restore database. Cleanup left the restore target empty with its original scoped login. Recheck both targets before any future migration. [Managed restore procedure](docs/STAGING_MIGRATION_014.md#managed-restore-target) · [Additive migrations](docs/STAGING_ADDITIVE_MIGRATIONS.md)
 
@@ -20,7 +20,7 @@ The [last schema rollout](docs/PROJECT_HISTORY.md#email-first-registration-stagi
 | Deployed | [IGDB Games compatibility](docs/DEVELOPMENT.md#igdb-games-pilot) includes gated search, exact-ID detail and existing-record readers. The deployed UI offers RAWG in Games. |
 | Deployed | [IGDB Games selection and saves](docs/PROJECT_HISTORY.md#igdb-games-selection-and-saves-candidate) adds explicit catalogue choice and exact Library saves for allowlisted accounts, with shared portrait game cards. |
 | Deployed | [Account isolation and CSRF recovery](docs/DEVELOPMENT.md#account-and-library-reliability) binds private requests to the active account and recovers rejected CSRF tokens on manual retry. |
-| Review candidate | [Tier List draft protection](docs/TIER_LISTS_DESIGN.md#phase-5-authenticated-frontend-integration) confirms dirty logout and holds one hidden draft in the current tab for account- and revision-checked recovery. |
+| Deployed | [Tier List draft protection](docs/TIER_LISTS_DESIGN.md#phase-5-authenticated-frontend-integration) confirms dirty logout and holds one hidden draft in the current tab for account- and revision-checked recovery. |
 
 Pilot activation requires separate approval and rights, retention and hosting verification. [Worker fixture and browser CI follow-up](docs/PROJECT_HISTORY.md#pr-35-independent-review-and-performance-follow-up) · [Independent reviews and deferred work](docs/PROJECT_HISTORY.md#independent-project-reviews--3-december-2026)
 

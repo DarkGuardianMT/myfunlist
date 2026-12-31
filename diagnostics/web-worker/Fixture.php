@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace MyFunList\WebDiagnostic;
 
 use Closure;
+use RuntimeException;
 use Throwable;
 
 final class Fixture
 {
     private const FILES = ['owner', 'lease', 'ledger', 'fixture', 'ready', 'ack'];
-    private const METADATA_LOCK_WAIT_NS = 100000000;
+    private const METADATA_LOCK_WAIT_NS = 1000000000;
     private string $root;
     private ?array $proof = null;
     private mixed $lease = null;
@@ -44,7 +45,7 @@ final class Fixture
 
     private function tick(): void
     {
-        Policy::need(hrtime(true) < $this->deadline);
+        if (hrtime(true) >= $this->deadline) throw new RuntimeException('worker_deadline');
     }
 
     private static function identity(array $stat): array
@@ -132,9 +133,10 @@ final class Fixture
             $limit = hrtime(true) + self::METADATA_LOCK_WAIT_NS;
             while (!flock($handle, LOCK_EX | LOCK_NB)) {
                 $this->tick();
-                Policy::need(hrtime(true) < $limit);
+                if (hrtime(true) >= $limit) throw new RuntimeException('ledger_wait');
                 usleep(1000);
             }
+            $this->tick();
             $state = json_decode(self::read($handle), true, 12, JSON_THROW_ON_ERROR);
             Protocol::validate($state, $this->config['run_nonce']);
             try { $updated = $change($state); }
@@ -169,11 +171,12 @@ final class Fixture
                     Policy::need($allowBusy);
                     return null;
                 }
-                // Een gelijktijdige lezer mag het publiceren van ready of ack niet direct afbreken.
-                usleep(1000);
+                // Na het slapen krijgt een inmiddels vrijgegeven record eerst een nieuwe vergrendelpoging.
                 $this->tick();
-                Policy::need(hrtime(true) < $limit);
+                if (hrtime(true) >= $limit) throw new RuntimeException('control_wait');
+                usleep(1000);
             }
+            $this->tick();
             if ($data !== null) { self::write($handle, json_encode($data, JSON_THROW_ON_ERROR)); return $data; }
             $raw = self::read($handle);
             if ($raw === '') return null;
@@ -189,7 +192,7 @@ final class Fixture
     {
         do {
             $this->tick();
-            Policy::need(hrtime(true) < $deadline);
+            if (hrtime(true) >= $deadline) throw new RuntimeException('peer_wait');
             $value = $this->control($name, null, true);
             if ($value !== null) return $value;
             usleep(10000);
@@ -273,7 +276,9 @@ final class Fixture
                 do {
                     $this->tick();
                     $blocked = 0;
-                    Policy::need(!flock($this->file, LOCK_EX | LOCK_NB, $blocked) && $blocked === 1);
+                    if (flock($this->file, LOCK_EX | LOCK_NB, $blocked) || $blocked !== 1) {
+                        throw new RuntimeException('exclusion_violation');
+                    }
                     usleep(10000);
                 } while (hrtime(true) < $limit);
                 $this->control('ack', $this->observation());
