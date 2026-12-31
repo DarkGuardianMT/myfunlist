@@ -39,12 +39,19 @@ function deferred() {
 
 function workspace(t, api = {}, section = 'tier-lists-board') {
   const context = ref({ account: '10', section, id: fixture().id })
+  const held = shallowRef(null)
+  const ended = ref(false)
   const scope = effectScope()
   const state = scope.run(() => useTierLists(() => context.value, {
-    api: { get: async () => board(), ...api }, attempt: shallowRef(null), makeKey: () => 'fixed-uuid', now: () => 1000,
+    api: { get: async () => board(), ...api }, attempt: shallowRef(null), held, ended,
+    makeKey: () => 'fixed-uuid', now: () => 1000,
   }))
+  function expire() {
+    ended.value = true
+    context.value = { ...context.value, account: null }
+  }
   t.after(() => scope.stop())
-  return { context, state }
+  return { context, state, expire, held }
 }
 
 test('existing IGDB placements survive reordering, new placements require a saved key, and direct prepare stays blocked', async t => {
@@ -393,17 +400,191 @@ test('revision conflicts preserve the draft until an explicit reload, and unknow
 
 test('a late save and session expiry never repopulate private state', async t => {
   const pending = deferred()
-  const { state, context } = workspace(t, { save: () => pending.promise })
+  let latest = board()
+  let writes = 0
+  const { state, context, expire, held } = workspace(t, {
+    get: async () => latest, save: () => { writes++; return pending.promise },
+  })
   await turn()
   state.draft.value.title = 'Old account draft'
   const save = state.save()
-  context.value = { ...context.value, account: null }
-  pending.resolve(board({ revision: 2, title: 'Old account draft' }))
+  expire()
+  latest = board({ revision: 2, title: 'Old account draft' })
+  pending.resolve(latest)
   await save
   assert.equal(state.draft.value, null)
   assert.equal(state.saved.value, null)
   assert.equal(state.dirty.value, false)
   assert.equal(state.saving.value, false)
+  assert.equal(state.recoveryBoardId.value, undefined)
+  assert.equal(held.value.account, '10')
+  assert.equal(held.value.saved.revision, 1)
+
+  context.value = { ...context.value, account: '10' }
+  await turn()
+  assert.equal(state.saved.value, latest)
+  assert.equal(state.savedMessage.value, 'Save confirmed')
+  assert.equal(state.dirty.value, false)
+  assert.equal(state.hasHeldDraft.value, false)
+  assert.equal(writes, 1)
+})
+
+test('draft recovery waits for a fresh read and retains the draft through navigation and transient errors', async t => {
+  const pendingRead = deferred()
+  const boardId = fixture().id
+  let read = 0
+  const { state, context, expire } = workspace(t, {
+    get: async id => {
+      if (id !== boardId) return board({ id, title: 'Other board' })
+      if (read++ === 1) return pendingRead.promise
+      if (read === 3) throw timeout()
+      return board({ coverId: 'a'.repeat(32) })
+    },
+    save: () => assert.fail('Recovery must not write'),
+  })
+  await turn()
+  state.draft.value.title = 'Private draft'
+  expire()
+  context.value = { ...context.value, account: '10' }
+  assert.equal(state.draft.value, null)
+  context.value = { ...context.value, id: '42' }
+  pendingRead.resolve(board())
+  await turn()
+  assert.equal(state.draft.value.title, 'Other board')
+  assert.equal(state.hasHeldDraft.value, true)
+
+  context.value = { ...context.value, id: boardId }
+  await turn()
+  assert.equal(state.draft.value, null)
+  assert.match(state.loadError.value, /timed out/)
+  assert.equal(state.hasHeldDraft.value, true)
+  await state.load()
+  assert.equal(state.draft.value.title, 'Private draft')
+  assert.equal(state.draft.value.coverId, 'a'.repeat(32))
+  assert.equal(state.dirty.value, true)
+  assert.equal(state.hasHeldDraft.value, false)
+})
+
+test('a newer server revision opens the comparison flow without permitting a save', async t => {
+  let latest = board()
+  const { state, context, expire } = workspace(t, {
+    get: async () => latest, save: () => assert.fail('Recovery must not overwrite a newer board'),
+  })
+  await turn()
+  state.draft.value.title = ''
+  expire()
+  latest = board({ revision: 2, title: 'Server revision' })
+  context.value = { ...context.value, account: '10' }
+  await turn()
+  assert.equal(state.draft.value.title, '')
+  assert.equal(state.saved.value.revision, 1)
+  assert.equal(state.remote.value, latest)
+  assert.equal(state.conflictFound.value, true)
+  await state.save()
+  state.reloadLatest()
+  assert.equal(state.draft.value.title, 'Server revision')
+  assert.equal(state.dirty.value, false)
+})
+
+test('another board is read-only and creation is blocked until the held draft is resolved', async t => {
+  const originalId = fixture().id
+  const { state, context, expire, held } = workspace(t, {
+    get: async id => id === originalId ? board() : board({ id, title: 'Other board' }),
+    create: () => assert.fail('Creation must wait for the held draft'),
+    save: () => assert.fail('Save must wait for the held draft'),
+    remove: () => assert.fail('Delete must wait for the held draft'),
+    prepare: () => assert.fail('Preparation must wait for the held draft'),
+  })
+  await turn()
+  state.draft.value.title = 'First draft'
+  expire()
+  const snapshot = held.value
+  context.value = { account: '10', section: 'tier-lists-board', id: '42' }
+  await turn()
+  assert.equal(state.draft.value.title, 'Other board')
+  assert.equal(state.recoveryBlocksEditing.value, true)
+  assert.equal(state.addToDraft(edition), false)
+  assert.equal(await state.prepare(edition), false)
+  assert.equal(await state.deleteBoard(), false)
+  // Verifieer ook de bewaakte Save en de bezette geheugenplek bij een onverwachte lokale wijziging.
+  state.draft.value.title = 'Unexpected local change'
+  await state.save()
+  expire()
+  assert.equal(held.value, snapshot)
+  context.value = { account: '10', section: 'tier-lists-create' }
+  assert.equal(await state.create({ title: 'New board' }), null)
+  context.value = { account: '10', section: 'tier-lists-board', id: originalId }
+  await turn()
+  assert.equal(state.draft.value.title, 'First draft')
+  assert.equal(state.recoveryBlocksEditing.value, false)
+  assert.equal(held.value, null)
+  expire()
+  context.value = { account: '10', section: 'tier-lists-board', id: '42' }
+  await turn()
+  assert.equal(state.recoveryBlocksEditing.value, true)
+  state.discardRecovery()
+  assert.equal(held.value, null)
+  assert.equal(state.recoveryBlocksEditing.value, false)
+  assert.equal(state.addToDraft(edition), true)
+})
+
+test('a 401 during the recovery read leaves the same hidden draft for the next sign-in', async t => {
+  let reads = 0
+  const { state, context, expire, held } = workspace(t, {
+    get: async () => {
+      if (++reads === 2) {
+        expire()
+        throw new ApiError('Unauthenticated', 401)
+      }
+      return board()
+    },
+  })
+  await turn()
+  state.draft.value.title = 'Private draft'
+  expire()
+  const snapshot = held.value
+  context.value = { ...context.value, account: '10' }
+  await turn()
+  assert.equal(context.value.account, null)
+  assert.equal(held.value, snapshot)
+  assert.equal(state.recoveryBoardId.value, undefined)
+  assert.equal(state.draft.value, null)
+  context.value = { ...context.value, account: '10' }
+  await turn()
+  assert.equal(state.draft.value.title, 'Private draft')
+  assert.equal(held.value, null)
+})
+
+for (const status of [403, 404]) {
+  test(`a held draft stays hidden for a board returning ${status} and can be discarded`, async t => {
+    let accessible = true
+    const { state, context, expire } = workspace(t, {
+      get: async () => {
+        if (!accessible) throw new ApiError('Unavailable', status)
+        return board()
+      },
+    })
+    await turn()
+    state.draft.value.title = 'Private draft'
+    expire()
+    accessible = false
+    context.value = { ...context.value, account: '10' }
+    await turn()
+    assert.equal(state.draft.value, null)
+    assert.equal(state.unavailable.value, true)
+    assert.equal(state.hasHeldDraft.value, true)
+    state.discardRecovery()
+    assert.equal(state.hasHeldDraft.value, false)
+  })
+}
+
+test('leaving an account without session expiry does not hold the dirty editor', async t => {
+  const { state, context } = workspace(t)
+  await turn()
+  state.draft.value.title = 'Private draft'
+  context.value = { ...context.value, account: null }
+  assert.equal(state.draft.value, null)
+  assert.equal(state.hasHeldDraft.value, false)
 })
 
 test('reconciliation distinguishes unrelated revisions and permits ordered exact recovery', () => {

@@ -2,10 +2,11 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { addMedia, cloneBoard, editCustomMedia, isDirty, lanes } from '../../prototypes/tier-lists/board.js'
 import { getMediaKey } from '../domain/mediaIdentity.js'
 import { customMediaCard, tierMediaKey } from '../domain/tierListCustomMedia.js'
-import { boardSave, boardSettings, isBoardId, libraryCard, MAX_BOARD_ITEMS, saveOutcome } from '../domain/tierLists.js'
+import { boardContent, boardSave, boardSettings, isBoardId, libraryCard, MAX_BOARD_ITEMS, saveOutcome } from '../domain/tierLists.js'
 import { rateLimitMessage } from '../services/apiClient.js'
 import { tierListApi } from '../services/tierListRepository.js'
-import { currentUser } from './authState.js'
+import { currentUser, sessionEnded } from './authState.js'
+import { heldTierListDraft } from './tierListDraftState.js'
 import { useLibrary } from './useLibrary.js'
 
 const creationAttempt = shallowRef(null)
@@ -30,6 +31,7 @@ export function tierListError(error, fallback) {
 }
 
 export function useTierLists(context, { api = tierListApi, attempt = creationAttempt,
+  held = heldTierListDraft, ended = sessionEnded,
   makeKey = () => globalThis.crypto.randomUUID(), now = Date.now } = {}) {
   const boards = shallowRef([])
   const { displayLibraryItems, isLibraryLoaded } = useLibrary()
@@ -45,6 +47,10 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   const saved = shallowRef(null)
   const draft = ref(null)
   const dirty = computed(() => !!draft.value && !!saved.value && isDirty(draft.value, saved.value))
+  const hasHeldDraft = computed(() => Boolean(held.value))
+  const recoveryBoardId = computed(() => held.value?.account === context().account ? held.value?.saved.id : undefined)
+  const recoveryBlocksEditing = computed(() => Boolean(recoveryBoardId.value && recoveryBoardId.value !== context().id))
+  const recovered = ref(false)
   const includedKeys = computed(() => new Set(draft.value ? lanes(draft.value).flatMap(tier => tier.items.map(tierMediaKey)) : []))
   const creating = ref(false)
   const createError = ref('')
@@ -69,7 +75,8 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     return () => version === generation
   }
 
-  function adopt(board, message = '') {
+  function adopt(board, message = '', fromRecovery = false) {
+    recovered.value = fromRecovery
     saved.value = board
     draft.value = cloneBoard(board)
     pendingSave.value = null
@@ -81,6 +88,32 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     unavailable.value = false
   }
 
+  function restore(latest, snapshot) {
+    const { saved: baseline, draft: local } = snapshot
+    held.value = null
+    if (latest.revision === baseline.revision) {
+      const { title, description, allowedTypes, tiers, unranked } = local
+      adopt(latest, '', true)
+      draft.value = cloneBoard({ ...latest, title, description, allowedTypes, tiers, unranked })
+      return
+    }
+    let outcome
+    try {
+      outcome = saveOutcome(latest, baseline, { ...boardContent(local), revision: baseline.revision })
+    } catch { /* Ongeldige lokale invoer blijft beschikbaar voor vergelijking. */ }
+    if (outcome === 'saved') {
+      adopt(latest, 'Save confirmed', true)
+      return
+    }
+    adopt(baseline, '', true)
+    draft.value = cloneBoard(local)
+    showConflict(latest)
+  }
+
+  function discardRecovery() {
+    if (recoveryBoardId.value) held.value = null
+  }
+
   async function load(more = false) {
     const { account, section, id } = context()
     if (!account || loading.value || (more && !cursor.value)) return
@@ -90,8 +123,11 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     try {
       if (section === 'tier-lists-board') {
         if (!isBoardId(id)) throw { status: 404 }
+        const recovery = recoveryBoardId.value === id ? held.value : null
         const board = await api.get(id, isCurrent)
-        if (isCurrent()) adopt(board)
+        if (!isCurrent()) return
+        if (recovery && held.value === recovery) restore(board, recovery)
+        else adopt(board)
       } else {
         const page = await api.list(more ? cursor.value : null, isCurrent)
         if (!isCurrent()) return
@@ -100,7 +136,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
       }
     } catch (error) {
       if (!isCurrent()) return
-      unavailable.value = section === 'tier-lists-board' && missing(error)
+      unavailable.value = section === 'tier-lists-board' && (missing(error) || (recoveryBoardId.value === id && error.status === 403))
       loadError.value = unavailable.value ? 'This tier list is unavailable or was deleted.'
         : tierListError(error, section === 'tier-lists-board' ? 'We couldn’t load this tier list.' : 'We couldn’t load your tier lists.')
     } finally {
@@ -109,6 +145,9 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   watch([() => context().account, () => context().section, () => context().id], ([account, section]) => {
+    if (!account && activeAccount && ended.value && dirty.value && !held.value) {
+      held.value = { account: activeAccount, saved: saved.value, draft: JSON.parse(JSON.stringify(draft.value)) }
+    }
     generation++
     boards.value = []
     cursor.value = null
@@ -127,6 +166,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     unavailable.value = false
     conflictFound.value = false
     verifyNeeded.value = false
+    recovered.value = false
     mutationCooldownUntil.value = 0
     if (activeAccount !== account) {
       activeAccount = account
@@ -140,7 +180,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
 
   async function create(fields) {
     const { account } = context()
-    if (!account || creating.value || now() < mutationCooldownUntil.value) return null
+    if (!account || recoveryBoardId.value || creating.value || now() < mutationCooldownUntil.value) return null
     const isCurrent = operation()
     createError.value = ''
     let pending = pendingCreation.value
@@ -179,10 +219,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
         verifyNeeded.value = false
         saveError.value = 'The server still has your previous revision. You can retry Save or check again.'
       } else {
-        verifyNeeded.value = false
-        conflictFound.value = true
-        remote.value = latest
-        saveError.value = 'This tier list changed on the server. Your draft is still here. Compare the latest version before reloading.'
+        showConflict(latest)
       }
     } catch (error) {
       if (!isCurrent()) return
@@ -193,6 +230,13 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
     }
   }
 
+  function showConflict(latest) {
+    verifyNeeded.value = false
+    conflictFound.value = true
+    remote.value = latest
+    saveError.value = 'This tier list changed on the server. Your draft is still here. Compare the latest version before reloading.'
+  }
+
   async function verifySave() {
     if (!pendingSave.value || saving.value || unavailable.value) return
     const isCurrent = operation()
@@ -201,7 +245,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   async function save() {
-    if (!dirty.value || saving.value || deleting.value || conflictFound.value || unavailable.value
+    if (recoveryBlocksEditing.value || !dirty.value || saving.value || deleting.value || conflictFound.value || unavailable.value
       || verifyNeeded.value || now() < mutationCooldownUntil.value) return
     const isCurrent = operation()
     const baseline = saved.value
@@ -241,7 +285,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   async function deleteBoard() {
-    if (!saved.value || saving.value || deleting.value || dirty.value || verifyNeeded.value || conflictFound.value
+    if (recoveryBlocksEditing.value || !saved.value || saving.value || deleting.value || dirty.value || verifyNeeded.value || conflictFound.value
       || unavailable.value || now() < mutationCooldownUntil.value) return false
     const id = saved.value.id
     const isCurrent = operation()
@@ -269,7 +313,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   function draftEditable() {
-    return draft.value && !unavailable.value && !saving.value && !deleting.value && !verifyNeeded.value
+    return draft.value && !recoveryBlocksEditing.value && !unavailable.value && !saving.value && !deleting.value && !verifyNeeded.value
       && (!pendingSave.value || conflictFound.value)
   }
 
@@ -332,11 +376,12 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
 
   function preparationBlocked() {
     const { account } = context()
-    return !account || unavailable.value || saving.value || deleting.value || preparing.value || verifyNeeded.value
+    return !account || recoveryBlocksEditing.value || unavailable.value || saving.value || deleting.value || preparing.value || verifyNeeded.value
       || (pendingSave.value && !conflictFound.value) || now() < prepareCooldownUntil.value
   }
 
   return { boards, cursor, loading, loadError, unavailable, saved, draft, dirty, includedKeys, load,
+    hasHeldDraft, recoveryBoardId, recoveryBlocksEditing, discardRecovery, recovered,
     creating, createError, pendingCreation, create, saving, saveError, savedMessage, pendingSave,
     remote, conflictFound, verifyNeeded, mutationCooldownUntil, save, verifySave, reloadLatest,
     deleting, deleteBoard, addToDraft, addCustom, editCustom, preparing, prepare, prepareCooldownUntil }

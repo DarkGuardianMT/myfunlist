@@ -1,19 +1,18 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useAuth } from '../composables/useAuth.js'
+import { useLogoutNavigation } from '../composables/useLogoutNavigation.js'
 import { useTheme } from '../composables/useTheme.js'
 
-const router = useRouter()
 const route = useRoute()
-const { currentUser, isAuthLoading, logout } = useAuth()
+const { currentUser, isAuthLoading } = useAuth()
+const { confirmingLogout, isLoggingOut, logoutError, handleLogout } = useLogoutNavigation()
 const { theme, toggleTheme } = useTheme()
 const listsCurrent = computed(() => {
   if (route.name === 'lists') return 'page'
   if (route.meta.listsSection) return 'location'
 })
-const logoutError = ref('')
-const isLoggingOut = ref(false)
 const accountMenu = ref(null)
 
 function closeMenu() {
@@ -26,27 +25,14 @@ function dismissMenu(event) {
 }
 
 function closeOutside(event) {
-  if (!accountMenu.value?.contains(event.target)) closeMenu()
+  if (!confirmingLogout.value && !accountMenu.value?.contains(event.target)) closeMenu()
 }
-onMounted(() => document.addEventListener('click', closeOutside))
-onUnmounted(() => document.removeEventListener('click', closeOutside))
+onMounted(() => document.addEventListener('click', closeOutside, true))
+onUnmounted(() => document.removeEventListener('click', closeOutside, true))
 
 watch(() => route.fullPath, closeMenu)
 
-watch(currentUser, () => { logoutError.value = ''; closeMenu() })
-
-async function handleLogout() {
-  isLoggingOut.value = true
-  logoutError.value = ''
-  try {
-    await logout()
-    await router.push('/')
-  } catch (error) {
-    logoutError.value = error.message
-  } finally {
-    isLoggingOut.value = false
-  }
-}
+watch(() => currentUser.value?.id, closeMenu)
 </script>
 
 <template>
