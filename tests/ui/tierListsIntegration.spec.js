@@ -1078,6 +1078,63 @@ test.describe('isolated Tier Lists integration', () => {
     expect(state.saves).toEqual([])
   })
 
+  test('browser Back during logout confirmation keeps the decision and sends exactly one confirmed logout', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    await page.goto('/tier-lists')
+    await page.getByRole('link', { name: 'Open After Hours' }).click()
+    await editTitle(page, 'Dirty while going back')
+    const account = page.getByRole('banner')
+    await account.getByLabel('Account menu').click()
+    await button(account, 'Logout').click()
+    await expect(dialog(page)).toHaveAccessibleName('Leave with unsaved changes?')
+    const back = await page.evaluate(async () => {
+      const { default: router } = await import('/src/router/index.js')
+      return new Promise(resolve => {
+        const stop = router.afterEach((to, from, failure) => {
+          stop()
+          resolve({ path: to.fullPath, refused: Boolean(failure) })
+        })
+        window.history.back()
+      })
+    })
+    expect(back).toEqual({ path: '/tier-lists', refused: true })
+    await expect(page).toHaveURL(`/tier-lists/${boardId}`)
+    await expect(page.locator('.tier-editor-heading h1')).toHaveText('Dirty while going back')
+    expect(sandbox.apiCalls.filter(call => call === logoutCall)).toEqual([])
+    await button(dialog(page), 'Discard and leave').click()
+    await expect(page).toHaveURL('/')
+    await expect.poll(() => state.state.authenticated).toBe(false)
+    expect(sandbox.apiCalls.filter(call => call === logoutCall)).toHaveLength(1)
+    expect(state.saves).toEqual([])
+  })
+
+  test('logout during Save explains the block and requires another click after Save finishes', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    const pending = Promise.withResolvers()
+    state.onSave = (_, saved) => pending.promise.then(() => {
+      state.boards.set(boardId, saved)
+      return ok(saved)
+    })
+    await page.goto(`/tier-lists/${boardId}`)
+    await editTitle(page, 'Pending Save')
+    await button(page, 'Save').click()
+    await expect.poll(() => state.saves.length).toBe(1)
+    const account = page.getByRole('banner')
+    await account.getByLabel('Account menu').click()
+    await button(account, 'Logout').click()
+    await expect(account.getByRole('alert')).toHaveText('Wait for the current Tier List operation to finish, then log out again.')
+    await expect(dialog(page)).toHaveCount(0)
+    expect(sandbox.apiCalls.filter(call => call === logoutCall)).toEqual([])
+    pending.resolve()
+    await expect(page.getByText('All changes saved', { exact: true })).toBeVisible()
+    expect(state.state.authenticated).toBe(true)
+    expect(sandbox.apiCalls.filter(call => call === logoutCall)).toEqual([])
+    await button(account, 'Logout').click()
+    await expect(page).toHaveURL('/')
+    await expect.poll(() => state.state.authenticated).toBe(false)
+    expect(sandbox.apiCalls.filter(call => call === logoutCall)).toHaveLength(1)
+  })
+
   for (const path of ['/tier-lists/' + boardId, '/']) {
     test(`logout takes one step without unsaved changes at ${path === '/' ? 'Home' : 'a clean board'}`, async ({ page, sandbox }) => {
       const state = mockBoards(sandbox)
@@ -1172,6 +1229,87 @@ test.describe('isolated Tier Lists integration', () => {
     await button(dialog(page), 'Discard draft and reload').click()
     await expect(heading(page, 'Newer server title')).toBeVisible()
     expect(state.saves).toEqual([])
+  })
+
+  test('a held draft makes other boards read-only and blocks creation across another expiry', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    const otherRead = `GET ${root}/${secondId}`
+    sandbox.apiResponses[shareRead] = failure(401, 'unauthenticated')
+    await page.goto(`/tier-lists/${boardId}`)
+    const title = 'The first draft survives'
+    await editTitle(page, title)
+    await page.getByText('Sharing settings', { exact: true }).click()
+    await expectHiddenDraft(page, title)
+    await loginToTierLists(page, state.state.user.email)
+
+    await page.getByRole('button', { name: 'Load more tier lists' }).click()
+    await page.getByRole('link', { name: 'Open Weekend picks' }).click()
+    await expect(heading(page, 'Weekend picks')).toBeVisible()
+    await expect(continueDraft(page)).toBeVisible()
+    await expect(button(page, 'Edit details')).toBeDisabled()
+    await expect(button(page, 'Configure tiers')).toBeDisabled()
+    await expect(button(page, 'Save')).toBeDisabled()
+    await expect(page.getByText(title, { exact: true })).toHaveCount(0)
+
+    // Navigeer direct binnen hetzelfde tabblad, zodat het concept in het geheugen blijft.
+    await page.evaluate(async () => (await import('/src/router/index.js')).default.push('/tier-lists/new'))
+    await expect(heading(page, 'Create Tier List')).toBeVisible()
+    await expect(continueDraft(page)).toBeVisible()
+    await expect(page.getByLabel('Title', { exact: true })).toHaveCount(0)
+    expect(state.create).toEqual([])
+    sandbox.apiResponses[otherRead] = failure(401, 'unauthenticated')
+    await page.evaluate(async id => (await import('/src/router/index.js')).default.push(`/tier-lists/${id}`), secondId)
+    await expectHiddenDraft(page, title)
+
+    await loginToTierLists(page, state.state.user.email)
+    await continueDraft(page).click()
+    await expect(heading(page, title)).toBeVisible()
+    await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
+    expect(state.saves).toEqual([])
+  })
+
+  test('a recovery read returning 401 keeps the draft hidden through the next sign-in', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    sandbox.apiResponses[shareRead] = failure(401, 'unauthenticated')
+    await page.goto(`/tier-lists/${boardId}`)
+    const title = 'Private through a recovery 401'
+    await editTitle(page, title)
+    await page.getByText('Sharing settings', { exact: true }).click()
+    await expectHiddenDraft(page, title)
+
+    const loadSaved = sandbox.apiResponses[boardRead]
+    sandbox.apiResponses[boardRead] = failure(401, 'unauthenticated')
+    await loginToTierLists(page, state.state.user.email)
+    await continueDraft(page).click()
+    await expectHiddenDraft(page, title)
+
+    sandbox.apiResponses[boardRead] = loadSaved
+    await loginToTierLists(page, state.state.user.email)
+    await continueDraft(page).click()
+    await expect(heading(page, title)).toBeVisible()
+    expect(state.saves).toEqual([])
+  })
+
+  test('a 503 logout keeps the same session and lets the user continue the held draft', async ({ page, sandbox }) => {
+    const state = mockBoards(sandbox)
+    sandbox.apiResponses[shareRead] = failure(401, 'unauthenticated')
+    sandbox.apiResponses[logoutCall] = failure(503, 'unavailable')
+    await page.goto(`/tier-lists/${boardId}`)
+    const title = 'Draft during a failed logout'
+    await editTitle(page, title)
+    await page.getByText('Sharing settings', { exact: true }).click()
+    await expectHiddenDraft(page, title)
+    await loginToTierLists(page, state.state.user.email)
+    const account = page.getByRole('banner')
+    await account.getByLabel('Account menu').click()
+    await button(account, 'Logout').click()
+    await expect(page).toHaveURL('/')
+    await expect(account.getByRole('alert')).toHaveText('Synthetic fixture error.')
+    expect(state.state.authenticated).toBe(true)
+    expect(sandbox.apiCalls.filter(call => call === logoutCall)).toHaveLength(1)
+    await overviewFromHome(page)
+    await continueDraft(page).click()
+    await expect(heading(page, title)).toBeVisible()
   })
 
   for (const action of ['different account', 'Profile logout', 'unavailable board']) {

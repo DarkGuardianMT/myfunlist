@@ -4,6 +4,7 @@ import { useAuth } from '../src/composables/useAuth.js'
 import { useLibrary } from '../src/composables/useLibrary.js'
 import { useLists } from '../src/composables/useLists.js'
 import { currentUser } from '../src/composables/authState.js'
+import { heldTierListDraft } from '../src/composables/tierListDraftState.js'
 import { clearCsrfToken } from '../src/services/apiClient.js'
 
 const data = (value, status = 200) => ({ ok: status >= 200 && status < 300,
@@ -11,6 +12,7 @@ const data = (value, status = 200) => ({ ok: status >= 200 && status < 300,
 const error = (code, status, fields) => ({ ok: false, status, json: async () => ({
   error: { code, message: code, ...(fields ? { fields } : {}) },
 }) })
+const heldDraft = { account: '101', saved: { id: '42', revision: 1 }, draft: { title: 'Private draft' } }
 
 test('startup accepts anonymous 401 and authenticated account', async () => {
   clearCsrfToken()
@@ -167,9 +169,11 @@ test('profile updates ignore a mismatched user and logout 401 clears only the lo
   await useLibrary().loadLibrary()
   await assert.rejects(auth.updateProfile({ displayName: 'Draft name' }), { code: 'invalid_response' })
   assert.deepEqual(auth.currentUser.value, user)
+  heldTierListDraft.value = heldDraft
   await auth.logout()
   assert.equal(auth.currentUser.value, null)
   assert.equal(auth.authError.value, '')
+  assert.equal(heldTierListDraft.value, null)
   assert.deepEqual(calls, [['/api/v1/auth/me', undefined], ['/api/v1/library', '101'],
     ['/api/v1/auth/csrf', undefined], ['/api/v1/profile', '101'], ['/api/v1/auth/logout', '101']])
 })
@@ -189,4 +193,76 @@ test('a known account binds session refresh and refuses to adopt a different acc
   await auth.refreshCurrentUser()
   assert.equal(auth.currentUser.value, null)
   assert.deepEqual(accounts, [undefined, '101'])
+})
+
+test('same-account authentication retains the held draft and different-account authentication clears the slot', async t => {
+  t.after(() => { heldTierListDraft.value = null })
+  let user = { id: '101' }
+  globalThis.fetch = async path => {
+    if (path.endsWith('/csrf')) return data({ csrfToken: 'login-token' })
+    if (path.endsWith('/login')) return data({ user })
+    return data([])
+  }
+  const auth = useAuth()
+  heldTierListDraft.value = heldDraft
+  await auth.login('first@example.test', 'fixture-password')
+  assert.equal(auth.currentUser.value.id, '101')
+  assert.equal(heldTierListDraft.value, heldDraft)
+  user = { id: '202' }
+  await auth.login('second@example.test', 'fixture-password')
+  assert.equal(auth.currentUser.value.id, '202')
+  assert.equal(heldTierListDraft.value, null)
+})
+
+test('network, 503 and CSRF logout failures retain the held draft until a successful logout', async t => {
+  t.after(() => { heldTierListDraft.value = null })
+  const attempts = []
+  let tokenReads = 0
+  globalThis.fetch = async (path, { headers }) => {
+    if (path.endsWith('/login')) return data({ user: { id: '101' } })
+    if (path.endsWith('/csrf')) return data({ csrfToken: `token-${++tokenReads}` })
+    if (!path.endsWith('/logout')) return data([])
+    attempts.push([headers['X-Account-Id'], headers['X-CSRF-Token']])
+    if (attempts.length === 1) throw new Error('Disconnected')
+    if (attempts.length === 2) return error('unavailable', 503)
+    if (attempts.length === 3) return error('invalid_csrf', 403)
+    return { status: 204, ok: true }
+  }
+  const auth = useAuth()
+  clearCsrfToken()
+  await auth.login('first@example.test', 'fixture-password')
+  heldTierListDraft.value = heldDraft
+  for (const [index, code] of ['network_error', 'unavailable', 'invalid_csrf'].entries()) {
+    await assert.rejects(auth.logout(), { code })
+    assert.equal(auth.currentUser.value.id, '101')
+    assert.equal(heldTierListDraft.value, heldDraft)
+    assert.equal(attempts.length, index + 1)
+  }
+  await auth.logout()
+  assert.equal(auth.currentUser.value, null)
+  assert.equal(heldTierListDraft.value, null)
+  assert.deepEqual(attempts, [['101', 'token-2'], ['101', 'token-2'], ['101', 'token-2'], ['101', 'token-3']])
+})
+
+test('a late logout response cannot clear the draft after fresh same-account authentication', async t => {
+  t.after(() => { heldTierListDraft.value = null })
+  const received = Promise.withResolvers()
+  const response = Promise.withResolvers()
+  globalThis.fetch = async path => {
+    if (path.endsWith('/csrf')) return data({ csrfToken: 'fixture-token' })
+    if (path.endsWith('/login')) return data({ user: { id: '101' } })
+    if (!path.endsWith('/logout')) return data([])
+    received.resolve()
+    return response.promise
+  }
+  const auth = useAuth()
+  await auth.login('first@example.test', 'fixture-password')
+  heldTierListDraft.value = heldDraft
+  const logout = auth.logout()
+  await received.promise
+  await auth.login('first@example.test', 'fixture-password')
+  response.resolve({ status: 204, ok: true })
+  await assert.rejects(logout, { code: 'stale_request' })
+  assert.equal(auth.currentUser.value.id, '101')
+  assert.equal(heldTierListDraft.value, heldDraft)
 })

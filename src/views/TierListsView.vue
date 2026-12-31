@@ -21,6 +21,7 @@ import TierListCoverEditor from '../components/TierListCoverEditor.vue'
 import RawgAttribution from '../components/RawgAttribution.vue'
 import TmdbAttribution from '../components/TmdbAttribution.vue'
 import { useAuth } from '../composables/useAuth.js'
+import { pendingLogoutNavigation } from '../composables/useLogoutNavigation.js'
 import { useTierLists } from '../composables/useTierLists.js'
 import { openLibraryDiscoverEnabled } from '../domain/bookProviders.js'
 import { gameVariant } from '../domain/igdb.js'
@@ -45,7 +46,7 @@ const guestMessage = {
 const boardRoute = id => ({ name: 'tier-lists-board', params: { id } })
 const state = useTierLists(() => ({ account: account.value, section: route.name, id: route.params.id }))
 const { boards, cursor, loading, loadError, unavailable, saved, draft, dirty, includedKeys, load,
-  hasHeldDraft, recoveryBoardId, discardRecovery, recovered,
+  hasHeldDraft, recoveryBoardId, recoveryBlocksEditing, discardRecovery, recovered,
   creating, createError, pendingCreation, create, saving, saveError, savedMessage, pendingSave,
   remote, conflictFound, verifyNeeded, mutationCooldownUntil, save, verifySave, reloadLatest,
   deleting, deleteBoard, addToDraft, addCustom, editCustom, preparing, prepare, prepareCooldownUntil } = state
@@ -73,7 +74,8 @@ const autoCoverCapacityMessage = 'Tier List cover storage is full. This board ca
 const now = ref(Date.now())
 const waitSeconds = computed(() => Math.max(0, Math.ceil((mutationCooldownUntil.value - now.value) / 1000)))
 const busy = computed(() => saving.value || deleting.value)
-const editingLocked = computed(() => busy.value || unavailable.value || verifyNeeded.value || (pendingSave.value && !conflictFound.value))
+const editingLocked = computed(() => recoveryBlocksEditing.value || busy.value || unavailable.value
+  || verifyNeeded.value || (pendingSave.value && !conflictFound.value))
 const boardLanes = computed(() => draft.value ? lanes(draft.value) : [])
 const savedKeys = computed(() => new Set(saved.value?.tiers.map(tier => tier.id)))
 const discoverTypes = computed(() => draft.value?.allowedTypes.filter(type => saved.value?.allowedTypes.includes(type)) ?? [])
@@ -82,10 +84,10 @@ const boardSources = computed(() => new Set(boardLanes.value.flatMap(tier => tie
 const coverSources = computed(() => new Set(boards.value.flatMap(board => board.coverSources ?? [])))
 
 watch([account, () => route.name, () => route.params.id, () => saved.value?.revision, () => saved.value?.coverId,
-  unavailable, recovered, coverRetry], ([owner, section, id, revision, coverId, missing, fromRecovery], _, cleanup) => {
+  unavailable, recovered, recoveryBlocksEditing, coverRetry], ([owner, section, id, revision, coverId, missing, fromRecovery, heldElsewhere], _, cleanup) => {
   coverError.value = ''
   coverMessage.value = ''
-  if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing || fromRecovery) return
+  if (!owner || section !== 'tier-lists-board' || id !== saved.value?.id || coverId !== null || missing || fromRecovery || heldElsewhere) return
   if (lanes(saved.value).some(tier => tier.items.some(item => item.source === 'igdb'))) return
   if (Date.now() < autoCoverBlockedUntil) {
     coverError.value = 'capacity'
@@ -145,12 +147,22 @@ watch(loading, (value, previous) => {
     && (document.activeElement === document.body || root.value?.contains(document.activeElement))) focusPage()
 })
 
-const unguard = router.beforeEach(to => {
+const unguard = router.beforeEach((to, from) => {
   if (to.fullPath === route.fullPath) return true
-  if (busy.value || creating.value || departure) return false
-  if (!dirty.value) return true
+  if (departure) return false
+  const logout = pendingLogoutNavigation(to, from)
+  if (busy.value || creating.value || (logout && preparing.value)) {
+    if (logout) logout.blocked = true
+    return false
+  }
+  if (!dirty.value || logout?.approved) return true
   openOverlay('leave', document.activeElement)
-  return new Promise(resolve => { departure = resolve })
+  return new Promise(resolve => {
+    departure = leave => {
+      if (logout) logout.approved = leave
+      resolve(leave)
+    }
+  })
 })
 
 function beforeUnload(event) {
@@ -205,7 +217,7 @@ function applyCover(cover) {
 }
 
 async function updateCustomCover(png, signal) {
-  if (!saved.value || !account.value || overlay.value !== 'cover') return
+  if (recoveryBlocksEditing.value || !saved.value || !account.value || overlay.value !== 'cover') return
   const { id, revision } = saved.value
   const owner = account.value
   const authEpoch = getAuthEpoch()
@@ -321,6 +333,13 @@ function drop(event) {
   <div ref="root" class="tier-preview tier-integration" :class="{ 'tier-overview': route.name === 'tier-lists' }">
     <ListsHubHeader v-if="route.name === 'tier-lists'"
       description="Rank your favorite movies, shows, books and games." />
+    <section v-if="!isAuthLoading && account && recoveryBlocksEditing" class="tier-notice" aria-label="Unsaved draft">
+      <p>Continue or discard your unsaved draft before editing or creating another tier list.</p>
+      <div class="tier-actions">
+        <RouterLink class="tl-button tl-primary" :to="boardRoute(recoveryBoardId)">Continue unsaved draft</RouterLink>
+        <button class="tl-button" type="button" @click="discardRecovery">Discard draft</button>
+      </div>
+    </section>
     <section v-if="isAuthLoading" class="tier-state" role="status">
       <h1 v-if="route.name !== 'tier-lists'" tabindex="-1">Tier Lists</h1>
       <p>Checking your session…</p>
@@ -333,14 +352,7 @@ function drop(event) {
       <GuestAuthActions :return-to="route.name === 'tier-lists-create' ? '/tier-lists/new' : '/tier-lists'" />
     </section>
     <template v-else-if="route.name === 'tier-lists'">
-      <section v-if="recoveryBoardId" class="tier-notice" aria-label="Unsaved draft">
-        <p>You have an unsaved draft in this tab.</p>
-        <div class="tier-actions">
-          <RouterLink class="tl-button tl-primary" :to="boardRoute(recoveryBoardId)">Continue unsaved draft</RouterLink>
-          <button class="tl-button" type="button" @click="discardRecovery">Discard draft</button>
-        </div>
-      </section>
-      <div class="tier-hub-create">
+      <div v-if="!recoveryBlocksEditing" class="tier-hub-create">
         <RouterLink class="tl-button tl-primary" :to="creation"><span aria-hidden="true">+</span> Create Tier List</RouterLink>
       </div>
       <div v-if="boards.length" class="tier-board-grid">
@@ -378,8 +390,8 @@ function drop(event) {
 
     <template v-else-if="route.name === 'tier-lists-create'">
       <RouterLink class="tier-back" :to="overview">← Back to Tier Lists</RouterLink>
-      <header class="tier-heading"><h1 tabindex="-1">Create Tier List</h1><p>Start with five tiers. You can customize them in the editor.</p></header>
-      <form class="tier-form tier-create-form" @submit.prevent="submitCreate">
+      <header class="tier-heading"><h1 tabindex="-1">Create Tier List</h1><p v-if="!recoveryBlocksEditing">Start with five tiers. You can customize them in the editor.</p></header>
+      <form v-if="!recoveryBlocksEditing" class="tier-form tier-create-form" @submit.prevent="submitCreate">
         <label>Title<input v-model="createFields.title" maxlength="120" placeholder="Give your tier list a name" :disabled="!!pendingCreation" required /></label>
         <label>Description <span class="tier-muted">(optional)</span><textarea v-model="createFields.description" maxlength="1000" rows="3" :disabled="!!pendingCreation" /></label>
         <fieldset class="tier-type-options" :disabled="!!pendingCreation">
@@ -435,7 +447,7 @@ function drop(event) {
               :disabled="draft.allowedTypes.length === 1 && draft.allowedTypes.includes(type.id)" /> {{ type.label }}
           </label></div>
         </fieldset>
-        <ListSharingControls kind="tier-lists" :list-id="draft.id" :account-id="account" />
+        <ListSharingControls v-if="!recoveryBlocksEditing" kind="tier-lists" :list-id="draft.id" :account-id="account" />
         <button class="tl-button tl-danger" type="button" aria-haspopup="dialog" :disabled="editingLocked || dirty || conflictFound || !!waitSeconds"
           @click="openOverlay('delete', $event.currentTarget)">Delete tier list</button>
       </div>
@@ -451,7 +463,7 @@ function drop(event) {
         </div>
         <div class="tier-save-row">
           <span role="status" :class="{ 'tier-saved': !dirty && savedMessage }">{{ deleting ? 'Deleting…' : saving ? 'Saving…' : dirty ? 'Unsaved changes' : savedMessage || 'No unsaved changes' }}</span>
-          <button class="tl-button tl-primary" type="button" :disabled="!dirty || busy || conflictFound || verifyNeeded || unavailable || !!waitSeconds" @click="save">{{ saveError ? 'Retry Save' : 'Save' }}</button>
+          <button class="tl-button tl-primary" type="button" :disabled="recoveryBlocksEditing || !dirty || busy || conflictFound || verifyNeeded || unavailable || !!waitSeconds" @click="save">{{ saveError ? 'Retry Save' : 'Save' }}</button>
         </div>
       </div>
       <div v-if="saveError" class="tier-notice">

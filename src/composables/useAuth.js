@@ -21,6 +21,7 @@ function setAccount(user, ended = false) {
   resetLists()
   resetImportPrompt()
   if (user && heldTierListDraft.value?.account !== user.id) heldTierListDraft.value = null
+  // De synchrone accountwatcher moet weten of het concept bij sessieverlies bewaard moet blijven.
   sessionEnded.value = ended
   currentUser.value = user
 }
@@ -94,7 +95,6 @@ export function useAuth() {
     const version = accountVersion
     const accountId = currentUser.value?.id
     if (!accountId) return
-    heldTierListDraft.value = null
     authTransitions.value++
     const interrupted = interruptLegacyImport()
     try {
@@ -108,6 +108,7 @@ export function useAuth() {
       authTransitions.value--
     }
     if (version !== accountVersion) return
+    if (heldTierListDraft.value?.account === accountId) heldTierListDraft.value = null
     setAccount(null)
     authError.value = ''
   }

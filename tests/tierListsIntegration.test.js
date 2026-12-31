@@ -486,6 +486,75 @@ test('a newer server revision opens the comparison flow without permitting a sav
   assert.equal(state.dirty.value, false)
 })
 
+test('another board is read-only and creation is blocked until the held draft is resolved', async t => {
+  const originalId = fixture().id
+  const { state, context, expire, held } = workspace(t, {
+    get: async id => id === originalId ? board() : board({ id, title: 'Other board' }),
+    create: () => assert.fail('Creation must wait for the held draft'),
+    save: () => assert.fail('Save must wait for the held draft'),
+    remove: () => assert.fail('Delete must wait for the held draft'),
+    prepare: () => assert.fail('Preparation must wait for the held draft'),
+  })
+  await turn()
+  state.draft.value.title = 'First draft'
+  expire()
+  const snapshot = held.value
+  context.value = { account: '10', section: 'tier-lists-board', id: '42' }
+  await turn()
+  assert.equal(state.draft.value.title, 'Other board')
+  assert.equal(state.recoveryBlocksEditing.value, true)
+  assert.equal(state.addToDraft(edition), false)
+  assert.equal(await state.prepare(edition), false)
+  assert.equal(await state.deleteBoard(), false)
+  // Verifieer ook de bewaakte Save en de bezette geheugenplek bij een onverwachte lokale wijziging.
+  state.draft.value.title = 'Unexpected local change'
+  await state.save()
+  expire()
+  assert.equal(held.value, snapshot)
+  context.value = { account: '10', section: 'tier-lists-create' }
+  assert.equal(await state.create({ title: 'New board' }), null)
+  context.value = { account: '10', section: 'tier-lists-board', id: originalId }
+  await turn()
+  assert.equal(state.draft.value.title, 'First draft')
+  assert.equal(state.recoveryBlocksEditing.value, false)
+  assert.equal(held.value, null)
+  expire()
+  context.value = { account: '10', section: 'tier-lists-board', id: '42' }
+  await turn()
+  assert.equal(state.recoveryBlocksEditing.value, true)
+  state.discardRecovery()
+  assert.equal(held.value, null)
+  assert.equal(state.recoveryBlocksEditing.value, false)
+  assert.equal(state.addToDraft(edition), true)
+})
+
+test('a 401 during the recovery read leaves the same hidden draft for the next sign-in', async t => {
+  let reads = 0
+  const { state, context, expire, held } = workspace(t, {
+    get: async () => {
+      if (++reads === 2) {
+        expire()
+        throw new ApiError('Unauthenticated', 401)
+      }
+      return board()
+    },
+  })
+  await turn()
+  state.draft.value.title = 'Private draft'
+  expire()
+  const snapshot = held.value
+  context.value = { ...context.value, account: '10' }
+  await turn()
+  assert.equal(context.value.account, null)
+  assert.equal(held.value, snapshot)
+  assert.equal(state.recoveryBoardId.value, undefined)
+  assert.equal(state.draft.value, null)
+  context.value = { ...context.value, account: '10' }
+  await turn()
+  assert.equal(state.draft.value.title, 'Private draft')
+  assert.equal(held.value, null)
+})
+
 for (const status of [403, 404]) {
   test(`a held draft stays hidden for a board returning ${status} and can be discarded`, async t => {
     let accessible = true

@@ -49,6 +49,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   const dirty = computed(() => !!draft.value && !!saved.value && isDirty(draft.value, saved.value))
   const hasHeldDraft = computed(() => Boolean(held.value))
   const recoveryBoardId = computed(() => held.value?.account === context().account ? held.value?.saved.id : undefined)
+  const recoveryBlocksEditing = computed(() => Boolean(recoveryBoardId.value && recoveryBoardId.value !== context().id))
   const recovered = ref(false)
   const includedKeys = computed(() => new Set(draft.value ? lanes(draft.value).flatMap(tier => tier.items.map(tierMediaKey)) : []))
   const creating = ref(false)
@@ -144,7 +145,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   watch([() => context().account, () => context().section, () => context().id], ([account, section]) => {
-    if (!account && activeAccount && ended.value && dirty.value) {
+    if (!account && activeAccount && ended.value && dirty.value && !held.value) {
       held.value = { account: activeAccount, saved: saved.value, draft: JSON.parse(JSON.stringify(draft.value)) }
     }
     generation++
@@ -179,7 +180,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
 
   async function create(fields) {
     const { account } = context()
-    if (!account || creating.value || now() < mutationCooldownUntil.value) return null
+    if (!account || recoveryBoardId.value || creating.value || now() < mutationCooldownUntil.value) return null
     const isCurrent = operation()
     createError.value = ''
     let pending = pendingCreation.value
@@ -244,7 +245,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   async function save() {
-    if (!dirty.value || saving.value || deleting.value || conflictFound.value || unavailable.value
+    if (recoveryBlocksEditing.value || !dirty.value || saving.value || deleting.value || conflictFound.value || unavailable.value
       || verifyNeeded.value || now() < mutationCooldownUntil.value) return
     const isCurrent = operation()
     const baseline = saved.value
@@ -284,7 +285,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   async function deleteBoard() {
-    if (!saved.value || saving.value || deleting.value || dirty.value || verifyNeeded.value || conflictFound.value
+    if (recoveryBlocksEditing.value || !saved.value || saving.value || deleting.value || dirty.value || verifyNeeded.value || conflictFound.value
       || unavailable.value || now() < mutationCooldownUntil.value) return false
     const id = saved.value.id
     const isCurrent = operation()
@@ -312,7 +313,7 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
   }
 
   function draftEditable() {
-    return draft.value && !unavailable.value && !saving.value && !deleting.value && !verifyNeeded.value
+    return draft.value && !recoveryBlocksEditing.value && !unavailable.value && !saving.value && !deleting.value && !verifyNeeded.value
       && (!pendingSave.value || conflictFound.value)
   }
 
@@ -375,12 +376,12 @@ export function useTierLists(context, { api = tierListApi, attempt = creationAtt
 
   function preparationBlocked() {
     const { account } = context()
-    return !account || unavailable.value || saving.value || deleting.value || preparing.value || verifyNeeded.value
+    return !account || recoveryBlocksEditing.value || unavailable.value || saving.value || deleting.value || preparing.value || verifyNeeded.value
       || (pendingSave.value && !conflictFound.value) || now() < prepareCooldownUntil.value
   }
 
   return { boards, cursor, loading, loadError, unavailable, saved, draft, dirty, includedKeys, load,
-    hasHeldDraft, recoveryBoardId, discardRecovery, recovered,
+    hasHeldDraft, recoveryBoardId, recoveryBlocksEditing, discardRecovery, recovered,
     creating, createError, pendingCreation, create, saving, saveError, savedMessage, pendingSave,
     remote, conflictFound, verifyNeeded, mutationCooldownUntil, save, verifySave, reloadLatest,
     deleting, deleteBoard, addToDraft, addCustom, editCustom, preparing, prepare, prepareCooldownUntil }
